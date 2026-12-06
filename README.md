@@ -4,7 +4,7 @@
 
 <br />
 
-Music client for Android, Android TV, Wear OS, Desktop, and Web.
+Music Client Exclusive to Android
 
 [![Release](https://img.shields.io/github/v/release/nimalanrao/StormMusic?style=flat-square&labelColor=0d1117)](https://github.com/nimalanrao/StormMusic/releases)
 [![Downloads](https://img.shields.io/github/downloads/nimalanrao/StormMusic/total?style=flat-square&labelColor=0d1117)](https://github.com/nimalanrao/StormMusic/releases)
