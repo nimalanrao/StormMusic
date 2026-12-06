@@ -6,12 +6,11 @@
 
 Music client for Android, Android TV, Wear OS, Desktop, and Web.
 
-[![Release](https://img.shields.io/github/v/release/storm/Storm?style=flat-square&labelColor=0d1117)](https://github.com/storm/Storm/releases)
-[![Downloads](https://img.shields.io/github/downloads/storm/Storm/total?style=flat-square&labelColor=0d1117)](https://github.com/storm/Storm/releases)
-[![Stars](https://img.shields.io/github/stars/storm/Storm?style=flat-square&labelColor=0d1117)](https://github.com/storm/Storm/stargazers)
-[![Issues](https://img.shields.io/github/issues/storm/Storm?style=flat-square&labelColor=0d1117)](https://github.com/storm/Storm/issues)
-[![License](https://img.shields.io/github/license/storm/Storm?style=flat-square&labelColor=0d1117)](https://github.com/storm/Storm/blob/main/LICENSE)
-[![Listening now](https://api.storm.app/api/stats/live/badge.svg)](https://api.storm.app/api/stats/live)
+[![Release](https://img.shields.io/github/v/release/nimalanrao/StormMusic?style=flat-square&labelColor=0d1117)](https://github.com/nimalanrao/StormMusic/releases)
+[![Downloads](https://img.shields.io/github/downloads/nimalanrao/StormMusic/total?style=flat-square&labelColor=0d1117)](https://github.com/nimalanrao/StormMusic/releases)
+[![Stars](https://img.shields.io/github/stars/nimalanrao/StormMusic?style=flat-square&labelColor=0d1117)](https://github.com/nimalanrao/StormMusic/stargazers)
+[![Issues](https://img.shields.io/github/issues/nimalanrao/StormMusic?style=flat-square&labelColor=0d1117)](https://github.com/nimalanrao/StormMusic/issues)
+[![License](https://img.shields.io/github/license/nimalanrao/StormMusic?style=flat-square&labelColor=0d1117)](https://github.com/nimalanrao/StormMusic/blob/main/LICENSE)
 
 [Download](#download) · [What's New](#whats-new) · [Features](#features) · [Contributing](#contributing) · [Disclaimer](#disclaimer)
 
@@ -51,17 +50,13 @@ Music client for Android, Android TV, Wear OS, Desktop, and Web.
 
 ## Download
 
-Get the latest signed APK from [Releases](https://github.com/storm/Storm/releases). Enable "Install unknown apps" for your browser or file manager to sideload.
+Get the latest signed APK from [Releases](https://github.com/nimalanrao/StormMusic/releases). Enable "Install unknown apps" for your browser or file manager to sideload.
 
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request.
 
 See also: [MAINTAINERS.md](MAINTAINERS.md) · [ADDITIONAL.md](ADDITIONAL.md)
-
-<a href="https://github.com/storm/Storm/graphs/contributors">
-  <img src="https://raw.githubusercontent.com/storm/Storm/contributors/contributors.svg" alt="Contributors" />
-</a>
 
 ## Disclaimer
 
