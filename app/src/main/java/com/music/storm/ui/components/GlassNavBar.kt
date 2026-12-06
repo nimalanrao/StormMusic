@@ -1,0 +1,655 @@
+/*
+ * The bar's structure and its inline/expanded behaviour are
+ * EchoMusicApp/Echo-Music's AppFloatingNavBar + FloatingMiniPlayer (GPL-3.0),
+ * over the FloatingTabBar vendored in [com.music.storm.ui.components.floatingtabbar].
+ * Storm's own tabs, song model, transport and haptics are wired through it in
+ * place of Echo's Screens routing and PlayerConnection.
+ */
+@file:OptIn(ExperimentalSharedTransitionApi::class)
+
+package com.music.storm.ui.components
+
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.lerp
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.storm.R
+import com.music.storm.data.model.Song
+import com.music.storm.data.settings.AppSettings
+import com.music.storm.ui.components.floatingtabbar.FloatingTabBar
+import com.music.storm.ui.components.floatingtabbar.FloatingTabBarDefaults
+import com.music.storm.ui.components.floatingtabbar.FloatingTabBarScrollConnection
+import com.music.storm.ui.haptics.Haptic
+import com.music.storm.ui.haptics.rememberHaptics
+import com.music.storm.playback.MusicOnlyPlayback
+import com.music.storm.ui.player.PlayerDock
+import com.music.storm.ui.player.rememberPlayerSkipMotion
+import com.music.storm.ui.player.PlayerPlayPauseGlyph
+import com.music.storm.ui.player.rememberPlayerPlayPauseMotion
+import com.music.storm.ui.player.AndroidMusicVideo
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.platform.LocalDensity
+import com.music.storm.ui.player.morph.PlayerMorph
+import com.music.storm.ui.player.morph.miniArtworkMorphSource
+import com.music.storm.ui.player.morph.miniContainerMorphSource
+import com.music.storm.ui.player.morph.recordPlayerLayer
+import com.music.storm.ui.player.morph.registerMiniControlsNextRect
+import com.music.storm.ui.player.morph.registerMiniControlsPlayRect
+
+/**
+ * The liquid glass navigation bar: the iOS 26 shape where the now playing
+ * controls and the tabs are one component rather than two stacked bars.
+ *
+ * Expanded, it is a full width now playing pill sitting over the tab pill, with
+ * Search as the pill's last tab. Scrolling down collapses it inline — the tabs
+ * fold down to just the selected one, the now playing controls narrow into the
+ * gap between it and Search, and the whole thing becomes a single row the width
+ * of the screen. Scrolling back up expands it. The fold is driven by
+ * [scrollConnection], which the page's scroll has to be dispatched into for any
+ * of this to move; see MainActivity's `nestedScroll`.
+ *
+ * Every surface here samples the app backdrop through [Modifier.liquidGlass], so
+ * this is only ever used where that is supported and switched on — off either,
+ * MainActivity draws [MiniPlayer] and [FloatingBottomBar] instead.
+ *
+ * [song] null means nothing is playing, and the accessory is simply absent: the
+ * bar is then the tab pill and Search alone, and the collapse still works.
+ */
+@Composable
+fun GlassNavBar(
+    tabs: List<BottomTab>,
+    selectedIndex: Int,
+    onTabSelected: (Int) -> Unit,
+    scrollConnection: FloatingTabBarScrollConnection,
+    song: Song?,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onExpand: () -> Unit,
+    /** @see com.music.storm.data.listentogether.ListenTogether.State.controlsLocked */
+    controlsLocked: Boolean = false,
+    onBlockedControl: () -> Unit = {},
+    /** Where the player's artwork lands when it closes into this bar. */
+    dock: PlayerDock? = null,
+    /** Dragging the bar's player up into the full player. */
+    pull: MiniPlayerPull? = null,
+    /** False while the expanded player covers either accessory density. */
+    animationsActive: Boolean = true,
+    modifier: Modifier = Modifier,
+    /** Called when the user taps the currently active tab (scroll-to-top). */
+    onActiveTabTap: () -> Unit = {},
+    autoMixArtwork: (@Composable (String?, Modifier) -> Unit)? = null,
+) {
+    // Held for the same reason [tabs] is. The glass factory below closes over
+    // this shape, and a fresh RoundedCornerShape each pass means a fresh factory
+    // lambda, which the tab bar sees as a changed argument and recomposes on.
+    val pillShape = remember { RoundedCornerShape(percent = 50) }
+    val contentColor = glassContentColor()
+    val selectedColor = contentColor
+    val unselectedColor = contentColor.copy(alpha = 0.65f)
+    val haptics = rememberHaptics()
+
+    // The tab content lambdas below are captured once per contentKey and held
+    // until it changes, so a click handler that reached back to this call's
+    // `onTabSelected` would go stale the moment anything it closes over moved.
+    // Held through a state that is always current instead, which also keeps the
+    // handler out of the key.
+    val currentOnTabSelected by rememberUpdatedState(onTabSelected)
+
+    // Search is the odd one out when collapsed: a circle of its own at the end
+    // of the row. It is the last tab in Storm's order, which is where the
+    // shape wants it anyway. Expanded, it is folded back into the pill.
+    val standaloneIndex = tabs.lastIndex
+
+    // A factory, not a value — see the note in FloatingTabBar's header. Each of
+    // the three surfaces gets its own glass modifier and so its own shape cache.
+    // The theme's own glass tint, as the liquid top bar has it — no white wash.
+    val glassSurface: @Composable () -> Modifier = { Modifier.liquidGlass(shape = pillShape) }
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+    // Single continuous 0f (inline/small) -> 1f (expanded/big) progress shared by
+    // both accessory placements, running on the same spring as SharedTransition's
+    // bounds morph so the transport buttons blur-fade seamlessly in both directions
+    // instead of popping in or vanishing on frame 0.
+    val expandProgress by animateFloatAsState(
+        targetValue = if (scrollConnection.isInline) 0f else 1f,
+        animationSpec = if (reduceAnimation) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            )
+        },
+        label = "glassMiniExpandProgress",
+    )
+
+    FloatingTabBar(
+        selectedTabKey = selectedIndex,
+        scrollConnection = scrollConnection,
+        modifier = modifier
+            .windowInsetsPadding(floatingBarInsets)
+            .padding(horizontal = NAV_BAR_GUTTER)
+            .padding(bottom = NAV_BAR_LIFT)
+            .fillMaxWidth(),
+        tabBarContentModifier = glassSurface,
+        inlineAccessory = song?.let { current ->
+            { accessoryModifier, _ ->
+                GlassNowPlaying(
+                    song = current,
+                    isInline = true,
+                    expandProgress = expandProgress,
+                    isPlaying = isPlaying,
+                    isLoading = isLoading,
+                    animationsActive = animationsActive,
+                    contentColor = contentColor,
+                    onPlayPause = onPlayPause,
+                    onNext = onNext,
+                    onPrevious = onPrevious,
+                    onExpand = onExpand,
+                    controlsLocked = controlsLocked,
+                    onBlockedControl = onBlockedControl,
+                    dock = dock,
+                    pull = pull,
+                    modifier = accessoryModifier.then(glassSurface()),
+                    autoMixArtwork = autoMixArtwork,
+                )
+            }
+        },
+        expandedAccessory = song?.let { current ->
+            { accessoryModifier, _ ->
+                GlassNowPlaying(
+                    song = current,
+                    isInline = false,
+                    expandProgress = expandProgress,
+                    isPlaying = isPlaying,
+                    isLoading = isLoading,
+                    animationsActive = animationsActive,
+                    contentColor = contentColor,
+                    onPlayPause = onPlayPause,
+                    onNext = onNext,
+                    onPrevious = onPrevious,
+                    onExpand = onExpand,
+                    controlsLocked = controlsLocked,
+                    onBlockedControl = onBlockedControl,
+                    dock = dock,
+                    pull = pull,
+                    modifier = accessoryModifier.fillMaxWidth().then(glassSurface()),
+                    autoMixArtwork = autoMixArtwork,
+                )
+            }
+        },
+        // Transparent: the glass surface underneath is the background, and a
+        // colour over it would be the thing you saw instead of the backdrop.
+        colors = FloatingTabBarDefaults.colors(
+            backgroundColor = Color.Transparent,
+            accessoryBackgroundColor = Color.Transparent,
+            indicatorColor = glassIndicatorColor(),
+        ),
+        // Flat, because the glass is not. Every surface here already draws its
+        // own [Shadow.Default] as part of the backdrop pass, and the library's
+        // Modifier.shadow on top of that is a second offscreen layer and a
+        // second shadow render for each of them — three at rest, six mid-fold,
+        // paying twice for a shadow you can only see once.
+        elevations = FloatingTabBarDefaults.elevations(
+            inlineElevation = 0.dp,
+            expandedElevation = 0.dp,
+        ),
+        // Expanded, this is meant to be the plain [FloatingBottomBar] with a
+        // different material — same outer width, same pill inset, same tab
+        // padding, same glyph — so the two bars measure identically and the
+        // toggle changes the surface rather than the layout. The horizontal tab
+        // padding is gone with it: the tabs divide the pill by weight now, the
+        // way the plain bar's do, so a per-tab horizontal padding would only
+        // inset the ripple.
+        sizes = FloatingTabBarDefaults.sizes(
+            tabBarContentPadding = PaddingValues(PILL_INSET),
+            tabExpandedContentPadding = PaddingValues(vertical = TAB_VERTICAL_PADDING),
+            // Collapsed, Apple's row is narrower and more spaced: 48pt circles
+            // 28pt in from the screen's sides, 14pt apart, centred on the line
+            // the expanded bar's middle runs along.
+            inlineComponentSpacing = INLINE_SPACING,
+            inlineBarPadding = PaddingValues(
+                start = INLINE_GUTTER - NAV_BAR_GUTTER,
+                end = INLINE_GUTTER - NAV_BAR_GUTTER,
+                bottom = INLINE_LIFT,
+            ),
+        ),
+        // Held too: this is declared `Any?`, so a fresh list every pass is a
+        // changed argument by identity and defeats skipping on its own.
+        contentKey = remember(selectedIndex, tabs, contentColor) {
+            listOf(selectedIndex, tabs, contentColor)
+        },
+        // Expanded, Search shares the tab pill; collapsed, it is the circle at
+        // the end of the row.
+        mergeStandaloneWhenExpanded = true,
+    ) {
+        tabs.forEachIndexed { index, tab ->
+            val isSelected = index == selectedIndex
+            val tint = if (isSelected) selectedColor else unselectedColor
+            val onClick = {
+                if (isSelected) {
+                    onActiveTabTap()
+                } else {
+                    haptics.play(Haptic.Select)
+                }
+                currentOnTabSelected(index)
+            }
+            val icon = @Composable {
+                Icon(
+                    imageVector = tab.icon,
+                    contentDescription = tab.label,
+                    tint = tint,
+                    modifier = Modifier.size(TAB_ICON_SIZE),
+                )
+            }
+            val title = @Composable {
+                Text(
+                    text = tab.label,
+                    style = tabLabelStyle(),
+                    color = tint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // The library's Tab stacks the glyph and the label
+                    // with nothing between them; the plain bar spaces
+                    // them, and this is where that gap goes.
+                    modifier = Modifier.padding(top = TAB_ICON_LABEL_GAP),
+                )
+            }
+            if (index == standaloneIndex) {
+                // Titled for the expanded bar, where it is the pill's last tab.
+                standaloneTab(key = index, icon = icon, onClick = onClick, indication = null, title = title)
+            } else {
+                tab(key = index, icon = icon, title = title, onClick = onClick, indication = null)
+            }
+        }
+    }
+}
+
+/**
+ * The now playing controls docked into [GlassNavBar] as its accessory.
+ *
+ * Two densities of the same row rather than two components, so the shared
+ * element carrying it between the bar's states has one thing to interpolate:
+ * [isInline] drops the skip button and draws the play button smaller. The
+ * artwork and the type are the same at both, as they are in Apple's accessory,
+ * which only changes width between its two placements.
+ *
+ * The content is [MiniPlayer]'s — same artwork, same transport, same haptics —
+ * and not Echo's, which reaches into a player connection this app doesn't have.
+ * The press response is Echo's, and belongs to the glass rather than the row:
+ * a surface you can push on is the whole point of the material.
+ */
+@Composable
+private fun GlassNowPlaying(
+    song: Song,
+    isInline: Boolean,
+    expandProgress: Float,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    animationsActive: Boolean,
+    contentColor: Color,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onExpand: () -> Unit,
+    controlsLocked: Boolean,
+    onBlockedControl: () -> Unit,
+    dock: PlayerDock?,
+    pull: MiniPlayerPull?,
+    modifier: Modifier = Modifier,
+    autoMixArtwork: (@Composable (String?, Modifier) -> Unit)?,
+) {
+    val haptics = rememberHaptics()
+    val pressSource = remember { MutableInteractionSource() }
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val nextMotion = rememberPlayerSkipMotion(active = animationsActive, reduceMotion = reduceAnimation)
+    val playPauseMotion = rememberPlayerPlayPauseMotion(
+        isPlaying = isPlaying,
+        active = animationsActive && !isLoading,
+        reduceMotion = reduceAnimation,
+    )
+    val isPressed by pressSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 1.04f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "accessoryPressScale",
+    )
+
+    val titleStyle = MaterialTheme.typography.titleMedium.copy(
+        fontSize = ACCESSORY_TITLE_SIZE,
+        fontWeight = ACCESSORY_TITLE_WEIGHT,
+        letterSpacing = ACCESSORY_TITLE_TRACKING,
+    )
+    val artistStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = ACCESSORY_ARTIST_SIZE,
+        letterSpacing = ACCESSORY_ARTIST_TRACKING,
+    )
+    val clampedProgress = expandProgress.coerceIn(0f, 1f)
+    val glyphSlot = lerp(32.dp, 40.dp, clampedProgress)
+    val glyphSize = lerp(24.dp, EXPANDED_GLYPH_SIZE, clampedProgress)
+    val spinnerSize = lerp(18.dp, 20.dp, clampedProgress)
+    val density = LocalDensity.current
+    val artCornerPx = with(density) { ACCESSORY_ART_CORNER.toPx() }
+
+    // Smooth blur-fade curves for both transport buttons during the inline <-> expanded
+    // pill morph. At rest (0f or 1f), blur is 0 so renderEffect is null (no offscreen layer).
+    val morphPulse = if (reduceAnimation) 0f else sin(clampedProgress * PI).toFloat()
+    val playAlpha = 1f - 0.65f * morphPulse
+    val playScale = 1f - 0.14f * morphPulse
+    val playBlurPx = with(density) { (7.dp * morphPulse).toPx() }
+
+    // Next button only exists on the expanded mini player: width opens ahead of alpha so
+    // the glyph is never clipped in half, and blur-fades smoothly in/out in both directions.
+    val nextWidthFraction = ((clampedProgress - 0.10f) / 0.65f).coerceIn(0f, 1f)
+    val nextVisual = FastOutSlowInEasing.transform(((clampedProgress - 0.35f) / 0.65f).coerceIn(0f, 1f))
+    val nextAlpha = if (reduceAnimation) clampedProgress else nextVisual
+    val nextScale = if (reduceAnimation) 1f else 0.78f + 0.22f * nextVisual
+    val nextBlurPx = if (reduceAnimation) 0f else with(density) { (10.dp * (1f - nextVisual)).toPx() }
+
+    Box(
+        // Inline, the accessory is stretched to the row's height by the tab bar
+        // (`fillMaxHeight` on a row measured at IntrinsicSize.Max), and this row
+        // is shorter than that — the tab pill beside it, with a 28dp glyph in
+        // 10dp of padding, is the tallest thing in the row and sets the height.
+        // A Box defaults to TopStart, so the artwork and the transport sat a
+        // couple of dp above the pill's centre line. Expanded the Box wraps its
+        // content, so centring is a no-op there.
+        contentAlignment = Alignment.Center,
+        // The gestures and the tap belong to the whole glass surface, not the
+        // row centred in it. Inline, that row is shorter than the pill it sits
+        // in, and a pull started in the strip above or below it went nowhere —
+        // on a bar only 48dp tall to begin with.
+        modifier = Modifier
+            // Outside the press scale, which it lifts along with everything else.
+            .miniPlayerGestures(
+                pull = pull,
+                onNext = {
+                    haptics.play(Haptic.SkipNext)
+                    onNext()
+                },
+                onPrevious = {
+                    haptics.play(Haptic.SkipPrevious)
+                    onPrevious()
+                },
+                locked = controlsLocked,
+                onBlocked = onBlockedControl,
+            )
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                alpha = if (PlayerMorph.active || PlayerMorph.landingActive) 0f else 1f
+            }
+            // Capture the pill's glass surface separately so the morph card stretches it seamlessly.
+            .recordPlayerLayer(
+                layer = { if (PlayerMorph.enabled) PlayerMorph.miniSurfaceLayer else null },
+                drawInPlace = { true },
+            )
+            .then(modifier)
+            .miniContainerMorphSource()
+            // Capture the mini content separately for tracked title/controls during the morph.
+            .recordPlayerLayer(
+                layer = { if (PlayerMorph.enabled) PlayerMorph.miniLayer else null },
+                drawInPlace = { !PlayerMorph.active && !PlayerMorph.landingActive },
+                markReady = { PlayerMorph.miniFrameReady = true },
+            )
+            .clickable(
+                interactionSource = pressSource,
+                indication = null,
+                onClick = { if (PlayerMorph.miniAcceptsInput || !PlayerMorph.enabled) onExpand() },
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    // The artwork sits in the end of a capsule, which curves
+                    // away from it; at 8dp its corner met the curve.
+                    start = 16.dp,
+                    end = lerp(8.dp, 12.dp, clampedProgress),
+                    // Expanded, the 40dp play button and these come to the 48dp
+                    // Apple's accessory is.
+                    top = 4.dp,
+                    bottom = 4.dp,
+                ),
+        ) {
+            // A music video plays in the cover's place at its own 16:9, as in
+            // the floating mini player; the full player takes it over when up.
+            val showsPicture = song.isVideo && MusicOnlyPlayback.showsPicture(song.videoId)
+            val artWidth by animateDpAsState(
+                targetValue = if (showsPicture && !VideoThumbnails.square) ACCESSORY_ART_SIZE * (16f / 9f) else ACCESSORY_ART_SIZE,
+                label = "glassMiniArtWidth",
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = artWidth, height = ACCESSORY_ART_SIZE)
+                    // Whichever of the two densities is on screen is the one
+                    // the player flies to: only one is composed at rest.
+                    .playerDockArt(dock, ACCESSORY_ART_CORNER)
+                    .miniArtworkMorphSource(artCornerPx)
+                    .clip(RoundedCornerShape(ACCESSORY_ART_CORNER))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                MiniPlayerArtwork(song, autoMixArtwork)
+                if (showsPicture) {
+                    AndroidMusicVideo(
+                        videoId = song.videoId,
+                        fit = false,
+                        onRenderedChanged = {},
+                        modifier = Modifier.fillMaxSize(),
+                        priority = 0,
+                    )
+                }
+            }
+            Spacer(Modifier.width(lerp(8.dp, 9.dp, clampedProgress)))
+            // Title and artist at both densities, as Apple Music has them, in its
+            // small, openly spaced type (see [ACCESSORY_TITLE_SIZE]). The inline
+            // row shares its width with the tab pill and the Search circle, so
+            // a long line fades out at its end, as Apple's does.
+            Column(Modifier.weight(1f)) {
+                val secondary = contentColor.copy(alpha = 0.7f)
+                ExplicitSongTitle(
+                    song = song,
+                    style = titleStyle,
+                    color = contentColor,
+                    badgeColor = secondary,
+                    fadeOverflow = true,
+                )
+                FadingLine(
+                    text = song.artist,
+                    style = artistStyle,
+                    color = secondary,
+                )
+            }
+            val playLayerModifier = Modifier.graphicsLayer {
+                alpha = playAlpha
+                scaleX = playScale
+                scaleY = playScale
+                renderEffect = if (playBlurPx > 0.5f) {
+                    BlurEffect(playBlurPx, playBlurPx, TileMode.Decal)
+                } else {
+                    null
+                }
+            }
+            if (isLoading) {
+                Box(
+                    Modifier
+                        .size(glyphSlot)
+                        .registerMiniControlsPlayRect()
+                        .then(playLayerModifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        color = contentColor,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(spinnerSize),
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = {
+                        haptics.play(if (isPlaying) Haptic.Pause else Haptic.Resume)
+                        playPauseMotion.onTap()
+                        onPlayPause()
+                    },
+                    modifier = Modifier
+                        .size(glyphSlot)
+                        .registerMiniControlsPlayRect()
+                        .then(playLayerModifier),
+                ) {
+                    PlayerPlayPauseGlyph(
+                        motion = playPauseMotion,
+                        play = Icons.Rounded.PlayArrow,
+                        pause = Icons.Rounded.Pause,
+                        playPainter = rememberVectorPainter(Icons.Rounded.PlayArrow),
+                        pausePainter = rememberVectorPainter(Icons.Rounded.Pause),
+                        contentDescription = stringResource(if (isPlaying) R.string.pause else R.string.play),
+                        tint = contentColor,
+                        modifier = Modifier.size(glyphSize),
+                    )
+                }
+            }
+            // Only present on the expanded mini player: smoothly opens its slot and
+            // blur-fades in/out as the pill morphs, and is uncomposed completely while
+            // collapsed inline so it never renders on the smaller mini player.
+            if (clampedProgress > 0.01f) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                        val animatedWidth = (placeable.width * nextWidthFraction).roundToInt()
+                        layout(animatedWidth, placeable.height) {
+                            if (nextAlpha > 0.005f) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
+                    },
+                ) {
+                    // Glyph centres 44dp apart, as Apple's are.
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = {
+                            haptics.play(Haptic.SkipNext)
+                            nextMotion.onTap()
+                            onNext()
+                        },
+                        enabled = !controlsLocked && clampedProgress > 0.7f,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .then(
+                                if (!isInline && clampedProgress > 0.95f) {
+                                    Modifier.registerMiniControlsNextRect()
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .graphicsLayer {
+                                alpha = nextAlpha
+                                scaleX = nextScale
+                                scaleY = nextScale
+                                renderEffect = if (nextBlurPx > 0.5f) {
+                                    BlurEffect(nextBlurPx, nextBlurPx, TileMode.Decal)
+                                } else {
+                                    null
+                                }
+                            },
+                    ) {
+                        MiniPlayerNextGlyph(
+                            motion = nextMotion,
+                            tint = contentColor.copy(alpha = if (controlsLocked) 0.3f else 1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The collapsed row's margin at either side of the screen, and its items' spacing. */
+private val INLINE_GUTTER = 28.dp
+private val INLINE_SPACING = 14.dp
+
+/**
+ * Half the difference between the expanded tab row, 62dp, and the collapsed
+ * one, 48 — a 28dp glyph in 10dp of padding — so the one folds onto the
+ * other's centre line.
+ */
+private val INLINE_LIFT = 7.dp
+
+/**
+ * The accessory's type, measured off Apple's, collapsed and expanded alike:
+ * 13pt over 12pt, set looser than the scale's 16 and 14 as SF Pro Text spaces
+ * these sizes — the title less so than measured, tuned by eye on device: in
+ * Semibold +0.4 read loose and the cut's own spacing tight.
+ */
+private val ACCESSORY_TITLE_SIZE = 13.sp
+
+/**
+ * W700, which in this app's family draws the Semibold cut (see SFProDisplay):
+ * Apple's accessory sets its title in Semibold, and the scale's W600 — the
+ * Medium cut — read thin at 13sp.
+ */
+private val ACCESSORY_TITLE_WEIGHT = FontWeight.W700
+private val ACCESSORY_TITLE_TRACKING = 0.15.sp
+private val ACCESSORY_ARTIST_SIZE = 12.sp
+private val ACCESSORY_ARTIST_TRACKING = 0.35.sp
+
+/** The accessory's artwork, about Apple's 30pt at both densities, and its corner. */
+private val ACCESSORY_ART_SIZE = 30.4.dp
+private val ACCESSORY_ART_CORNER = 5.7.dp
+
+/** The expanded play glyph: its triangle about Apple's 15pt tall. */
+private val EXPANDED_GLYPH_SIZE = 29.dp
