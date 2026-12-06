@@ -665,6 +665,10 @@ object AppSettings {
     val classicPodColor = MutableStateFlow("SILVER")
     val classicPodClickSound = MutableStateFlow(true)
     val classicPodHaptics = MutableStateFlow("LIGHT")
+    val posterVisualizer = MutableStateFlow(true)
+    val posterVisualizerScale = MutableStateFlow(1.0f)
+    val posterBackground = MutableStateFlow(PosterBackgroundStyle.COVER_GRADIENT)
+    val posterSeekArc = MutableStateFlow(true)
 
     /** Restores the expanded player to the surface the listener left open. */
     val lastPlayerScreen = MutableStateFlow(LastPlayerScreen.MAIN)
@@ -1165,6 +1169,12 @@ object AppSettings {
         classicPodColor.value = prefs.getString(KEY_CLASSIC_POD_COLOR, "SILVER") ?: "SILVER"
         classicPodClickSound.value = prefs.getBoolean(KEY_CLASSIC_POD_CLICK_SOUND, true)
         classicPodHaptics.value = prefs.getString(KEY_CLASSIC_POD_HAPTICS, "LIGHT") ?: "LIGHT"
+        posterVisualizer.value = prefs.getBoolean(KEY_POSTER_VISUALIZER, true)
+        posterVisualizerScale.value = prefs.getFloat(KEY_POSTER_VISUALIZER_SCALE, 1.0f).coerceIn(0.4f, 1.8f)
+        posterBackground.value = runCatching {
+            PosterBackgroundStyle.valueOf(prefs.getString(KEY_POSTER_BACKGROUND, null).orEmpty())
+        }.getOrDefault(PosterBackgroundStyle.COVER_GRADIENT)
+        posterSeekArc.value = prefs.getBoolean(KEY_POSTER_SEEK_ARC, true)
         lastPlayerScreen.value = runCatching {
             LastPlayerScreen.valueOf(
                 prefs.getString(KEY_LAST_PLAYER_SCREEN, null) ?: LastPlayerScreen.MAIN.name,
@@ -1884,6 +1894,27 @@ object AppSettings {
         prefs.edit().putString(KEY_CLASSIC_POD_HAPTICS, value).apply()
     }
 
+    fun setPosterVisualizer(value: Boolean) {
+        posterVisualizer.value = value
+        prefs.edit().putBoolean(KEY_POSTER_VISUALIZER, value).apply()
+    }
+
+    fun setPosterVisualizerScale(value: Float) {
+        val clamped = value.coerceIn(0.4f, 1.8f)
+        posterVisualizerScale.value = clamped
+        prefs.edit().putFloat(KEY_POSTER_VISUALIZER_SCALE, clamped).apply()
+    }
+
+    fun setPosterBackground(value: PosterBackgroundStyle) {
+        posterBackground.value = value
+        prefs.edit().putString(KEY_POSTER_BACKGROUND, value.name).apply()
+    }
+
+    fun setPosterSeekArc(value: Boolean) {
+        posterSeekArc.value = value
+        prefs.edit().putBoolean(KEY_POSTER_SEEK_ARC, value).apply()
+    }
+
     fun setLastPlayerScreen(value: LastPlayerScreen) {
         if (lastPlayerScreen.value == value) return
         lastPlayerScreen.value = value
@@ -2510,6 +2541,10 @@ object AppSettings {
     private const val KEY_CLASSIC_POD_COLOR = "classic_pod_color"
     private const val KEY_CLASSIC_POD_CLICK_SOUND = "classic_pod_click_sound"
     private const val KEY_CLASSIC_POD_HAPTICS = "classic_pod_haptics"
+    private const val KEY_POSTER_VISUALIZER = "poster_visualizer"
+    private const val KEY_POSTER_VISUALIZER_SCALE = "poster_visualizer_scale"
+    private const val KEY_POSTER_BACKGROUND = "poster_background"
+    private const val KEY_POSTER_SEEK_ARC = "poster_seek_arc"
     private const val KEY_LEGACY_MESH_GRADIENT = "legacy_mesh_gradient"
     private const val KEY_LAST_PLAYER_SCREEN = "last_player_screen"
     private const val KEY_SYNCED_LYRICS = "synced_lyrics"

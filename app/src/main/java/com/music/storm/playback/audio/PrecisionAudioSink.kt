@@ -167,6 +167,9 @@ class PrecisionAudioSink(
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
         activeFormat = format
+        if (isAudible()) {
+            LiveAudioSpectrum.instance.configure(format)
+        }
 
         if (shouldActivatePrecision(format)) {
             val encoding = mapToPcmEncoding(format.pcmEncoding)
@@ -298,6 +301,9 @@ class PrecisionAudioSink(
         encodedAccessUnitCount: Int,
     ): Boolean {
         if (!isPrecisionActive) {
+            if (isAudible() && presentationTimeUs != C.TIME_UNSET) {
+                LiveAudioSpectrum.instance.onBuffer(inputBuffer, presentationTimeUs)
+            }
             return delegate.handleBuffer(inputBuffer, presentationTimeUs, encodedAccessUnitCount)
         }
 
@@ -411,6 +417,11 @@ class PrecisionAudioSink(
             // Process normalized Float32 samples through custom DSP chain
             dspChain.process(audioBlock)
 
+            val blockTimeUs = advanceTimestamp(presentationTimeUs, framesEmittedForInput)
+            if (isAudible() && blockTimeUs != C.TIME_UNSET && configuredSampleRate > 0) {
+                LiveAudioSpectrum.instance.onAudioBlock(audioBlock, configuredSampleRate, blockTimeUs)
+            }
+
             // Encode processed samples to target PCM output buffer (Float32 or PCM16)
             outputByteBuffer.clear()
             PcmBoundary.encode(
@@ -421,7 +432,6 @@ class PrecisionAudioSink(
             )
             outputByteBuffer.flip()
 
-            val blockTimeUs = advanceTimestamp(presentationTimeUs, framesEmittedForInput)
             if (blockTimeUs != C.TIME_UNSET && configuredSampleRate > 0) {
                 processedEndUs = blockTimeUs + Util.sampleCountToDurationUs(decodedFrames.toLong(), configuredSampleRate)
             }
@@ -484,6 +494,9 @@ class PrecisionAudioSink(
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
         if (streaming) dspChain.onStreamBoundary()
         loop.streamOffsetUs = outputStreamOffsetUs
+        if (isAudible()) {
+            LiveAudioSpectrum.instance.onStreamOffset(outputStreamOffsetUs)
+        }
         super.setOutputStreamOffsetUs(outputStreamOffsetUs)
     }
 
@@ -671,6 +684,9 @@ class PrecisionAudioSink(
         if (isPrecisionActive) {
             dspChain.flush()
         }
+        if (isAudible()) {
+            LiveAudioSpectrum.instance.flush()
+        }
         delegate.flush()
     }
 
@@ -679,6 +695,9 @@ class PrecisionAudioSink(
         dspChain.transition.leadUs = 0L
         loopInterrupted()
         streaming = false
+        if (isAudible()) {
+            LiveAudioSpectrum.instance.flush()
+        }
         processCounter = 0L
         outputByteBuffer.clear()
         outputByteBuffer.flip()

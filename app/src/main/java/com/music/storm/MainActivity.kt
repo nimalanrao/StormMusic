@@ -354,6 +354,7 @@ import com.music.storm.ui.player.NowPlayingScreen
 import com.music.storm.ui.player.classicpod.ClassicPodColor
 import com.music.storm.ui.player.classicpod.ClassicPodHaptics
 import com.music.storm.ui.player.classicpod.ClassicPodPlayerScreen
+import com.music.storm.ui.player.poster.PosterPlayerScreen
 import com.music.storm.ui.player.rememberMiniAutoMixArtwork
 import com.music.storm.ui.player.QueueBulkAction
 import kotlinx.coroutines.CompletableDeferred
@@ -2671,6 +2672,11 @@ private fun StormApp(
         val activePodColorName by AppSettings.classicPodColor.collectAsStateWithLifecycle()
         val activePodClickSound by AppSettings.classicPodClickSound.collectAsStateWithLifecycle()
         val activePodHapticsName by AppSettings.classicPodHaptics.collectAsStateWithLifecycle()
+        val posterVisualizer by AppSettings.posterVisualizer.collectAsStateWithLifecycle()
+        val posterVisualizerScale by AppSettings.posterVisualizerScale.collectAsStateWithLifecycle()
+        val posterBackground by AppSettings.posterBackground.collectAsStateWithLifecycle()
+        val posterSeekArc by AppSettings.posterSeekArc.collectAsStateWithLifecycle()
+        var posterSubScreen by remember(activePlayerTheme) { mutableStateOf<com.music.storm.data.settings.LastPlayerScreen?>(null) }
         if (activePlayerTheme == PlayerTheme.CLASSIC_POD) {
             ClassicPodPlayerScreen(
                 song = displayedSong,
@@ -2732,7 +2738,66 @@ private fun StormApp(
                 onToggleLike = { toggleLikeOf(displayedSong) },
                 onDismiss = { dismissPlayer() },
             )
+        } else if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen == null) {
+            PosterPlayerScreen(
+                song = displayedSong,
+                isPlaying = player.isPlaying,
+                position = player.position,
+                durationMs = player.durationMs,
+                repeatMode = player.repeatMode,
+                shuffleEnabled = shuffleEnabled,
+                isLiked = likeStatusOf(displayedSong) == LikeStatus.LIKE,
+                lyrics = lyrics.orEmpty(),
+                visualizerEnabled = posterVisualizer,
+                visualizerScale = posterVisualizerScale,
+                backgroundStyle = posterBackground,
+                seekArcEnabled = posterSeekArc,
+                onPlayPause = { togglePlayPause() },
+                onNext = { controller?.seekToNextMediaItem() },
+                onPrevious = { controller?.seekToPrevious() },
+                onSeekMs = { targetMs ->
+                    controller?.let { p ->
+                        val duration = p.duration
+                        if (duration > 0) {
+                            p.seekTo(targetMs.coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L)))
+                        }
+                    }
+                },
+                onToggleShuffle = { controller?.toggleShuffle() },
+                onCycleRepeat = {
+                    controller?.let {
+                        val next = when (it.repeatMode) {
+                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                            else -> Player.REPEAT_MODE_OFF
+                        }
+                        AppSettings.setRepeatMode(next)
+                        it.repeatMode = next
+                    }
+                },
+                onToggleLike = { toggleLikeOf(displayedSong) },
+                onOpenSongMenu = {
+                    menuFromQueue = false
+                    menuFromPlayer = true
+                    songMenuOrigin = null
+                    songMenuAnchor = MenuAnchor.consume()
+                    songActions = song
+                    if (!AppSettings.reduceDynamicBlur.value && !playerLiveCanvas) playerBackdrop.capture()
+                },
+                onOpenFullLyrics = {
+                    AppSettings.setLastPlayerScreen(com.music.storm.data.settings.LastPlayerScreen.LYRICS)
+                    posterSubScreen = com.music.storm.data.settings.LastPlayerScreen.LYRICS
+                },
+                onOpenQueue = {
+                    AppSettings.setLastPlayerScreen(com.music.storm.data.settings.LastPlayerScreen.QUEUE)
+                    posterSubScreen = com.music.storm.data.settings.LastPlayerScreen.QUEUE
+                },
+                onDismiss = { dismissPlayer() },
+            )
         } else {
+        if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen != null) {
+            BackHandler(enabled = true) { posterSubScreen = null }
+        }
         NowPlayingScreen(
             song = displayedSong,
             playedBy = playedBy,

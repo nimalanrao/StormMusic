@@ -5,6 +5,7 @@ import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -33,8 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,6 +97,7 @@ import io.github.neoruaa.glasmio.ui.rememberMenuDragSelectionLayer
 import io.github.neoruaa.glasmio.ui.rememberMenuItemHighlight
 import io.github.neoruaa.glasmio.ui.rememberMenuPanelFlex
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -104,6 +108,7 @@ import kotlinx.coroutines.launch
 internal object AccountAvatarAnchor {
     @JvmField var bounds: Rect? = null
     var morphing: Boolean by mutableStateOf(false)
+    var morphProgress: Float by mutableFloatStateOf(0f)
 }
 
 /**
@@ -163,6 +168,8 @@ fun AccountProfileSelector(
     val menuDrag = remember { GlasmioMenuDragSelection() }
     val interactiveHighlight = remember(scope) { InteractiveHighlight(scope) }
     val scrimAlpha = remember { Animatable(0f) }
+    // 0f = avatar crisp & visible, 1f = avatar blurred & hidden while menu is open.
+    val anchorHideProgress = remember { Animatable(0f) }
 
     var anchorSnapshot by remember { mutableStateOf<Rect?>(null) }
     var overlayOffsetInWindow by remember { mutableStateOf(Offset.Zero) }
@@ -172,7 +179,18 @@ fun AccountProfileSelector(
     var measuredPanelHeight by remember { mutableStateOf<Int?>(null) }
 
     DisposableEffect(Unit) {
-        onDispose { AccountAvatarAnchor.morphing = false }
+        onDispose {
+            AccountAvatarAnchor.morphing = false
+            AccountAvatarAnchor.morphProgress = 0f
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { anchorHideProgress.value.coerceIn(0f, 1f) }.collect { hide ->
+            if (AccountAvatarAnchor.morphing) {
+                AccountAvatarAnchor.morphProgress = hide
+            }
+        }
     }
 
     var managing by remember { mutableStateOf(false) }
@@ -183,7 +201,7 @@ fun AccountProfileSelector(
     LaunchedEffect(visible, reduceMotion) {
         if (visible) {
             anchorSnapshot = AccountAvatarAnchor.bounds
-            AccountAvatarAnchor.morphing = !reduceMotion
+            AccountAvatarAnchor.morphing = true
             val tick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 HapticFeedbackConstants.SEGMENT_TICK
             } else {
@@ -192,7 +210,10 @@ fun AccountProfileSelector(
             view.performHapticFeedback(tick)
 
             if (reduceMotion) {
-                scrimAlpha.animateTo(1f, tween(durationMillis = 120, easing = LinearEasing))
+                coroutineScope {
+                    launch { scrimAlpha.animateTo(1f, tween(durationMillis = 120, easing = LinearEasing)) }
+                    launch { anchorHideProgress.animateTo(1f, tween(durationMillis = 120, easing = LinearEasing)) }
+                }
             } else {
                 val (origin, targetLocal, sourceLocal) = snapshotFlow {
                     val o = overlayScreenOrigin
@@ -219,22 +240,39 @@ fun AccountProfileSelector(
                 liquidMotion.setOpeningDirection(false)
                 coroutineScope {
                     launch { scrimAlpha.animateTo(1f, tween(140)) }
+                    launch { anchorHideProgress.animateTo(1f, tween(190, easing = FastOutSlowInEasing)) }
                     liquidMotion.animateTo(true)
                 }
             }
         } else {
             if (reduceMotion) {
-                scrimAlpha.animateTo(0f, tween(durationMillis = 100, easing = LinearEasing))
+                coroutineScope {
+                    launch { scrimAlpha.animateTo(0f, tween(durationMillis = 120, easing = LinearEasing)) }
+                    launch { anchorHideProgress.animateTo(0f, tween(durationMillis = 140, easing = LinearEasing)) }
+                }
             } else if (liquidMotion.initialized) {
+                // Shrink smoothly back into the avatar anchor center without forming a glass circle;
+                // hold avatar hidden while the panel is still large, then smoothly blur-fade it back in.
+                val origin = overlayScreenOrigin
+                val sourceLocal = panelSourceInOverlay
+                if (origin != null && sourceLocal != null && !sourceLocal.isEmpty) {
+                    liquidMotion.updateClosingPoint(sourceLocal.translate(origin).center)
+                }
                 liquidMotion.setOpeningDirection(false)
                 coroutineScope {
-                    launch { scrimAlpha.animateTo(0f, tween(260)) }
+                    launch { scrimAlpha.animateTo(0f, tween(240)) }
+                    launch {
+                        delay(120L)
+                        anchorHideProgress.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+                    }
                     liquidMotion.animateTo(false)
                 }
             } else {
                 scrimAlpha.snapTo(0f)
+                anchorHideProgress.snapTo(0f)
             }
             AccountAvatarAnchor.morphing = false
+            AccountAvatarAnchor.morphProgress = 0f
             measuredPanelHeight = null
             panelTargetInOverlay = null
             mounted = false
@@ -381,7 +419,7 @@ fun AccountProfileSelector(
                                 menuScale = { 1f },
                                 transformOrigin = TransformOrigin(1f, 0f),
                                 highlight = interactiveHighlight,
-                                sourceHasGlassBackground = true,
+                                sourceHasGlassBackground = false,
                                 sourceMaterial = NavigationGlassMaterial.Clear,
                                 materialContext = materialContext,
                                 contentModifier = selectionLayer?.modifier ?: Modifier,

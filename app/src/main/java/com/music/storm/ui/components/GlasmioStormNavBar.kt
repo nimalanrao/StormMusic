@@ -120,15 +120,14 @@ private class ConvxSpringEasing(private val zeta: Float, private val omegaT: Flo
         if (fraction >= 1f) 1f else raw(fraction) + (1f - end) * fraction
 }
 
-private const val CollapseMorphMs = 560
-private const val ExpandMorphMs = 470
-private val FoldCollapseEasing = ConvxSpringEasing(zeta = 0.55f, omegaT = 7.8f)
-private val FoldExpandEasing = ConvxSpringEasing(zeta = 0.74f, omegaT = 7.8f)
+private const val CollapseMorphMs = 460
+private const val ExpandMorphMs = 440
+// Calm, well-damped navbar fold so the Home circle does not bounce excessively to the left.
+private val NavFoldCollapseEasing = ConvxSpringEasing(zeta = 0.92f, omegaT = 7.4f)
+private val NavFoldExpandEasing = ConvxSpringEasing(zeta = 0.86f, omegaT = 7.4f)
 
 private val ExpandedMiniHeight = 60.dp
 private val ComponentSpacing = 8.dp
-private const val MiniExtrasFullWidthDp = 310f
-private const val MiniExtrasGoneWidthDp = 248f
 
 /**
  * Scroll connection ported from Convx-main's `FloatingTabBarScrollConnection`:
@@ -232,23 +231,40 @@ fun GlasmioStormNavBar(
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
 
     val isInline = scrollConnection.isInline
-    val fold = remember { Animatable(if (isInline) 1f else 0f) }
+    // Damped navbar fold (calm Home/Search shrink with minimal leftward bounce).
+    val navFold = remember { Animatable(if (isInline) 1f else 0f) }
+    // Tactile physics spring exclusively for the mini-player shrinking/expanding.
+    val miniFold = remember { Animatable(if (isInline) 1f else 0f) }
     LaunchedEffect(isInline, reduceAnimation) {
         val target = if (isInline) 1f else 0f
         if (reduceAnimation) {
-            fold.snapTo(target)
+            navFold.snapTo(target)
+            miniFold.snapTo(target)
         } else {
-            fold.animateTo(
-                target,
-                if (isInline) {
-                    tween(CollapseMorphMs, easing = FoldCollapseEasing)
-                } else {
-                    tween(ExpandMorphMs, easing = FoldExpandEasing)
-                },
-            )
+            launch {
+                navFold.animateTo(
+                    target,
+                    if (isInline) {
+                        tween(CollapseMorphMs, easing = NavFoldCollapseEasing)
+                    } else {
+                        tween(ExpandMorphMs, easing = NavFoldExpandEasing)
+                    },
+                )
+            }
+            launch {
+                miniFold.animateTo(
+                    target,
+                    if (isInline) {
+                        spring(dampingRatio = 0.62f, stiffness = 330f)
+                    } else {
+                        spring(dampingRatio = 0.72f, stiffness = 360f)
+                    },
+                )
+            }
         }
     }
-    val foldState: State<Float> = remember(fold) { derivedStateOf { fold.value } }
+    // Clamp compactProgress to [0, 1] so GlasmioNavigationBar never whips the Home circle past its resting edge.
+    val foldState: State<Float> = remember(navFold) { derivedStateOf { navFold.value.coerceIn(0f, 1f) } }
 
     val mainItems = remember(tabs) {
         tabs.dropLast(1).mapIndexed { index, tab ->
@@ -315,7 +331,8 @@ fun GlasmioStormNavBar(
                     song = song,
                     isPlaying = isPlaying,
                     isLoading = isLoading,
-                    foldProgress = { fold.value },
+                    foldProgress = { miniFold.value },
+                    foldVelocity = { miniFold.velocity },
                     animationsActive = animationsActive,
                     onPlayPause = onPlayPause,
                     onNext = onNext,
@@ -338,30 +355,37 @@ fun GlasmioStormNavBar(
         val expandedMiniH = ExpandedMiniHeight.roundToPx()
         val spacing = ComponentSpacing.roundToPx()
 
-        val p = fold.value
-        val clampedP = p.coerceIn(0f, 1f)
+        val navP = navFold.value.coerceIn(0f, 1f)
+        val miniP = miniFold.value
+        val clampedMiniP = miniP.coerceIn(0f, 1f)
+        val overshoot = miniP - clampedMiniP // >0 when shrinking past 1f, <0 when expanding past 0f
         val hasPlayer = measurables.size > 1
 
         // Exact Convx FoldGeometry math aligned to Glasmio's compactInset:
         // At p = 0: full width, sitting 8dp above the 64dp tab bar.
         // At p = 1: centered between left circle [compactInset .. compactInset + inlineCircle]
         // and right circle [width - compactInset - inlineCircle .. width - compactInset] with 8dp gap on both sides.
+        // Allow genuine spring overshoot on mini-player width & height so shrinking feels physical and elastic!
         val sideReservation = (compactInset + inlineCircle + spacing).roundToInt()
         val inlinePlayerWidth = (width - 2 * sideReservation).coerceAtLeast(1)
-        val playerWidth = lerp(width.toFloat(), inlinePlayerWidth.toFloat(), p)
+        val minBounceWidth = (inlinePlayerWidth - 14.dp.roundToPx()).coerceAtLeast(1)
+        val playerWidth = lerp(width.toFloat(), inlinePlayerWidth.toFloat(), miniP)
             .roundToInt()
-            .coerceIn(minOf(inlinePlayerWidth, width), width)
-        val playerHeight = lerp(expandedMiniH.toFloat(), inlineCircle.toFloat(), clampedP)
+            .coerceIn(minBounceWidth, width)
+        // Subtle volume-preserving height breath as the pill compresses & rebounds.
+        val heightElasticPx = (overshoot * 14f * density).coerceIn(-2.5.dp.toPx(), 3.dp.toPx())
+        val playerHeight = (lerp(expandedMiniH.toFloat(), inlineCircle.toFloat(), clampedMiniP) + heightElasticPx)
             .roundToInt()
             .coerceAtLeast(1)
 
         val rowY = if (hasPlayer) {
-            ((expandedMiniH + spacing) * (1f - p)).roundToInt().coerceAtLeast(0)
+            ((expandedMiniH + spacing) * (1f - navP)).roundToInt().coerceAtLeast(0)
         } else {
             0
         }
         val playerX = ((width - playerWidth) / 2f).roundToInt()
-        val playerY = lerp(0f, compactInset, p).roundToInt()
+        val settleDipPx = (overshoot * 34f * density).coerceIn(-4.dp.toPx(), 6.dp.toPx())
+        val playerY = (lerp(0f, compactInset, clampedMiniP) + settleDipPx).roundToInt().coerceAtLeast(0)
 
         val navPlaceable = measurables[0].measure(Constraints.fixed(width, navBarHeight))
         val playerPlaceable = if (hasPlayer) {
@@ -384,6 +408,7 @@ private fun GlasmioDockedMiniPlayer(
     isPlaying: Boolean,
     isLoading: Boolean,
     foldProgress: () -> Float,
+    foldVelocity: () -> Float,
     animationsActive: Boolean,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -408,17 +433,28 @@ private fun GlasmioDockedMiniPlayer(
     val artCorner = 8.dp
     val artCornerPx = with(density) { artCorner.toPx() }
     val artworkShape = remember { ContinuousRoundedRectangle(artCorner) }
-    val pillWidthPx = remember { IntArray(1) }
 
-    // Convx width-driven extras fraction (1f when wide/expanded -> 0f when narrow/inline).
+    // Fold-driven extras fraction (1f when expanded -> cleanly 0f when inline on every screen width).
     val extrasFraction = {
-        val dp = pillWidthPx[0] / density.density
-        ((dp - MiniExtrasGoneWidthDp) / (MiniExtrasFullWidthDp - MiniExtrasGoneWidthDp)).coerceIn(0f, 1f)
+        val f = foldProgress().coerceIn(0f, 1f)
+        (1f - f * 1.48f).coerceIn(0f, 1f)
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                if (!reduceAnimation) {
+                    val v = foldVelocity().coerceIn(-5.5f, 5.5f)
+                    val p = foldProgress()
+                    val bounce = (p - p.coerceIn(0f, 1f)).coerceIn(-0.18f, 0.18f)
+                    // Elastic liquid squash-and-stretch driven by live spring velocity & rebound.
+                    val stretchX = (-v * 0.011f - bounce * 0.14f).coerceIn(-0.045f, 0.045f)
+                    val stretchY = (v * 0.008f + bounce * 0.10f).coerceIn(-0.035f, 0.035f)
+                    scaleX = 1f + stretchX
+                    scaleY = 1f + stretchY
+                }
+            }
             .miniPlayerGestures(
                 pull = pull,
                 onNext = {
@@ -469,11 +505,6 @@ private fun GlasmioDockedMiniPlayer(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
-                .layout { measurable, constraints ->
-                    pillWidthPx[0] = constraints.maxWidth
-                    val placeable = measurable.measure(constraints)
-                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-                }
                 .padding(horizontal = 12.dp),
         ) {
             val fold = foldProgress().coerceIn(0f, 1f)
@@ -676,17 +707,21 @@ private fun Modifier.blurFadeScaledWidth(
     fraction: () -> Float,
 ): Modifier = layout { measurable, constraints ->
     val f = fraction().coerceIn(0f, 1f)
-    val w = (width.roundToPx() * f).roundToInt()
-    val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
-    layout(w, placeable.height) {
-        if (w > 0) {
-            placeable.placeWithLayer(0, 0) {
-                alpha = f
-                val s = lerp(0.68f, 1f, f)
-                scaleX = s
-                scaleY = s
-                if (!reduceBlur && f < 0.98f) {
-                    renderEffect = safeBlurRenderEffect((1f - f) * 7.dp.toPx())
+    if (f < 0.04f) {
+        layout(0, constraints.maxHeight.coerceAtLeast(0)) {}
+    } else {
+        val w = (width.roundToPx() * f).roundToInt()
+        val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+        layout(w, placeable.height) {
+            if (w > 0) {
+                placeable.placeWithLayer(0, 0) {
+                    alpha = ((f - 0.04f) / 0.96f).coerceIn(0f, 1f)
+                    val s = lerp(0.68f, 1f, f)
+                    scaleX = s
+                    scaleY = s
+                    if (!reduceBlur && f < 0.98f) {
+                        renderEffect = safeBlurRenderEffect((1f - f) * 7.dp.toPx())
+                    }
                 }
             }
         }

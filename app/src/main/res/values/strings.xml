@@ -1513,4 +1513,15 @@
     <string name="replay_year_summary_minutes">Minutes listened</string>
     <string name="replay_year_mute">Mute the story</string>
     <string name="replay_year_unmute">Unmute the story</string>
+
+    <!-- Poster Style Player -->
+    <string name="player_theme_poster">Poster</string>
+    <string name="player_theme_poster_subtitle">Circular cover, curved visualizer, expressive synced lyrics</string>
+    <string name="poster_visualizer">Audio visualizer</string>
+    <string name="poster_visualizer_intensity">Visualizer height</string>
+    <string name="poster_background">Poster background</string>
+    <string name="poster_background_cover">Cover</string>
+    <string name="poster_background_dark">Dark</string>
+    <string name="poster_background_black">Black</string>
+    <string name="poster_seek_arc">Curved seek bar</string>
 </resources>

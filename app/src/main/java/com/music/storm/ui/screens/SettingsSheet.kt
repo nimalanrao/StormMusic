@@ -94,7 +94,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import com.music.storm.data.settings.PosterBackgroundStyle
 import com.music.storm.ui.components.IosSwitch
+import com.music.storm.ui.player.poster.PosterMiniPreview
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -284,6 +288,10 @@ fun SettingsScreen(
     val classicPodColorName by AppSettings.classicPodColor.collectAsStateWithLifecycle()
     val classicPodClickSound by AppSettings.classicPodClickSound.collectAsStateWithLifecycle()
     val classicPodHapticsName by AppSettings.classicPodHaptics.collectAsStateWithLifecycle()
+    val posterVisualizer by AppSettings.posterVisualizer.collectAsStateWithLifecycle()
+    val posterVisualizerScale by AppSettings.posterVisualizerScale.collectAsStateWithLifecycle()
+    val posterBackground by AppSettings.posterBackground.collectAsStateWithLifecycle()
+    val posterSeekArc by AppSettings.posterSeekArc.collectAsStateWithLifecycle()
     val syncedLyrics by AppSettings.syncedLyrics.collectAsStateWithLifecycle()
     val hideLyricsPreview by AppSettings.hideLyricsPreview.collectAsStateWithLifecycle()
     val lyricsSources by AppSettings.lyricsSources.collectAsStateWithLifecycle()
@@ -1171,6 +1179,11 @@ fun SettingsScreen(
                                 darkLcd = previewDark,
                                 currentSong = currentSong,
                             )
+                            PlayerTheme.POSTER -> PosterMiniPreview(
+                                currentSong = currentSong,
+                                visualizerEnabled = posterVisualizer,
+                                backgroundStyle = posterBackground,
+                            )
                             PlayerTheme.DEFAULT -> {
                             val previewBg = androidx.compose.ui.graphics.Brush.verticalGradient(
                                 listOf(Color(0xFF1E293B), Color(0xFF0F172A)),
@@ -1318,6 +1331,55 @@ fun SettingsScreen(
                                 performPodHaptic(settingsView, picked, isPrimaryClick = true)
                             },
                             modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 16.dp),
+                        )
+                    }
+                }
+                if (playerTheme == PlayerTheme.POSTER) {
+                    val visualizerTitle = stringResource(R.string.poster_visualizer)
+                    row(visualizerTitle, "poster", "visualizer", "spectrum", "bars", "dots", divided = false) {
+                        SettingsSubRow(
+                            title = visualizerTitle,
+                            checked = posterVisualizer,
+                            onCheckedChange = AppSettings::setPosterVisualizer,
+                        )
+                    }
+                    if (posterVisualizer) {
+                        val intensityTitle = stringResource(R.string.poster_visualizer_intensity)
+                        val intensityPct = "${(posterVisualizerScale * 100f).roundToInt()}%"
+                        row(intensityTitle, "poster", "visualizer", "height", "intensity", "scale", divided = false) {
+                            SettingsRow(
+                                icon = Icons.Rounded.GraphicEq,
+                                title = intensityTitle,
+                                value = intensityPct,
+                            )
+                            GlasmioSettingsSlider(
+                                value = posterVisualizerScale,
+                                valueRange = 0.4f..1.8f,
+                                onValueChange = AppSettings::setPosterVisualizerScale,
+                                modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                            )
+                        }
+                    }
+                    val seekArcTitle = stringResource(R.string.poster_seek_arc)
+                    row(seekArcTitle, "poster", "seek", "ring", "arc", divided = false) {
+                        SettingsSubRow(
+                            title = seekArcTitle,
+                            checked = posterSeekArc,
+                            onCheckedChange = AppSettings::setPosterSeekArc,
+                        )
+                    }
+                    val bgTitle = stringResource(R.string.poster_background)
+                    row(bgTitle, "poster", "background", "gradient", "black", divided = false) {
+                        SettingsRow(
+                            icon = SfIcons.Gradient,
+                            title = bgTitle,
+                            value = posterBackground.localizedLabel(),
+                        )
+                        SegmentedControl(
+                            options = PosterBackgroundStyle.entries.map { it.localizedLabel() },
+                            selectedIndex = PosterBackgroundStyle.entries.indexOf(posterBackground),
+                            onSelect = { AppSettings.setPosterBackground(PosterBackgroundStyle.entries[it]) },
+                            modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                         )
                     }
                 }
@@ -2146,11 +2208,11 @@ fun SettingsScreen(
         }
 
         if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = stringResource(R.string.about)) {
-            row("Version", "beta", "storm", "0.01") {
+            row("Version", "beta", "storm", "0.03") {
                 SettingsRow(
                     icon = SfIcons.MusicNote,
                     title = "Version",
-                    value = "v0.01 Beta",
+                    value = "v0.03 Beta",
                 )
             }
             row("nimalanrao", "github", "credits", "developer") {
@@ -2181,6 +2243,34 @@ fun SettingsScreen(
                     },
                 )
             }
+            row("Mochy Music", "Roo", "realidkroo", "github", "credits", "poster") {
+                CreditProfileRow(
+                    name = "Mochy Music · Roo",
+                    handle = "github.com/realidkroo/Mochy-Music",
+                    avatarUrl = "https://github.com/realidkroo.png",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realidkroo/Mochy-Music")),
+                            )
+                        }
+                    },
+                )
+            }
+            row("Mochy Music", "key", "realkeichi", "github", "credits") {
+                CreditProfileRow(
+                    name = "Mochy Music · key",
+                    handle = "github.com/realkeichi",
+                    avatarUrl = "https://github.com/realkeichi.png",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realkeichi")),
+                            )
+                        }
+                    },
+                )
+            }
         }
 
         // Read after every group above has had its turn at the query, which is
@@ -2192,7 +2282,7 @@ fun SettingsScreen(
         // Bottom colophon on both the main Settings page and the About page.
         if ((section == null || section == SettingsCategory.ABOUT) && searchQuery.isBlank()) {
             Text(
-                text = "Storm v0.01 Beta\ninspired by BitChord",
+                text = "Storm v0.03 Beta\nBased on BitChord",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -2487,8 +2577,7 @@ private fun ThemeMode.localizedLabel(): String = stringResource(
 )
 
 /**
- * Liquid Glass 4-point capsule slider (white active left side, grey inactive right side,
- * white pill thumb, 4 snap points — no percentages).
+ * 1:1 Glasmio Liquid Glass 4-point slider (refractive glass lens thumb + discrete haptic snaps).
  */
 @Composable
 private fun LiquidGlassFourPointSlider(
@@ -2499,108 +2588,42 @@ private fun LiquidGlassFourPointSlider(
 ) {
     val count = labels.size.coerceAtLeast(2)
     val clampedIndex = selectedIndex.coerceIn(0, count - 1)
-    val fraction = clampedIndex.toFloat() / (count - 1).toFloat()
-    val animatedFraction by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = fraction,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.82f,
-            stiffness = 520f,
-        ),
-        label = "hapticsSliderFrac",
-    )
+    var sliderValue by remember(count) { androidx.compose.runtime.mutableFloatStateOf(clampedIndex.toFloat()) }
+    LaunchedEffect(clampedIndex) {
+        if (sliderValue.roundToInt() != clampedIndex) {
+            sliderValue = clampedIndex.toFloat()
+        }
+    }
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val sliderBackdrop = rememberCanvasBackdrop { drawRect(surfaceColor) }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f))
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(24.dp),
-                )
-                .pointerInput(count) {
-                    detectTapGestures { offset ->
-                        val usable = (size.width - 36.dp.toPx()).coerceAtLeast(1f)
-                        val rel = ((offset.x - 18.dp.toPx()) / usable).coerceIn(0f, 1f)
-                        val snapped = (rel * (count - 1)).roundToInt().coerceIn(0, count - 1)
-                        onSelect(snapped)
-                    }
+        GlasmioSlider(
+            value = sliderValue,
+            onValueChange = { raw ->
+                sliderValue = raw
+                val snapped = raw.roundToInt().coerceIn(0, count - 1)
+                if (snapped != clampedIndex) {
+                    onSelect(snapped)
                 }
-                .pointerInput(count) {
-                    detectHorizontalDragGestures { change, _ ->
-                        change.consume()
-                        val usable = (size.width - 36.dp.toPx()).coerceAtLeast(1f)
-                        val rel = ((change.position.x - 18.dp.toPx()) / usable).coerceIn(0f, 1f)
-                        val snapped = (rel * (count - 1)).roundToInt().coerceIn(0, count - 1)
-                        if (snapped != clampedIndex) {
-                            onSelect(snapped)
-                        }
-                    }
+            },
+            valueRange = 0f..(count - 1).toFloat(),
+            backdrop = sliderBackdrop,
+            onValueChangeFinished = {
+                val snapped = sliderValue.roundToInt().coerceIn(0, count - 1)
+                sliderValue = snapped.toFloat()
+                if (snapped != clampedIndex) {
+                    onSelect(snapped)
                 }
-                .padding(horizontal = 18.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val trackWidth = maxWidth
-            val thumbWidth = 34.dp
-            val thumbHeight = 24.dp
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
 
-            // Inactive right track (grey)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF9CA3AF).copy(alpha = 0.45f)),
-            )
-
-            // Active left track (crisp white)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animatedFraction.coerceIn(0f, 1f))
-                    .height(6.dp)
-                    .clip(CircleShape)
-                    .background(Color.White),
-            )
-
-            // 4 discrete snap-point ticks
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                repeat(count) { idx ->
-                    val active = idx <= clampedIndex
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (active) Color.White else Color(0xFF6B7280).copy(alpha = 0.7f)),
-                    )
-                }
-            }
-
-            // Crisp white pill thumb
-            val thumbOffset = ((trackWidth - thumbWidth) * animatedFraction).coerceIn(0.dp, (trackWidth - thumbWidth).coerceAtLeast(0.dp))
-            Box(
-                modifier = Modifier
-                    .offset(x = thumbOffset)
-                    .width(thumbWidth)
-                    .height(thumbHeight)
-                    .shadow(elevation = 4.dp, shape = RoundedCornerShape(12.dp))
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White)
-                    .border(0.75.dp, Color.Black.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
-            )
-        }
-
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             labels.forEachIndexed { idx, label ->
@@ -2610,17 +2633,43 @@ private fun LiquidGlassFourPointSlider(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable {
+                        sliderValue = idx.toFloat()
+                        onSelect(idx)
+                    },
                 )
             }
         }
     }
 }
 
+/**
+ * 1:1 Glasmio Liquid Glass continuous slider for Appearance customizations.
+ */
+@Composable
+private fun GlasmioSettingsSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val sliderBackdrop = rememberCanvasBackdrop { drawRect(surfaceColor) }
+    GlasmioSlider(
+        value = value.coerceIn(valueRange),
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        backdrop = sliderBackdrop,
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
 @Composable
 private fun CreditProfileRow(
     name: String,
     handle: String,
-    @androidx.annotation.DrawableRes avatarRes: Int,
+    @androidx.annotation.DrawableRes avatarRes: Int? = null,
+    avatarUrl: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -2630,19 +2679,37 @@ private fun CreditProfileRow(
             .padding(horizontal = ROW_INSET, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(
-            painter = painterResource(avatarRes),
-            contentDescription = name,
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    shape = CircleShape,
-                ),
-        )
+        val avatarModifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                shape = CircleShape,
+            )
+        when {
+            avatarRes != null -> Image(
+                painter = painterResource(avatarRes),
+                contentDescription = name,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = avatarModifier,
+            )
+            !avatarUrl.isNullOrBlank() -> AsyncImage(
+                model = avatarUrl,
+                contentDescription = name,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = avatarModifier,
+            )
+            else -> Box(avatarModifier, contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = SfIcons.MusicNote,
+                    contentDescription = name,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -2671,6 +2738,7 @@ private fun PlayerTheme.localizedLabel(): String = stringResource(
     when (this) {
         PlayerTheme.DEFAULT -> R.string.player_theme_default
         PlayerTheme.CLASSIC_POD -> R.string.player_theme_classic_pod
+        PlayerTheme.POSTER -> R.string.player_theme_poster
     },
 )
 
@@ -2679,6 +2747,16 @@ private fun PlayerTheme.description(): String = stringResource(
     when (this) {
         PlayerTheme.DEFAULT -> R.string.player_theme_default_subtitle
         PlayerTheme.CLASSIC_POD -> R.string.player_theme_classic_pod_subtitle
+        PlayerTheme.POSTER -> R.string.player_theme_poster_subtitle
+    },
+)
+
+@Composable
+private fun PosterBackgroundStyle.localizedLabel(): String = stringResource(
+    when (this) {
+        PosterBackgroundStyle.COVER_GRADIENT -> R.string.poster_background_cover
+        PosterBackgroundStyle.DARK_GRADIENT -> R.string.poster_background_dark
+        PosterBackgroundStyle.PURE_BLACK -> R.string.poster_background_black
     },
 )
 

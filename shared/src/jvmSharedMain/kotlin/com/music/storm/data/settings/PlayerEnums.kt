@@ -34,6 +34,16 @@ enum class PlayerTheme {
 
     /** Classic iPod 6th/7th Gen shell, LCD screen, Cover Flow, Lyrics, and Click Wheel. */
     CLASSIC_POD,
+
+    /** Mochy-Music 1:1 Poster style: giant circular cover, curved rim visualizer & seek arc, expressive lyrics, vertical pills. */
+    POSTER,
+}
+
+/** Background treatment behind the Poster Style player. */
+enum class PosterBackgroundStyle {
+    COVER_GRADIENT,
+    DARK_GRADIENT,
+    PURE_BLACK,
 }
 
 /** The surface that was last open inside the expanded player. */

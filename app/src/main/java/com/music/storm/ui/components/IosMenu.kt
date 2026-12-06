@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -105,6 +106,7 @@ import io.github.neoruaa.glasmio.ui.rememberMenuDragSelectionLayer
 import io.github.neoruaa.glasmio.ui.rememberMenuItemHighlight
 import io.github.neoruaa.glasmio.ui.rememberMenuPanelFlex
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -494,6 +496,8 @@ fun <T : Any> IosMenuPopover(
     val menuDrag = remember { GlasmioMenuDragSelection() }
     val interactiveHighlight = remember(scope) { InteractiveHighlight(scope) }
     val scrimAlpha = remember { Animatable(0f) }
+    // 0f = resting 3-dot icon crisp & visible, 1f = fully blurred out while menu is open.
+    val anchorHideProgress = remember { Animatable(0f) }
 
     var overlayOffsetInWindow by remember { mutableStateOf(Offset.Zero) }
     var overlayScreenOrigin by remember { mutableStateOf<Offset?>(null) }
@@ -502,14 +506,23 @@ fun <T : Any> IosMenuPopover(
     var panelOpensAbove by remember { mutableStateOf(false) }
     var measuredPanelHeight by remember { mutableStateOf<Int?>(null) }
 
-    // Hide the static ⋮/⋯ button while Glasmio's liquid morph owns the source lobe.
-    DisposableEffect(menuAnchor, open) {
-        if (open && menuAnchor != null) {
+    // Keep morphingBounds alive across the entire close blur-fade-in (keyed ONLY on menuAnchor, never open!).
+    DisposableEffect(menuAnchor) {
+        if (menuAnchor != null) {
             MenuAnchor.morphingBounds = menuAnchor
         }
         onDispose {
             if (MenuAnchor.morphingBounds == menuAnchor) {
                 MenuAnchor.morphingBounds = null
+                MenuAnchor.morphProgress = 0f
+            }
+        }
+    }
+
+    LaunchedEffect(menuAnchor) {
+        snapshotFlow { anchorHideProgress.value.coerceIn(0f, 1f) }.collect { hide ->
+            if (MenuAnchor.morphingBounds == menuAnchor) {
+                MenuAnchor.morphProgress = hide
             }
         }
     }
@@ -525,7 +538,10 @@ fun <T : Any> IosMenuPopover(
             view.performHapticFeedback(tick)
 
             if (reduceMotion) {
-                scrimAlpha.animateTo(1f, tween(durationMillis = 120, easing = LinearEasing))
+                coroutineScope {
+                    launch { scrimAlpha.animateTo(1f, tween(durationMillis = 120, easing = LinearEasing)) }
+                    launch { anchorHideProgress.animateTo(1f, tween(durationMillis = 120, easing = LinearEasing)) }
+                }
             } else {
                 val (origin, targetLocal, sourceLocal) = snapshotFlow {
                     val o = overlayScreenOrigin
@@ -552,23 +568,40 @@ fun <T : Any> IosMenuPopover(
                 liquidMotion.setOpeningDirection(panelOpensAbove)
                 coroutineScope {
                     launch { scrimAlpha.animateTo(1f, tween(140)) }
+                    launch { anchorHideProgress.animateTo(1f, tween(190, easing = FastOutSlowInEasing)) }
                     liquidMotion.animateTo(true)
                 }
             }
         } else {
             if (reduceMotion) {
-                scrimAlpha.animateTo(0f, tween(durationMillis = 100, easing = LinearEasing))
+                coroutineScope {
+                    launch { scrimAlpha.animateTo(0f, tween(durationMillis = 120, easing = LinearEasing)) }
+                    launch { anchorHideProgress.animateTo(0f, tween(durationMillis = 140, easing = LinearEasing)) }
+                }
             } else if (liquidMotion.initialized) {
+                // Shrink straight back to the anchor center without forming a lingering glass circle;
+                // hold the original ⋮/⋯ icon hidden while the panel is still large, then smoothly blur-fade it back in.
+                val origin = overlayScreenOrigin
+                val sourceLocal = panelSourceInOverlay
+                if (origin != null && sourceLocal != null && !sourceLocal.isEmpty) {
+                    liquidMotion.updateClosingPoint(sourceLocal.translate(origin).center)
+                }
                 liquidMotion.setOpeningDirection(panelOpensAbove)
                 coroutineScope {
-                    launch { scrimAlpha.animateTo(0f, tween(260)) }
+                    launch { scrimAlpha.animateTo(0f, tween(240)) }
+                    launch {
+                        delay(120L)
+                        anchorHideProgress.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+                    }
                     liquidMotion.animateTo(false)
                 }
             } else {
                 scrimAlpha.snapTo(0f)
+                anchorHideProgress.snapTo(0f)
             }
             if (MenuAnchor.morphingBounds == menuAnchor) {
                 MenuAnchor.morphingBounds = null
+                MenuAnchor.morphProgress = 0f
             }
             measuredPanelHeight = null
             panelTargetInOverlay = null
@@ -714,7 +747,7 @@ fun <T : Any> IosMenuPopover(
                             menuScale = { 1f },
                             transformOrigin = TransformOrigin(1f, if (panelOpensAbove) 1f else 0f),
                             highlight = interactiveHighlight,
-                            sourceHasGlassBackground = true,
+                            sourceHasGlassBackground = false,
                             sourceMaterial = NavigationGlassMaterial.Clear,
                             materialContext = materialContext,
                             contentModifier = selectionLayer?.modifier ?: Modifier,

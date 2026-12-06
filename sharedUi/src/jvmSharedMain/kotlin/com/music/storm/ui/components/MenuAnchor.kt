@@ -4,12 +4,15 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -17,6 +20,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import kotlin.math.abs
 
 /**
@@ -41,6 +46,13 @@ object MenuAnchor {
      * takes over as the single element turning from a circle into the menu card.
      */
     var morphingBounds: Rect? by mutableStateOf(null)
+
+    /**
+     * Live morph expansion progress (`0f` = resting icon, `1f` = menu open).
+     * Drives smooth blur-fade-out when opening and blur-fade-in when closing
+     * without leaving a detached circle behind.
+     */
+    var morphProgress: Float by mutableFloatStateOf(0f)
 
     internal fun record(bounds: Rect) {
         this.bounds = bounds
@@ -75,8 +87,25 @@ fun Modifier.menuAnchor(): Modifier {
         .onPlaced { anchor.coordinates = it }
         .graphicsLayer {
             val coords = anchor.coordinates?.takeIf { it.isAttached }
-            val hidden = coords != null && MenuAnchor.matchesMorphAnchor(coords.boundsInWindow())
-            alpha = if (hidden) 0f else 1f
+            val active = coords != null && MenuAnchor.matchesMorphAnchor(coords.boundsInWindow())
+            if (active) {
+                val vis = (1f - MenuAnchor.morphProgress).coerceIn(0f, 1f)
+                alpha = vis
+                val scale = lerp(0.68f, 1f, vis)
+                scaleX = scale
+                scaleY = scale
+                val blurPx = (1f - vis) * 11.dp.toPx()
+                renderEffect = if (vis > 0.01f && blurPx > 0.5f) {
+                    BlurEffect(blurPx, blurPx, TileMode.Decal)
+                } else {
+                    null
+                }
+            } else {
+                alpha = 1f
+                scaleX = 1f
+                scaleY = 1f
+                renderEffect = null
+            }
         }
         .pointerInput(Unit) {
             awaitEachGesture {

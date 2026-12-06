@@ -561,7 +561,24 @@ fun TopBarAccountButton(
             }
             .graphicsLayer {
                 translationY = translation.value
-                alpha = if (AccountAvatarAnchor.morphing) 0f else 1f
+                if (AccountAvatarAnchor.morphing) {
+                    val vis = (1f - AccountAvatarAnchor.morphProgress).coerceIn(0f, 1f)
+                    alpha = vis
+                    val s = androidx.compose.ui.util.lerp(0.68f, 1f, vis)
+                    scaleX = s
+                    scaleY = s
+                    val blurPx = (1f - vis) * 11.dp.toPx()
+                    renderEffect = if (vis > 0.01f && blurPx > 0.5f) {
+                        safeBlurRenderEffect(blurPx)
+                    } else {
+                        null
+                    }
+                } else {
+                    alpha = 1f
+                    scaleX = 1f
+                    scaleY = 1f
+                    renderEffect = null
+                }
             }
             .pointerInput(onSwipeProfile) {
                 if (onSwipeProfile == null) return@pointerInput
