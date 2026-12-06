@@ -70,7 +70,7 @@ fun AccountChannelDialog(
     modifier: Modifier = Modifier,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val shape = RoundedCornerShape(ALERT_CORNER)
+    val shape = ALERT_SHAPE
 
     Box(
         modifier = modifier

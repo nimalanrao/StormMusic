@@ -36,7 +36,7 @@ import com.music.storm.ui.utils.containSheetGestures
 import com.music.storm.ui.player.LocalPlayerFrost
 import dev.chrisbanes.haze.HazeState
 
-private val POPUP_CARD_SHAPE = RoundedCornerShape(ALERT_CORNER)
+private val POPUP_CARD_SHAPE = ALERT_SHAPE
 private val POPUP_SCRIM_COLOR = Color.Black.copy(alpha = 0.4f)
 private val POPUP_WIDTH = 320.dp
 private val POPUP_CONTENT_MAX_HEIGHT = 420.dp

@@ -135,6 +135,13 @@ target_link_options(storm_usb PRIVATE
 set_property(TARGET storm_usb APPEND PROPERTY LINK_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/bitperfect/exports.map")
 
+# Glasmio liquid-menu & bottom-nav CASDF native library (NEON/SSE2 SIMD).
+add_library(glasmio_liquid_menu_sdf SHARED glasmio/liquid_menu_sdf.cpp)
+target_compile_features(glasmio_liquid_menu_sdf PRIVATE cxx_std_17)
+target_compile_options(glasmio_liquid_menu_sdf PRIVATE -O3 -fno-math-errno -ffp-contract=off -fvisibility=hidden)
+target_link_options(glasmio_liquid_menu_sdf PRIVATE "-Wl,-z,max-page-size=16384")
+set_target_properties(glasmio_liquid_menu_sdf PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+
 # Host/emulator native tests are opt-in so ordinary app builds do not grow a
 # second test executable. The policy header has no libusb dependency.
 option(BCHORD_BUILD_NATIVE_TESTS "Build Storm native regression tests" OFF)

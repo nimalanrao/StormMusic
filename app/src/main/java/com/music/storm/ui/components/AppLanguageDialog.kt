@@ -122,7 +122,7 @@ fun AppLanguageDialog(
         return
     }
 
-    val shape = RoundedCornerShape(ALERT_CORNER)
+    val shape = ALERT_SHAPE
     // Full script tag (zh-Hant / zh-Hans preserved); legacy bare "zh" reads as Simplified.
     val currentLanguage = com.music.storm.data.LocaleTags.normalizeAppTag(
         AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag()

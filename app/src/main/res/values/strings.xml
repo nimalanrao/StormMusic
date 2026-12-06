@@ -152,6 +152,7 @@
     <string name="login_failed">Login failed</string>
     <string name="song_cache_cleared">Song cache cleared</string>
     <string name="image_cache_cleared">Image cache cleared</string>
+    <string name="lyrics_cache_cleared">Lyrics cache cleared</string>
     <string name="no_equalizer">No system equalizer on this device</string>
     <string name="no_dolby_atmos">No Dolby Atmos panel on this device</string>
     <string name="dolby_atmos_open_failed">Couldn’t open Dolby Atmos settings</string>
@@ -391,6 +392,8 @@
     <string name="disable_blend_effects_subtitle">Shows player icons, text and dark menus in plain white instead of tinting them with the artwork</string>
     <string name="liquid_glass">Liquid Glass</string>
     <string name="liquid_glass_subtitle">Real refracting glass on the floating nav bar. Android 12+ only; uses more GPU.</string>
+    <string name="glasmio_nav_bar">Glasmio Navigation Bar</string>
+    <string name="glasmio_nav_bar_subtitle">iOS 27 liquid glass tab bar with magnifying lens, drag scrubbing and scroll-to-compact</string>
     <string name="progressive_blur">Progressive Blur</string>
     <string name="glass_performance">Better Performance for Glass</string>
     <string name="liquid_glass_unavailable">Requires Android 12 or newer</string>
@@ -425,6 +428,12 @@
     <string name="clear_song_cache_subtitle">Frees space used by downloaded audio</string>
     <string name="clear_image_cache">Clear image cache</string>
     <string name="clear_image_cache_subtitle">Frees space used by album artwork</string>
+    <string name="cached_lyrics">Cached lyrics</string>
+    <string name="cached_lyrics_count_size">%1$d tracks · %2$s</string>
+    <string name="cached_lyrics_none">No cached lyrics yet. Play a song with lyrics to save them automatically.</string>
+    <string name="cached_lyrics_empty_text">No lyrics text stored.</string>
+    <string name="clear_lyrics_cache">Clear lyrics cache</string>
+    <string name="clear_lyrics_cache_subtitle">Deletes all saved lyrics from device cache</string>
     <string name="play_next_on_swipe">Play next on swipe</string>
     <string name="dont_repeat_songs">Don’t repeat songs in current session</string>
     <string name="stop_music_on_close">Stop music on close from recents</string>

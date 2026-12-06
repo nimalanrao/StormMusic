@@ -1,0 +1,694 @@
+package com.music.storm.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.capsule.ContinuousRoundedRectangle
+import com.kyant.shapes.Capsule
+import com.music.storm.R
+import com.music.storm.data.model.Song
+import com.music.storm.data.settings.AppSettings
+import com.music.storm.ui.haptics.Haptic
+import com.music.storm.ui.haptics.rememberHaptics
+import com.music.storm.ui.player.PlayerDock
+import com.music.storm.ui.player.morph.PlayerMorph
+import com.music.storm.ui.player.morph.miniArtworkMorphSource
+import com.music.storm.ui.player.morph.miniContainerMorphSource
+import com.music.storm.ui.player.morph.recordPlayerLayer
+import com.music.storm.ui.player.morph.registerMiniControlsNextRect
+import com.music.storm.ui.player.morph.registerMiniControlsPlayRect
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.navigationGlassBackground
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
+import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
+import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
+import io.github.neoruaa.glasmio.ui.GlasmioTabItem
+import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+// Analytical fixed-duration spring easings ported 1:1 from Convx-main (BarMotion.kt / FoldingTabBar.kt).
+private class ConvxSpringEasing(private val zeta: Float, private val omegaT: Float = 7.8f) : Easing {
+    private val root = sqrt(1f - zeta * zeta)
+    private val end = raw(1f)
+
+    private fun raw(t: Float): Float {
+        val wd = omegaT * root * t
+        return 1f - exp(-zeta * omegaT * t) * (cos(wd) + zeta / root * sin(wd))
+    }
+
+    override fun transform(fraction: Float): Float =
+        if (fraction >= 1f) 1f else raw(fraction) + (1f - end) * fraction
+}
+
+private const val CollapseMorphMs = 560
+private const val ExpandMorphMs = 470
+private val FoldCollapseEasing = ConvxSpringEasing(zeta = 0.55f, omegaT = 7.8f)
+private val FoldExpandEasing = ConvxSpringEasing(zeta = 0.74f, omegaT = 7.8f)
+
+private val ExpandedMiniHeight = 60.dp
+private val ComponentSpacing = 8.dp
+private const val MiniExtrasFullWidthDp = 310f
+private const val MiniExtrasGoneWidthDp = 248f
+
+/**
+ * Scroll connection ported from Convx-main's `FloatingTabBarScrollConnection`:
+ * scrolling down collapses the tab bar + docks the mini-player inline between
+ * the active tab circle and the Search circle; reaching the top (or tapping
+ * the active tab circle) expands it back out.
+ */
+@Stable
+class GlasmioFoldingNavScrollConnection : NestedScrollConnection {
+    var isInline by mutableStateOf(false)
+        private set
+
+    var enabled by mutableStateOf(true)
+    private var accumulatedUpPx = 0f
+    private var accumulatedDownPx = 0f
+
+    fun expand() {
+        isInline = false
+        accumulatedUpPx = 0f
+        accumulatedDownPx = 0f
+    }
+
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource,
+    ): Offset {
+        if (!enabled) return Offset.Zero
+        // Reached the top edge of the list (unconsumed downward pull / upward scroll remainder).
+        if (available.y > 0.5f) {
+            isInline = false
+            accumulatedUpPx = 0f
+            accumulatedDownPx = 0f
+            return Offset.Zero
+        }
+        val dy = consumed.y
+        if (abs(dy) <= 0.5f) return Offset.Zero
+        if (dy < 0f) {
+            // Scrolling down into content -> collapse inline cleanly.
+            accumulatedUpPx = 0f
+            accumulatedDownPx += -dy
+            if (!isInline && accumulatedDownPx > 24f) {
+                isInline = true
+                accumulatedDownPx = 0f
+            }
+        } else {
+            // Scrolling back up -> expand once clear upward drag occurs.
+            accumulatedDownPx = 0f
+            accumulatedUpPx += dy
+            if (isInline && accumulatedUpPx > 48f) {
+                isInline = false
+                accumulatedUpPx = 0f
+            }
+        }
+        return Offset.Zero
+    }
+}
+
+@Composable
+fun rememberGlasmioFoldingNavScrollConnection(): GlasmioFoldingNavScrollConnection =
+    remember { GlasmioFoldingNavScrollConnection() }
+
+/**
+ * Unified Glasmio + Convx Liquid Glass Bottom Navigation Bar & Docked Mini-Player.
+ *
+ * - Expanded (`fold = 0`): Full-width Glasmio liquid-glass mini-player (`60dp`) stacked `8dp`
+ *   above the `64dp` Glasmio 4-tab pill + detached `64dp` Search circle.
+ * - Collapsed/inline (`fold = 1`, driven by Convx's analytical springs):
+ *   Left `56dp` active-tab glass circle, middle `56dp` docked glass mini-player smoothly
+ *   resized into the exact centered gap with `8dp` symmetric spacing on both sides, and
+ *   right `56dp` Search glass circle.
+ * - Next button smoothly collapses in width and blur-fades out during resize; Play/Pause
+ *   features blur-fade + scale on toggle and subtle optical blur-fade across resize.
+ */
+@Composable
+fun GlasmioStormNavBar(
+    tabs: List<BottomTab>,
+    selectedIndex: Int,
+    onTabSelected: (Int) -> Unit,
+    scrollConnection: GlasmioFoldingNavScrollConnection,
+    song: Song?,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onExpand: () -> Unit,
+    hasOverlayRoute: Boolean = false,
+    controlsLocked: Boolean = false,
+    onBlockedControl: () -> Unit = {},
+    dock: PlayerDock? = null,
+    pull: MiniPlayerPull? = null,
+    animationsActive: Boolean = true,
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop = LocalGlassBackdrop.current,
+    onActiveTabTap: () -> Unit = {},
+    autoMixArtwork: (@Composable (String?, Modifier) -> Unit)? = null,
+) {
+    if (tabs.size < 2) return
+    val haptics = rememberHaptics()
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+
+    val isInline = scrollConnection.isInline
+    val fold = remember { Animatable(if (isInline) 1f else 0f) }
+    LaunchedEffect(isInline, reduceAnimation) {
+        val target = if (isInline) 1f else 0f
+        if (reduceAnimation) {
+            fold.snapTo(target)
+        } else {
+            fold.animateTo(
+                target,
+                if (isInline) {
+                    tween(CollapseMorphMs, easing = FoldCollapseEasing)
+                } else {
+                    tween(ExpandMorphMs, easing = FoldExpandEasing)
+                },
+            )
+        }
+    }
+    val foldState: State<Float> = remember(fold) { derivedStateOf { fold.value } }
+
+    val mainItems = remember(tabs) {
+        tabs.dropLast(1).mapIndexed { index, tab ->
+            GlasmioTabItem(
+                key = index,
+                label = tab.label,
+                symbol = SfSymbol.Vector(tab.icon),
+                contentDescription = tab.label,
+            )
+        }
+    }
+    val trailingItem = remember(tabs) {
+        val lastIdx = tabs.lastIndex
+        val tab = tabs[lastIdx]
+        GlasmioTabItem(
+            key = lastIdx,
+            label = tab.label,
+            symbol = SfSymbol.Vector(tab.icon),
+            contentDescription = tab.label,
+        )
+    }
+
+    Layout(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 8.dp)
+            .navigationBarsPadding(),
+        content = {
+            // Child 0: 1:1 Glasmio Navigation Bar + Trailing Search circle
+            GlasmioNavigationBarWithTrailingItem(
+                items = mainItems,
+                trailingItem = trailingItem,
+                selectedKey = selectedIndex,
+                onSelected = { index ->
+                    haptics.play(Haptic.Select)
+                    scrollConnection.expand()
+                    onTabSelected(index)
+                },
+                onReselect = {
+                    scrollConnection.expand()
+                    onActiveTabTap()
+                },
+                onExpand = {
+                    // When inside Settings or another pushed sub-page and tapping the
+                    // compact active-tab circle (e.g. Home), navigate straight back to Home
+                    // while expanding the navbar.
+                    scrollConnection.expand()
+                    if (hasOverlayRoute) {
+                        haptics.play(Haptic.Select)
+                        onActiveTabTap()
+                    }
+                },
+                compactProgress = foldState,
+                compactSize = CompactBottomControlSize,
+                detachTrailingItem = true,
+                backdrop = backdrop,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // Child 1: Single-node Glasmio Liquid Glass Docked Mini-Player (absent if no song)
+            if (song != null) {
+                GlasmioDockedMiniPlayer(
+                    song = song,
+                    isPlaying = isPlaying,
+                    isLoading = isLoading,
+                    foldProgress = { fold.value },
+                    animationsActive = animationsActive,
+                    onPlayPause = onPlayPause,
+                    onNext = onNext,
+                    onPrevious = onPrevious,
+                    onExpand = onExpand,
+                    controlsLocked = controlsLocked,
+                    onBlockedControl = onBlockedControl,
+                    dock = dock,
+                    pull = pull,
+                    backdrop = backdrop,
+                    autoMixArtwork = autoMixArtwork,
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth.coerceAtLeast(1)
+        val navBarHeight = NavigationBarSurfaceHeight.roundToPx()
+        val inlineCircle = CompactBottomControlSize.roundToPx()
+        val compactInset = (navBarHeight - inlineCircle) / 2f
+        val expandedMiniH = ExpandedMiniHeight.roundToPx()
+        val spacing = ComponentSpacing.roundToPx()
+
+        val p = fold.value
+        val clampedP = p.coerceIn(0f, 1f)
+        val hasPlayer = measurables.size > 1
+
+        // Exact Convx FoldGeometry math aligned to Glasmio's compactInset:
+        // At p = 0: full width, sitting 8dp above the 64dp tab bar.
+        // At p = 1: centered between left circle [compactInset .. compactInset + inlineCircle]
+        // and right circle [width - compactInset - inlineCircle .. width - compactInset] with 8dp gap on both sides.
+        val sideReservation = (compactInset + inlineCircle + spacing).roundToInt()
+        val inlinePlayerWidth = (width - 2 * sideReservation).coerceAtLeast(1)
+        val playerWidth = lerp(width.toFloat(), inlinePlayerWidth.toFloat(), p)
+            .roundToInt()
+            .coerceIn(minOf(inlinePlayerWidth, width), width)
+        val playerHeight = lerp(expandedMiniH.toFloat(), inlineCircle.toFloat(), clampedP)
+            .roundToInt()
+            .coerceAtLeast(1)
+
+        val rowY = if (hasPlayer) {
+            ((expandedMiniH + spacing) * (1f - p)).roundToInt().coerceAtLeast(0)
+        } else {
+            0
+        }
+        val playerX = ((width - playerWidth) / 2f).roundToInt()
+        val playerY = lerp(0f, compactInset, p).roundToInt()
+
+        val navPlaceable = measurables[0].measure(Constraints.fixed(width, navBarHeight))
+        val playerPlaceable = if (hasPlayer) {
+            measurables[1].measure(Constraints.fixed(playerWidth, playerHeight))
+        } else {
+            null
+        }
+
+        val totalHeight = maxOf(rowY + navBarHeight, if (hasPlayer) playerY + playerHeight else 0)
+        layout(width, totalHeight) {
+            navPlaceable.placeRelative(0, rowY)
+            playerPlaceable?.placeRelative(playerX, playerY)
+        }
+    }
+}
+
+@Composable
+private fun GlasmioDockedMiniPlayer(
+    song: Song,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    foldProgress: () -> Float,
+    animationsActive: Boolean,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onExpand: () -> Unit,
+    controlsLocked: Boolean,
+    onBlockedControl: () -> Unit,
+    dock: PlayerDock?,
+    pull: MiniPlayerPull?,
+    backdrop: Backdrop,
+    autoMixArtwork: (@Composable (String?, Modifier) -> Unit)?,
+) {
+    val density = LocalDensity.current
+    val haptics = rememberHaptics()
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val colors = LocalGlassColors.current
+    val appearance = LocalGlassAppearance.current
+    val materialContext = rememberGlassMaterialContext()
+
+    val pillShape = remember { Capsule() }
+    val artCorner = 8.dp
+    val artCornerPx = with(density) { artCorner.toPx() }
+    val artworkShape = remember { ContinuousRoundedRectangle(artCorner) }
+    val pillWidthPx = remember { IntArray(1) }
+
+    // Convx width-driven extras fraction (1f when wide/expanded -> 0f when narrow/inline).
+    val extrasFraction = {
+        val dp = pillWidthPx[0] / density.density
+        ((dp - MiniExtrasGoneWidthDp) / (MiniExtrasFullWidthDp - MiniExtrasGoneWidthDp)).coerceIn(0f, 1f)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .miniPlayerGestures(
+                pull = pull,
+                onNext = {
+                    haptics.play(Haptic.SkipNext)
+                    onNext()
+                },
+                onPrevious = {
+                    haptics.play(Haptic.SkipPrevious)
+                    onPrevious()
+                },
+                locked = controlsLocked,
+                onBlocked = onBlockedControl,
+            )
+            .graphicsLayer {
+                alpha = if (PlayerMorph.active || PlayerMorph.landingActive) 0f else 1f
+            }
+            .recordPlayerLayer(
+                layer = { if (PlayerMorph.enabled) PlayerMorph.miniSurfaceLayer else null },
+                drawInPlace = { true },
+            )
+            .navigationGlassBackground(
+                backdrop = backdrop,
+                shape = { pillShape },
+                containerColor = colors.container,
+                navigationMaterial = true,
+                innerShadows = null,
+                isDark = colors.isDark,
+                materialContext = materialContext,
+                blurRadius = NavigationGlassMaterial.RegularSmall.frostRadius,
+                appearance = appearance,
+                material = NavigationGlassMaterial.RegularSmall,
+            )
+            .clip(pillShape)
+            .miniContainerMorphSource()
+            .recordPlayerLayer(
+                layer = { if (PlayerMorph.enabled) PlayerMorph.miniLayer else null },
+                drawInPlace = { !PlayerMorph.active && !PlayerMorph.landingActive },
+                markReady = { PlayerMorph.miniFrameReady = true },
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { if (PlayerMorph.miniAcceptsInput || !PlayerMorph.enabled) onExpand() },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .layout { measurable, constraints ->
+                    pillWidthPx[0] = constraints.maxWidth
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                }
+                .padding(horizontal = 12.dp),
+        ) {
+            val fold = foldProgress().coerceIn(0f, 1f)
+            val artSize = lerp(38f, 34f, fold).dp
+            Box(
+                modifier = Modifier
+                    .size(artSize)
+                    .playerDockArt(dock, artCorner)
+                    .miniArtworkMorphSource(artCornerPx)
+                    .clip(artworkShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                MiniPlayerArtwork(song, autoMixArtwork)
+            }
+
+            Spacer(Modifier.width(10.dp))
+
+            // Title & artist with subtle right-edge fade so narrowing never hard-clips.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val fadePx = 12.dp.toPx()
+                        if (size.width > fadePx * 2f) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color.Black, Color.Transparent),
+                                    startX = size.width - fadePx,
+                                    endX = size.width,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                    },
+            ) {
+                Text(
+                    text = song.title,
+                    color = colors.content,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.then(
+                        if (animationsActive && isPlaying) {
+                            Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                velocity = 36.dp,
+                                initialDelayMillis = 2500,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+                )
+                if (song.artist.isNotBlank()) {
+                    Text(
+                        text = song.artist,
+                        color = colors.secondaryContent,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(4.dp))
+
+            // Play / Pause button with smooth blur-fade + scale on toggle AND subtle resize blur-fade.
+            val controlSize = 36.dp
+            IconButton(
+                onClick = {
+                    if (controlsLocked) onBlockedControl() else {
+                        haptics.play(if (isPlaying) Haptic.Pause else Haptic.Resume)
+                        onPlayPause()
+                    }
+                },
+                modifier = Modifier
+                    .size(controlSize)
+                    .registerMiniControlsPlayRect()
+                    .graphicsLayer {
+                        val f = foldProgress().coerceIn(0f, 1f)
+                        val resizePulse = sin(f * PI).toFloat()
+                        if (!reduceAnimation && !reduceDynamicBlur && resizePulse > 0.02f) {
+                            renderEffect = safeBlurRenderEffect(resizePulse * 2.5.dp.toPx())
+                        }
+                        alpha = 1f - resizePulse * 0.14f
+                    },
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.content,
+                    )
+                } else {
+                    BlurFadePlayPauseIcon(
+                        isPlaying = isPlaying,
+                        tint = colors.content,
+                        reduceMotion = reduceAnimation,
+                        reduceBlur = reduceDynamicBlur,
+                    )
+                }
+            }
+
+            // Next button: Convx width-driven collapse + smooth blur-fade out as pill narrows inline.
+            IconButton(
+                onClick = {
+                    if (controlsLocked) onBlockedControl() else {
+                        haptics.play(Haptic.SkipNext)
+                        onNext()
+                    }
+                },
+                enabled = extrasFraction() > 0.25f,
+                modifier = Modifier
+                    .blurFadeScaledWidth(
+                        width = controlSize,
+                        reduceBlur = reduceDynamicBlur || reduceAnimation,
+                        fraction = extrasFraction,
+                    )
+                    .height(controlSize)
+                    .registerMiniControlsNextRect(),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = stringResource(R.string.play_next),
+                    tint = colors.content,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Play/Pause icon with smooth scale + alpha + RenderEffect blur-fade on state swap.
+ */
+@Composable
+private fun BlurFadePlayPauseIcon(
+    isPlaying: Boolean,
+    tint: Color,
+    reduceMotion: Boolean,
+    reduceBlur: Boolean,
+) {
+    val swapAnim = remember { Animatable(1f) }
+    LaunchedEffect(isPlaying) {
+        if (!reduceMotion) {
+            swapAnim.snapTo(0f)
+            swapAnim.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+        } else {
+            swapAnim.snapTo(1f)
+        }
+    }
+    AnimatedContent(
+        targetState = isPlaying,
+        transitionSpec = {
+            if (reduceMotion) {
+                (fadeIn(tween(1)) togetherWith fadeOut(tween(1))).using(SizeTransform(clip = false))
+            } else {
+                (
+                    fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                        scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.42f)
+                    ) togetherWith (
+                    fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                        scaleOut(tween(150, easing = FastOutSlowInEasing), targetScale = 0.42f)
+                    ) using SizeTransform(clip = false)
+            }
+        },
+        label = "glasmioMiniPlayPause",
+    ) { playing ->
+        Icon(
+            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = stringResource(if (playing) R.string.pause else R.string.play),
+            tint = tint,
+            modifier = Modifier
+                .size(21.dp)
+                .graphicsLayer {
+                    val progress = swapAnim.value.coerceIn(0f, 1f)
+                    val blurFrac = (1f - progress).coerceIn(0f, 1f)
+                    if (!reduceMotion && !reduceBlur && blurFrac > 0.02f) {
+                        renderEffect = safeBlurRenderEffect(blurFrac * 5.dp.toPx())
+                    }
+                    // Optical alignment from Convx: slight right nudge on Play triangle.
+                    translationX = if (!playing) 1.dp.toPx() else 0f
+                },
+        )
+    }
+}
+
+/**
+ * Convx `scaledWidth` enhanced with smooth RenderEffect blur-fade + scale as the
+ * mini-player narrows from expanded full-width into the inline gap between circles.
+ */
+private fun Modifier.blurFadeScaledWidth(
+    width: Dp,
+    reduceBlur: Boolean,
+    fraction: () -> Float,
+): Modifier = layout { measurable, constraints ->
+    val f = fraction().coerceIn(0f, 1f)
+    val w = (width.roundToPx() * f).roundToInt()
+    val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+    layout(w, placeable.height) {
+        if (w > 0) {
+            placeable.placeWithLayer(0, 0) {
+                alpha = f
+                val s = lerp(0.68f, 1f, f)
+                scaleX = s
+                scaleY = s
+                if (!reduceBlur && f < 0.98f) {
+                    renderEffect = safeBlurRenderEffect((1f - f) * 7.dp.toPx())
+                }
+            }
+        }
+    }
+}

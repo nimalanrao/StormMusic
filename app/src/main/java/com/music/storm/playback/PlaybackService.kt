@@ -8784,6 +8784,12 @@ class PlaybackService : MediaLibraryService() {
             // them synced, which is all a lock-screen line can follow.
             var lines: List<LyricLine>? = embedded?.takeIf(EmbeddedLyrics::isSynced)
             if (lines == null) {
+                val cached = com.music.storm.data.lyrics.LyricsDiskCache.get(currentSong.videoId)
+                if (cached != null) {
+                    lines = cached.lines.takeIf(EmbeddedLyrics::isSynced) ?: embedded ?: cached.lines
+                }
+            }
+            if (lines == null) {
                 val found = LyricsRepository.lyrics(
                     videoId = currentSong.videoId,
                     title = currentSong.title,
@@ -8794,6 +8800,14 @@ class PlaybackService : MediaLibraryService() {
                     order = AppSettings.lyricsSourceOrder.value,
                     prioritizeSyllableSync = AppSettings.prioritizeSyllableSync.value,
                 )
+                if (found != null) {
+                    com.music.storm.data.lyrics.LyricsDiskCache.put(
+                        currentSong.videoId,
+                        currentSong.title,
+                        currentSong.artist,
+                        found,
+                    )
+                }
                 lines = found?.lines?.takeIf(EmbeddedLyrics::isSynced) ?: embedded ?: found?.lines
             }
             withContext(Dispatchers.Main) {

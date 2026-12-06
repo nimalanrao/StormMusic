@@ -42,9 +42,10 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
 
-/** UIAlertController's own metrics: fixed narrow width, 14pt corner, 44pt rows. */
+/** Glasmio iOS 27 alert metrics: 34dp continuous corners, 44pt rows. */
 internal val ALERT_WIDTH = 270.dp
-internal val ALERT_CORNER = 14.dp
+internal val ALERT_CORNER = 34.dp
+internal val ALERT_SHAPE = com.kyant.capsule.ContinuousRoundedRectangle(ALERT_CORNER)
 internal val ACTION_HEIGHT = 44.dp
 
 /**
@@ -93,7 +94,7 @@ fun UpdateAvailableDialog(
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val state by AppUpdateChecker.download.collectAsStateWithLifecycle()
-    val shape = RoundedCornerShape(ALERT_CORNER)
+    val shape = ALERT_SHAPE
 
     Box(
         modifier = modifier

@@ -161,12 +161,12 @@ fun <T : Any> HeldContextMenu(
         dark -> Color.Black.copy(alpha = 0.30f)
         else -> Color.Black.copy(alpha = 0.10f)
     }
-    val cardShape = RoundedCornerShape(CARD_RADIUS)
+    val cardShape = com.kyant.capsule.ContinuousRoundedRectangle(CARD_RADIUS)
     val platePadding = 8.dp
     // The picture's corners run parallel to the plate's. It is taken inside
     // whatever clip the item had, so a card rounded by a parent comes up
     // square — and a square on a rounded plate reads as cut out of it.
-    val pictureShape = RoundedCornerShape(CARD_RADIUS - platePadding)
+    val pictureShape = com.kyant.capsule.ContinuousRoundedRectangle(CARD_RADIUS - platePadding)
 
     val insets = WindowInsets.safeDrawing
     var overlayOffset by remember { mutableStateOf(Offset.Zero) }
@@ -362,7 +362,7 @@ fun <T : Any> HeldContextMenu(
     }
 }
 
-private val CARD_RADIUS = 20.dp
+private val CARD_RADIUS = 26.dp
 
 private suspend fun PointerInputScope.swallowAll() {
     awaitPointerEventScope {

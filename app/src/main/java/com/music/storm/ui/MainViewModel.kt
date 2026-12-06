@@ -455,6 +455,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     embeddedPlain = embedded
                 }
             }
+            // Check persistent on-disk lyrics cache before hitting network providers.
+            val cached = withContext(Dispatchers.IO) {
+                com.music.storm.data.lyrics.LyricsDiskCache.get(videoId)
+            }
+            if (cached != null && (embeddedPlain == null || EmbeddedLyrics.isSynced(cached.lines))) {
+                lyricsProviderResults[cached.source] = cached
+                _lyricsProviderStates.update { it + (cached.source to LyricsProviderState.FOUND) }
+                _lyrics.value = cached.lines
+                _lyricsSource.value = cached.source
+                _lyricsChecked.value = true
+                return@launch
+            }
             if (durationMs <= 0L) {
                 // Duration arrives a beat after the track does; wait for it.
                 lyricsFor = null
@@ -480,6 +492,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 _lyrics.value = selected?.lines
                 _lyricsSource.value = selected?.source
+                if (selected != null) {
+                    withContext(Dispatchers.IO) {
+                        com.music.storm.data.lyrics.LyricsDiskCache.put(videoId, title, artist, selected)
+                    }
+                }
             }
             _lyricsChecked.value = true
         }
@@ -494,7 +511,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         when (_lyricsProviderStates.value[source]) {
             LyricsProviderState.FOUND -> {
                 selectedLyricsSource = source
-                lyricsProviderResults[source]?.let(::showLyricsResult)
+                lyricsProviderResults[source]?.let { chosen ->
+                    showLyricsResult(chosen)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        com.music.storm.data.lyrics.LyricsDiskCache.put(
+                            request.videoId,
+                            request.title,
+                            request.artist,
+                            chosen,
+                        )
+                    }
+                }
             }
             LyricsProviderState.FETCHING -> {
                 // Apply it as soon as the already-running automatic attempt completes.

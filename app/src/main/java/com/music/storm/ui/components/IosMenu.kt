@@ -5,27 +5,13 @@ import android.graphics.Shader
 import android.os.Build
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
-import androidx.compose.ui.graphics.RenderEffect
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.platform.LocalView
-import com.music.storm.ui.player.PlayerBackHandler
-import com.music.storm.ui.player.additiveChrome
-import com.music.storm.ui.utils.containSheetGestures
-import com.music.storm.ui.components.backdrop.Backdrop
-import com.music.storm.ui.components.backdrop.drawBackdrop
-import com.music.storm.ui.components.backdrop.effects.blur
-import com.music.storm.ui.components.backdrop.effects.colorControls
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,39 +28,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.GraphicsLayerScope
-import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,27 +65,53 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.capsule.ContinuousRoundedRectangle
+import com.kyant.shapes.Capsule
 import com.music.storm.data.settings.AppSettings
-import com.music.storm.ui.components.backdrop.backdrops.SnapshotBackdrop
+import com.music.storm.ui.components.backdrop.Backdrop
+import com.music.storm.ui.components.backdrop.drawBackdrop
+import com.music.storm.ui.components.backdrop.effects.blur
+import com.music.storm.ui.components.backdrop.effects.colorControls
+import com.music.storm.ui.player.PlayerBackHandler
+import com.music.storm.ui.player.additiveChrome
+import com.music.storm.ui.utils.containSheetGestures
 import dev.chrisbanes.haze.HazeState
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.core.defaultGlassColors
+import io.github.neoruaa.glasmio.glass.GlasmioMenuDragSelection
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.LiquidMenuMorphMotion
+import io.github.neoruaa.glasmio.glass.LiquidMenuMorphSurface
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.navigationGlassBackground
+import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
+import io.github.neoruaa.glasmio.ui.LocalMenuPanelMotion
+import io.github.neoruaa.glasmio.ui.MenuDragSelectionContent
+import io.github.neoruaa.glasmio.ui.ProvideMenuDragTargets
+import io.github.neoruaa.glasmio.ui.menuDragTarget
+import io.github.neoruaa.glasmio.ui.menuLongPressGestures
+import io.github.neoruaa.glasmio.ui.menuPanelDrag
+import io.github.neoruaa.glasmio.ui.rememberMenuDragSelectionLayer
+import io.github.neoruaa.glasmio.ui.rememberMenuItemHighlight
+import io.github.neoruaa.glasmio.ui.rememberMenuPanelFlex
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * The colours of an iOS-style menu panel: a charcoal or frost slab with its
- * own label greys, rather than the theme's surface roles — the panel floats
- * over artwork as often as over a page, and the theme's containers were tuned
- * for neither.
+ * The colours of an iOS-style menu panel: aligned 1:1 with Glasmio's
+ * iOS 27 glass menu typography and separation contrast.
  */
 @Immutable
 data class IosMenuColors(
@@ -120,16 +128,13 @@ data class IosMenuColors(
 private val DarkMenu = IosMenuColors(
     dark = true,
     fill = Color(0xFF1C1C1E),
-    rim = Color.White.copy(alpha = 0.10f),
-    // Below full strength for [additiveChrome], which both panels draw their
-    // rows through here: solid white would stay solid white under it.
-    label = Color.White.copy(alpha = 0.75f),
-    secondaryLabel = Color.White.copy(alpha = 0.60f),
-    separator = Color.White.copy(alpha = 0.10f),
-    pressed = Color.White.copy(alpha = 0.10f),
+    rim = Color.White.copy(alpha = 0.12f),
+    label = Color.White.copy(alpha = 0.92f),
+    secondaryLabel = Color.White.copy(alpha = 0.62f),
+    separator = Color.White.copy(alpha = 0.12f),
+    pressed = Color.White.copy(alpha = 0.12f),
 )
 
-/** [DarkMenu] with "Disable blend effects" on: the rows laid over the frost at full strength again. */
 private val PlainDarkMenu = DarkMenu.copy(
     label = Color.White,
     secondaryLabel = Color.White.copy(alpha = 0.70f),
@@ -142,41 +147,35 @@ private val LightMenu = IosMenuColors(
     label = Color(0xFF1A1A1A),
     secondaryLabel = Color(0xFF1A1A1A).copy(alpha = 0.55f),
     separator = Color.Black.copy(alpha = 0.09f),
-    pressed = Color.Black.copy(alpha = 0.07f),
+    pressed = Color(0xFF767680).copy(alpha = 0.12f),
 )
+
+private val LocalIosMenuForceDark = compositionLocalOf { false }
 
 /** The panel colours for the theme in force. */
 @Composable
 fun iosMenuColors(): IosMenuColors {
     val plain by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
+    val forceDark = LocalIosMenuForceDark.current
     return when {
-        MaterialTheme.colorScheme.background.luminance() >= 0.5f -> LightMenu
+        !forceDark && MaterialTheme.colorScheme.background.luminance() >= 0.5f -> LightMenu
         plain -> PlainDarkMenu
         else -> DarkMenu
     }
 }
 
-/** The panel's silhouette: a large, continuously curved corner. */
-val IosMenuShape: Shape = RoundedCornerShape(30.dp).continuous()
-
-/** [IosMenuShape]'s plain rounded-rect twin, for a shadow drawn while it scales. */
-private val IosMenuShadowShape: Shape = RoundedCornerShape(30.dp)
+/** Glasmio's exact 34dp continuous menu corner radius. */
+val IosMenuCornerRadius = 34.dp
+val IosMenuShape: Shape = ContinuousRoundedRectangle(IosMenuCornerRadius)
+private val QuickActionShape: Shape = ContinuousRoundedRectangle(IosMenuCornerRadius - 10.dp)
+private val MenuRowHighlightShape: Shape = Capsule()
 
 /** Wide enough for "Remove from listening history" on one line or two. */
 val IosMenuWidth = 256.dp
 
 /**
- * Shadow, slab and rim — the menu's material, without its contents.
- *
- * [translucent] lets what is behind show through the slab, as iOS menus do.
- * Something behind has to be blurred for that to read as frost rather than as
- * a page seen through tinted glass, so it is only translucent when it can blur
- * what is under it, under the slab only and for as long as the panel is up:
- * [backdrop] — the player recorded live, blurred with the page's hue drawn up —
- * or else [hazeState], the page's own haze, which every page is a source of.
- *
- * "Reduce dynamic blur" turns the frost off and the slab opaque: an unblurred
- * page seen through it is exactly what the frost was there to prevent.
+ * Shadow, slab and rim — used by [HeldContextMenu] and legacy call sites.
+ * Upgraded to Glasmio's 34dp continuous corner silhouette.
  */
 @Composable
 fun Modifier.iosMenuPanel(
@@ -184,12 +183,9 @@ fun Modifier.iosMenuPanel(
     translucent: Boolean = false,
     backdrop: Backdrop? = null,
     hazeState: HazeState? = null,
-    /** Paints the slab in this instead, as the held-item menu does to match its item's plate. */
     fillOverride: Color? = null,
     rimOverride: Color? = null,
-    /** False where the caller casts [iosMenuShadow] itself, apart from the panel. */
     castsShadow: Boolean = true,
-    /** Custom shape override, used by [IosMenuPopover] during circle-to-square morphing. */
     shape: Shape = IosMenuShape,
 ): Modifier {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
@@ -198,8 +194,6 @@ fun Modifier.iosMenuPanel(
     val backdropFrost = blurs && backdrop != null && isGlassSupported()
     val hazeFrost = blurs && !backdropFrost && hazeState != null
     val fill = fillOverride ?: if (backdropFrost || hazeFrost) {
-        // Thinner on a dark panel while its rows are blended, which takes them
-        // further into the colour behind; plain rows want the denser slab back.
         colors.fill.copy(alpha = if (!colors.dark) 0.72f else if (plain) 0.80f else 0.60f)
     } else {
         colors.fill
@@ -228,40 +222,32 @@ fun Modifier.iosMenuShadow(shape: Shape = IosMenuShape): Modifier = shadow(
 
 /**
  * The menu panel's frost drawn from a recorded [backdrop], in [shape] under
- * [fill] — the panel's own, and the player's drawers' and popups', so the two
- * are one material (see [com.music.storm.ui.player.PlayerFrost]).
+ * [fill] — shared with the player's drawers and popups.
  */
 fun Modifier.menuBackdropFrost(backdrop: Backdrop, shape: Shape, fill: Color): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { shape },
     effects = {
-        // iOS menus carry the page's hue through more strongly than the page
-        // has it.
         colorControls(saturation = 1.8f)
         blur(MENU_BLUR.toPx() * MENU_BACKDROP_SCALE)
     },
     highlight = null,
     shadow = null,
     onDrawSurface = { drawRect(fill) },
-    // Sampled small: the blur hides the upscale, and the effect then runs over
-    // a fraction of the pixels.
     backdropScale = MENU_BACKDROP_SCALE,
 )
 
 private val MENU_BLUR = 24.dp
 private const val MENU_BACKDROP_SCALE = 0.25f
 
-/** The longest a menu waits for its frost's still before growing without it. */
-private const val STILL_WAIT_MS = 150L
-
-/** The break between groups: a hairline inset from the panel's edges, with air either side. */
+/** Glasmio's 20dp separator between menu groups. */
 @Composable
 fun IosMenuSeparator(colors: IosMenuColors = iosMenuColors()) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(17.dp)
-            .padding(horizontal = 18.dp),
+            .height(20.dp)
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -273,20 +259,20 @@ fun IosMenuSeparator(colors: IosMenuColors = iosMenuColors()) {
     }
 }
 
-/** The tiles across the top of a menu: the actions reached for most, side by side. */
+/** Glasmio cascading-menu style quick action header row (24dp continuous pills). */
 @Composable
 fun IosMenuQuickActions(content: @Composable RowScope.() -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(66.dp)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         content = content,
     )
 }
 
-/** One tile of [IosMenuQuickActions]: the glyph over a short label. */
+/** One tile of [IosMenuQuickActions] wired into Glasmio's continuous drag-scrub highlight. */
 @Composable
 fun RowScope.IosMenuQuickAction(
     icon: ImageVector,
@@ -296,16 +282,26 @@ fun RowScope.IosMenuQuickAction(
     onClick: () -> Unit,
 ) {
     val colors = iosMenuColors()
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val highlight = rememberMenuItemHighlight()
     val color = if (enabled) colors.label else colors.secondaryLabel
     Column(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (pressed) colors.pressed else Color.Transparent)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+            .clip(QuickActionShape)
+            .menuDragTarget(
+                enabled = enabled,
+                onClick = onClick,
+                shape = QuickActionShape,
+                pressProgress = { highlight.pressProgress },
+            )
+            .then(if (enabled) highlight.gestureModifier else Modifier)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
             .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -314,9 +310,9 @@ fun RowScope.IosMenuQuickAction(
             imageVector = icon,
             contentDescription = null,
             tint = tint ?: color,
-            modifier = Modifier.size(23.dp),
+            modifier = Modifier.size(22.dp),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
         Text(
             text = label,
             color = color,
@@ -330,12 +326,8 @@ fun RowScope.IosMenuQuickAction(
 }
 
 /**
- * One line of an iOS-style menu: the glyph leading in a fixed column, so the
- * labels line up whether a row has one or not, then the label with an
- * optional dimmer line under it, and an optional value at the far end.
- *
- * Pressing paints a rounded fill under the row rather than a ripple, the way
- * the panel's own platform does it.
+ * One line of a Glasmio 3-dot menu: 44dp min height, Capsule() hover/press pill
+ * synchronized with Glasmio's continuous MenuDragTargets scrubbing highlight.
  */
 @Composable
 fun IosMenuRow(
@@ -352,43 +344,48 @@ fun IosMenuRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = iosMenuColors()
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val highlight = rememberMenuItemHighlight()
     val alpha = if (enabled) 1f else 0.4f
     val foreground = labelColor ?: colors.label
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (pressed) colors.pressed else Color.Transparent)
+            .clip(MenuRowHighlightShape)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        enabled = enabled,
-                        onClick = onClick,
-                    )
+                    Modifier
+                        .menuDragTarget(
+                            enabled = enabled,
+                            onClick = onClick,
+                            shape = MenuRowHighlightShape,
+                            pressProgress = { highlight.pressProgress },
+                        )
+                        .then(if (enabled) highlight.gestureModifier else Modifier)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            enabled = enabled,
+                            onClick = onClick,
+                        )
                 } else {
                     Modifier
                 },
             )
             .heightIn(min = 44.dp)
-            .padding(start = 12.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
-            if (icon != null) {
+        if (icon != null) {
+            Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = (iconTint ?: foreground).let { it.copy(alpha = it.alpha * alpha) },
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
+            Spacer(Modifier.width(12.dp))
         }
-        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = label,
@@ -405,8 +402,8 @@ fun IosMenuRow(
                 Text(
                     text = description,
                     color = colors.secondaryLabel.copy(alpha = colors.secondaryLabel.alpha * alpha),
-                    fontSize = 14.sp,
-                    lineHeight = 17.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -426,32 +423,24 @@ fun IosMenuRow(
 }
 
 /**
- * A menu hung off a button rather than lifted out of a list — every ⋮ and ⋯ in
- * the app opens its menu this way. The iOS panel lines its trailing edge up
- * with [anchor]'s and grows out of the corner nearest the button: for one in
- * the lower half of the screen, as the player's ⋯ is, it settles at the bottom
- * and grows from its bottom corner; for one higher up, a row's ⋮ near the top
- * of a list, it hangs down from the button's top and grows from its top
- * corner. With no anchor it takes the bottom end.
+ * 1:1 Glasmio iOS 27 3-dot liquid-glass menu popover.
  *
- * Drawn in place, over whatever it is composed on top of — the player puts it
- * inside its own sheet, so [backdrop], the player recorded live, can be
- * blurred under the panel; over a page, [hazeState] is the page's haze and
- * does the same (see [iosMenuPanel]). Both of the app's accessibility
- * switches hold: "Reduce animation" (or the system's animator scale at zero)
- * makes the growth a short fade, and "Reduce dynamic blur" an opaque slab.
- *
- * [item] is non-null while the menu is wanted. The last one is kept so the
- * panel can play its way out after the caller has already let go of it, the
- * same arrangement [HeldContextMenu] uses.
+ * Replaces Storm's old circle-to-rounded-square animation with Glasmio's full
+ * V2 liquid morph engine:
+ * - C++ CASDF 2-lobe smooth-union contour (`libglasmio_liquid_menu_sdf.so`)
+ * - AGSL `LiquidMenuPortalShader` refraction + `NavigationGlassMaterial.RegularMedium`
+ * - Glasmio's independent damped springs (Eject, Absorb, Kick, Blur, Lens, Smoothing, Recoil)
+ * - 34dp continuous corners (`ContinuousRoundedRectangle(34.dp)`) with 10dp inset
+ * - `MenuPanelMotion` interactive drag flex + `MenuDragTargets` continuous sliding capsule highlight
  */
 @Composable
 fun <T : Any> IosMenuPopover(
     item: T?,
     anchor: Rect?,
     onDismiss: () -> Unit,
-    backdrop: Backdrop? = null,
-    hazeState: HazeState? = null,
+    @Suppress("UNUSED_PARAMETER") backdrop: Backdrop? = null,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
+    forceDark: Boolean = false,
     content: @Composable (T) -> Unit,
 ) {
     var last by remember { mutableStateOf<Pair<T, Rect?>?>(null) }
@@ -465,6 +454,8 @@ fun <T : Any> IosMenuPopover(
 
     val context = LocalContext.current
     val view = LocalView.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val appReduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val systemAnimationsOff = remember(context) {
         runCatching {
@@ -473,9 +464,45 @@ fun <T : Any> IosMenuPopover(
     }
     val reduceMotion = appReduceAnimation || systemAnimationsOff
 
-    val progress = remember { Animatable(0f) }
+    val glasmioBackdrop = LocalBlurBackdrop.current
+    val baseGlassColors = LocalGlassColors.current
+    val baseGlassAppearance = LocalGlassAppearance.current
+    val effectiveDark = forceDark || (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+    // Clear, refractive iOS 26/27 liquid glass (lower diffusion & translucent tint so artwork/content shows crisply through).
+    val glassAppearance = remember(baseGlassAppearance) {
+        baseGlassAppearance.copy(glassDiffusion = 0.12f)
+    }
+    val glassColors = remember(baseGlassColors, effectiveDark) {
+        val base = if (effectiveDark == baseGlassColors.isDark) {
+            baseGlassColors
+        } else {
+            defaultGlassColors(
+                isDark = effectiveDark,
+                accent = if (effectiveDark) Color.White else Color.Black,
+            )
+        }
+        base.copy(
+            container = if (effectiveDark) {
+                Color(0xFF1C1C1E).copy(alpha = 0.20f)
+            } else {
+                Color(0xFFF6F6F7).copy(alpha = 0.28f)
+            },
+        )
+    }
 
-    // Hide the static ⋯ circle button while this popover morphs its shape out of it and back.
+    val liquidMotion = remember { LiquidMenuMorphMotion() }
+    val menuDrag = remember { GlasmioMenuDragSelection() }
+    val interactiveHighlight = remember(scope) { InteractiveHighlight(scope) }
+    val scrimAlpha = remember { Animatable(0f) }
+
+    var overlayOffsetInWindow by remember { mutableStateOf(Offset.Zero) }
+    var overlayScreenOrigin by remember { mutableStateOf<Offset?>(null) }
+    var panelTargetInOverlay by remember { mutableStateOf<Rect?>(null) }
+    var panelSourceInOverlay by remember { mutableStateOf<Rect?>(null) }
+    var panelOpensAbove by remember { mutableStateOf(false) }
+    var measuredPanelHeight by remember { mutableStateOf<Int?>(null) }
+
+    // Hide the static ⋮/⋯ button while Glasmio's liquid morph owns the source lobe.
     DisposableEffect(menuAnchor, open) {
         if (open && menuAnchor != null) {
             MenuAnchor.morphingBounds = menuAnchor
@@ -487,7 +514,7 @@ fun <T : Any> IosMenuPopover(
         }
     }
 
-    LaunchedEffect(open) {
+    LaunchedEffect(open, reduceMotion) {
         if (open) {
             if (menuAnchor != null) MenuAnchor.morphingBounds = menuAnchor
             val tick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -496,300 +523,296 @@ fun <T : Any> IosMenuPopover(
                 HapticFeedbackConstants.CLOCK_TICK
             }
             view.performHapticFeedback(tick)
-            if (progress.value == 0f) {
-                withFrameNanos { }
-                withFrameNanos { }
-                (backdrop as? SnapshotBackdrop)?.takeIf {
-                    isGlassSupported() && !AppSettings.reduceDynamicBlur.value
-                }?.let { still ->
-                    withTimeoutOrNull(STILL_WAIT_MS) { snapshotFlow { still.hasStill }.first { it } }
+
+            if (reduceMotion) {
+                scrimAlpha.animateTo(1f, tween(durationMillis = 120, easing = LinearEasing))
+            } else {
+                val (origin, targetLocal, sourceLocal) = snapshotFlow {
+                    val o = overlayScreenOrigin
+                    val t = panelTargetInOverlay
+                    val s = panelSourceInOverlay
+                    if (o != null && t != null && s != null && !t.isEmpty && !s.isEmpty) {
+                        Triple(o, t, s)
+                    } else null
+                }.first { it != null }!!
+
+                val targetScreen = targetLocal.translate(origin)
+                val sourceScreen = sourceLocal.translate(origin)
+                if (!liquidMotion.initialized) {
+                    liquidMotion.initialize(
+                        source = sourceScreen,
+                        target = targetScreen,
+                        targetRadius = with(density) { IosMenuCornerRadius.toPx() },
+                        density = density.density,
+                        through = sourceScreen,
+                    )
+                } else {
+                    liquidMotion.updateTarget(targetScreen, with(density) { IosMenuCornerRadius.toPx() })
+                }
+                liquidMotion.setOpeningDirection(panelOpensAbove)
+                coroutineScope {
+                    launch { scrimAlpha.animateTo(1f, tween(140)) }
+                    liquidMotion.animateTo(true)
                 }
             }
-            progress.animateTo(
-                1f,
-                if (reduceMotion) {
-                    tween(durationMillis = 120, easing = LinearEasing)
-                } else {
-                    // Crisp spring that lets the eye follow the circle morph into the rounded square.
-                    spring(dampingRatio = 0.80f, stiffness = 400f)
-                },
-            )
         } else {
-            progress.animateTo(
-                0f,
-                if (reduceMotion) {
-                    tween(durationMillis = 100, easing = FastOutSlowInEasing)
-                } else {
-                    tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                },
-            )
+            if (reduceMotion) {
+                scrimAlpha.animateTo(0f, tween(durationMillis = 100, easing = LinearEasing))
+            } else if (liquidMotion.initialized) {
+                liquidMotion.setOpeningDirection(panelOpensAbove)
+                coroutineScope {
+                    launch { scrimAlpha.animateTo(0f, tween(260)) }
+                    liquidMotion.animateTo(false)
+                }
+            } else {
+                scrimAlpha.snapTo(0f)
+            }
             if (MenuAnchor.morphingBounds == menuAnchor) {
                 MenuAnchor.morphingBounds = null
             }
+            measuredPanelHeight = null
+            panelTargetInOverlay = null
             last = null
         }
     }
 
-    // Not a plain BackHandler: inside the player's sheet that loses to the
-    // sheet's own dismiss, and back would take the player down under the menu.
-    PlayerBackHandler(enabled = open, onBack = onDismiss)
-
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val plain by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
-    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val scrim = Color.Black.copy(alpha = if (dark) 0.30f else 0.14f)
-    val insets = WindowInsets.safeDrawing
-    var overlayOffset by remember { mutableStateOf(Offset.Zero) }
-
-    // Live corner radius (px) for the morphing circle -> rounded-square shape.
-    val morphCornerPx = remember { mutableFloatStateOf(0f) }
-    val morphShape = remember { DynamicRoundedRectShape { morphCornerPx.floatValue } }
-    val contentClipRect = remember { mutableStateOf(Rect.Zero) }
-    val contentClipShape = remember {
-        DynamicClipWindowShape(
-            rect = { contentClipRect.value },
-            cornerPx = { morphCornerPx.floatValue },
-        )
-    }
-
-    Layout(
-        modifier = Modifier
-            .fillMaxSize()
-            .onGloballyPositioned { overlayOffset = it.positionInWindow() }
-            // Nothing under the menu moves while it is up: a drag that the
-            // rows didn't take would otherwise reach the sheet the player is
-            // in and pull the whole player down. Taps still go through.
-            .containSheetGestures(),
-        content = {
-            // 0: Scrim
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
-                    .background(scrim)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        enabled = open,
-                        onClick = onDismiss,
-                    ),
-            )
-            // 1: Morphing shadow plate matching the exact circle -> rounded-square silhouette
-            Box(
-                Modifier
-                    .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
-                    .iosMenuShadow(morphShape),
-            )
-            // 2: Morphing container surface (circle button frost -> rounded-square menu slab)
-            Box(
-                Modifier
-                    .pointerInput(Unit) {}
-                    .iosMenuPanel(
-                        translucent = true,
-                        backdrop = backdrop,
-                        hazeState = hazeState,
-                        castsShadow = false,
-                        shape = morphShape,
-                    ),
-            )
-            // 3: Original ⋯ dots icon inside the circle, blur-fading out on open and back in on close
-            Box(
-                modifier = Modifier.graphicsLayer {
-                    val clamped = progress.value.coerceIn(0f, 1f)
-                    val fadeOut = (clamped / 0.28f).coerceIn(0f, 1f)
-                    val dotsAlpha = 1f - fadeOut
-                    alpha = if (reduceMotion || menuAnchor == null) 0f else dotsAlpha
-                    val s = lerp(1f, 0.72f, fadeOut)
-                    scaleX = s
-                    scaleY = s
-                    renderEffect = if (!reduceMotion && !reduceDynamicBlur && dotsAlpha > 0.01f) {
-                        safeBlurRenderEffect(fadeOut * 8.dp.toPx())
-                    } else {
-                        null
-                    }
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreHoriz,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(21.dp),
-                )
-            }
-            // 4: Full-size menu rows blur-fading in & out cleanly inside the morphing rounded-square boundary
-            Box(
-                modifier = Modifier.graphicsLayer {
-                    val clamped = progress.value.coerceIn(0f, 1f)
-                    val contentT = if (reduceMotion) {
-                        clamped
-                    } else {
-                        ((clamped - 0.14f) / 0.44f).coerceIn(0f, 1f)
-                    }
-                    alpha = contentT
-                    renderEffect = if (!reduceMotion && !reduceDynamicBlur && contentT in 0.01f..0.995f) {
-                        safeBlurRenderEffect((1f - contentT) * 14.dp.toPx())
-                    } else {
-                        null
-                    }
-                    shape = contentClipShape
-                    clip = true
-                    compositingStrategy = CompositingStrategy.Offscreen
-                },
-                propagateMinConstraints = true,
-            ) {
-                Column(
-                    Modifier
-                        .then(
-                            if (dark && !plain) {
-                                Modifier.additiveChrome(true)
-                            } else {
-                                Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            },
-                        )
-                        .padding(vertical = 8.dp),
-                ) {
-                    content(menuItem)
+    // Keep target synced if menu content resizes while open (e.g., async album/artist links).
+    LaunchedEffect(open, reduceMotion) {
+        if (open && !reduceMotion) {
+            snapshotFlow {
+                val o = overlayScreenOrigin
+                val t = panelTargetInOverlay
+                if (o != null && t != null && !t.isEmpty) t.translate(o) else null
+            }.collect { targetScreen ->
+                if (targetScreen != null && liquidMotion.initialized) {
+                    liquidMotion.animateToTarget(targetScreen, with(density) { IosMenuCornerRadius.toPx() })
                 }
             }
-        },
-    ) { measurables, constraints ->
-        val width = constraints.maxWidth
-        val height = constraints.maxHeight
-        val margin = 14.dp.roundToPx()
-        val top = insets.getTop(this) + 8.dp.roundToPx()
-        val bottom = height - insets.getBottom(this) - 12.dp.roundToPx()
+        }
+    }
 
-        val scrimPlaceable = measurables[0].measure(Constraints.fixed(width, height))
-        val panelWidth = IosMenuWidth.roundToPx().coerceAtMost(width - margin * 2)
-        val maxPanelHeight = minOf((bottom - top).coerceAtLeast(0), 340.dp.roundToPx())
-        // Measure the menu rows once at their true full size so text never squishes or wraps.
-        val menuContent = measurables[4].measure(
-            Constraints(minWidth = panelWidth, maxWidth = panelWidth, maxHeight = maxPanelHeight),
-        )
-        val panelW = menuContent.width
-        val panelH = menuContent.height
+    PlayerBackHandler(enabled = open, onBack = onDismiss)
 
-        val anchorBounds = menuAnchor?.translate(-overlayOffset)
-        val right = anchorBounds?.right?.roundToInt() ?: (width - margin)
-        val panelX = (right - panelW)
-            .coerceIn(margin, (width - margin - panelW).coerceAtLeast(margin))
-        val lowest = (bottom - panelH).coerceAtLeast(top)
-        val hangsDown = anchorBounds != null && anchorBounds.center.y < height / 2f
-        val panelY = if (anchorBounds != null) {
-            if (hangsDown) {
-                anchorBounds.top.roundToInt().coerceIn(top, lowest)
-            } else {
-                (anchorBounds.center.y.roundToInt() - panelH / 2).coerceIn(top, lowest)
+    val plain by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
+    // Keep background nearly transparent (no heavy dimming or depth push-back).
+    val scrim = Color.Black.copy(alpha = if (effectiveDark) 0.06f else 0.04f)
+    val insets = WindowInsets.safeDrawing
+
+    CompositionLocalProvider(
+        LocalIosMenuForceDark provides effectiveDark,
+        LocalGlassColors provides glassColors,
+        LocalGlassAppearance provides glassAppearance,
+    ) {
+        val materialContext = rememberGlassMaterialContext()
+        val retainedContent = remember {
+            androidx.compose.runtime.movableContentOf { current: T ->
+                content(current)
             }
-        } else {
-            lowest
         }
 
-        val targetRect = Rect(
-            left = panelX.toFloat(),
-            top = panelY.toFloat(),
-            right = (panelX + panelW).toFloat(),
-            bottom = (panelY + panelH).toFloat(),
-        )
-        // Start from a true square bounding box around the ⋯ button so 50% radius = exact circle.
-        val defaultCircleSize = 40.dp.toPx()
-        val sourceRect = if (anchorBounds != null) {
-            val side = maxOf(anchorBounds.width, anchorBounds.height).coerceAtLeast(34.dp.toPx())
-            Rect(
-                left = anchorBounds.center.x - side / 2f,
-                top = anchorBounds.center.y - side / 2f,
-                right = anchorBounds.center.x + side / 2f,
-                bottom = anchorBounds.center.y + side / 2f,
+    ProvideMenuDragTargets(
+        drag = menuDrag,
+        isReady = {
+            open && (reduceMotion || (liquidMotion.initialized && liquidMotion.frame.contentProgress >= 0.45f))
+        },
+    ) {
+        val panelMotion = LocalMenuPanelMotion.current
+        val panelFlex = panelMotion?.let {
+            rememberMenuPanelFlex(
+                motion = it,
+                opensAbove = panelOpensAbove,
+                isReady = { open && (reduceMotion || (liquidMotion.initialized && liquidMotion.frame.contentProgress >= 0.45f)) },
             )
-        } else {
-            val cx = targetRect.right - defaultCircleSize / 2f
-            val cy = if (hangsDown) targetRect.top + defaultCircleSize / 2f else targetRect.bottom - defaultCircleSize / 2f
-            Rect(cx - defaultCircleSize / 2f, cy - defaultCircleSize / 2f, cx + defaultCircleSize / 2f, cy + defaultCircleSize / 2f)
+        }
+        val selectionLayer = rememberMenuDragSelectionLayer {
+            val origin = overlayScreenOrigin
+            val target = panelTargetInOverlay
+            if (origin != null && target != null) target.topLeft + origin else null
         }
 
-        val p = if (reduceMotion) 1f else progress.value
-        val clampedP = p.coerceIn(0f, 1f)
+        Layout(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    overlayOffsetInWindow = coords.positionInWindow()
+                    overlayScreenOrigin = coords.localToScreen(Offset.Zero)
+                }
+                .menuLongPressGestures()
+                .containSheetGestures(),
+            content = {
+                // 0: Dismiss scrim
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = scrimAlpha.value.coerceIn(0f, 1f) }
+                        .background(scrim)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            enabled = open,
+                            onClick = onDismiss,
+                        ),
+                )
+                // 1: Glasmio 1:1 LiquidMenuMorphSurface (single content instance via movableContentOf)
+                val panelModifier = Modifier
+                    .pointerInput(Unit) {}
+                    .then(if (panelMotion != null && !reduceMotion) Modifier.menuPanelDrag(panelMotion) else Modifier)
+                    .onGloballyPositioned { coords ->
+                        val origin = coords.localToScreen(Offset.Zero)
+                        panelFlex?.bounds = Rect(origin, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                    }
 
-        val curLeft = lerp(sourceRect.left, targetRect.left, p)
-        val curTop = lerp(sourceRect.top, targetRect.top, p)
-        val curRight = lerp(sourceRect.right, targetRect.right, p)
-        val curBottom = lerp(sourceRect.bottom, targetRect.bottom, p)
-        val curW = (curRight - curLeft).roundToInt().coerceAtLeast(1)
-        val curH = (curBottom - curTop).roundToInt().coerceAtLeast(1)
-        val curX = curLeft.roundToInt()
-        val curY = curTop.roundToInt()
+                Box(modifier = panelModifier) {
+                    val menuRows: @Composable () -> Unit = {
+                        MenuDragSelectionContent(selectionLayer) {
+                            Column(
+                                Modifier
+                                    .then(
+                                        if (effectiveDark && !plain) {
+                                            Modifier.additiveChrome(true)
+                                        } else {
+                                            Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                        },
+                                    ),
+                            ) {
+                                retainedContent(menuItem)
+                            }
+                        }
+                    }
 
-        // True Circle -> Squircle -> Rounded Square corner radius morph.
-        val circleRadiusPx = minOf(curW, curH) / 2f
-        val squareRadiusPx = 22.dp.toPx()
-        val shapeT = clampedP * clampedP * (3f - 2f * clampedP)
-        val cornerPx = lerp(circleRadiusPx, squareRadiusPx, shapeT)
-            .coerceIn(minOf(squareRadiusPx, circleRadiusPx), circleRadiusPx)
-        morphCornerPx.floatValue = cornerPx
+                    if (reduceMotion) {
+                        Column(
+                            Modifier
+                                .graphicsLayer { alpha = scrimAlpha.value.coerceIn(0f, 1f) }
+                                .navigationGlassBackground(
+                                    backdrop = glasmioBackdrop,
+                                    shape = { IosMenuShape },
+                                    containerColor = glassColors.container,
+                                    navigationMaterial = true,
+                                    innerShadows = null,
+                                    isDark = glassColors.isDark,
+                                    materialContext = materialContext,
+                                    blurRadius = NavigationGlassMaterial.RegularMedium.frostRadius,
+                                    appearance = glassAppearance,
+                                    material = NavigationGlassMaterial.RegularMedium,
+                                )
+                                .clip(IosMenuShape)
+                                .padding(10.dp)
+                                .then(selectionLayer?.modifier ?: Modifier),
+                        ) {
+                            menuRows()
+                        }
+                    } else if (liquidMotion.initialized && overlayScreenOrigin != null && panelTargetInOverlay != null) {
+                        val panelScreenOrigin = panelTargetInOverlay!!.topLeft + overlayScreenOrigin!!
+                        LiquidMenuMorphSurface(
+                            motion = liquidMotion,
+                            screenOrigin = panelScreenOrigin,
+                            backdrop = glasmioBackdrop,
+                            exportChildBackdrop = false,
+                            sourcePortal = null,
+                            shaderPrograms = null,
+                            menuScale = { 1f },
+                            transformOrigin = TransformOrigin(1f, if (panelOpensAbove) 1f else 0f),
+                            highlight = interactiveHighlight,
+                            sourceHasGlassBackground = true,
+                            sourceMaterial = NavigationGlassMaterial.Clear,
+                            materialContext = materialContext,
+                            contentModifier = selectionLayer?.modifier ?: Modifier,
+                            panelTransform = panelFlex?.let { flex ->
+                                { flex.applyTo(this, liquidMotion.frame.contentProgress) }
+                            },
+                            content = { _ -> menuRows() },
+                        )
+                    } else {
+                        // Invisible 1-frame measurement host before LiquidMenuMorphSurface initializes.
+                        Column(
+                            Modifier
+                                .graphicsLayer { alpha = 0f }
+                                .clip(IosMenuShape)
+                                .padding(10.dp),
+                        ) {
+                            menuRows()
+                        }
+                    }
+                }
+            },
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val height = constraints.maxHeight
+            val margin = 12.dp.roundToPx()
+            val top = insets.getTop(this) + 8.dp.roundToPx()
+            val bottom = height - insets.getBottom(this) - 12.dp.roundToPx()
 
-        val shadowPlate = measurables[1].measure(Constraints.fixed(curW, curH))
-        val morphSurface = measurables[2].measure(Constraints.fixed(curW, curH))
-        val dotsSide = sourceRect.width.roundToInt().coerceAtLeast(1)
-        val dotsPlaceable = measurables[3].measure(Constraints.fixed(dotsSide, dotsSide))
+            val scrimPlaceable = measurables[0].measure(Constraints.fixed(width, height))
+            val panelWidth = IosMenuWidth.roundToPx().coerceAtMost((width - margin * 2).coerceAtLeast(1))
+            val maxPanelHeight = minOf((bottom - top).coerceAtLeast(1), 380.dp.roundToPx())
 
-        // Align the full-size rows to the morphing container's growing edge and clip to the exact morph shape.
-        val contentX = curX + curW - panelW
-        val contentY = if (hangsDown) {
-            curY
-        } else {
-            curY + (curH - panelH) / 2
-        }
-        contentClipRect.value = Rect(
-            left = (curX - contentX).toFloat(),
-            top = (curY - contentY).toFloat(),
-            right = (curX + curW - contentX).toFloat(),
-            bottom = (curY + curH - contentY).toFloat(),
-        )
+            val lockedHeight = if (!reduceMotion && liquidMotion.initialized) measuredPanelHeight else null
+            val menuPlaceable = measurables[1].measure(
+                if (lockedHeight != null) {
+                    Constraints.fixed(panelWidth, lockedHeight.coerceIn(1, maxPanelHeight))
+                } else {
+                    Constraints(minWidth = panelWidth, maxWidth = panelWidth, maxHeight = maxPanelHeight)
+                },
+            )
+            val panelW = menuPlaceable.width
+            val panelH = menuPlaceable.height
+            if (lockedHeight == null && panelH > 0 && measuredPanelHeight != panelH) {
+                measuredPanelHeight = panelH
+            }
 
-        val dotsX = (curLeft + curW / 2f - dotsSide / 2f).roundToInt()
-        val dotsY = (curTop + curH / 2f - dotsSide / 2f).roundToInt()
+            val anchorBounds = menuAnchor?.translate(-overlayOffsetInWindow)
+            val right = anchorBounds?.right?.roundToInt() ?: (width - margin)
+            val panelX = (right - panelW)
+                .coerceIn(margin, (width - margin - panelW).coerceAtLeast(margin))
+            val lowest = (bottom - panelH).coerceAtLeast(top)
+            val opensAboveNow = anchorBounds != null && anchorBounds.center.y >= height / 2f
+            val panelY = if (anchorBounds != null) {
+                if (!opensAboveNow) {
+                    (anchorBounds.bottom.roundToInt() + 6.dp.roundToPx()).coerceIn(top, lowest)
+                } else {
+                    (anchorBounds.top.roundToInt() - panelH - 6.dp.roundToPx()).coerceIn(top, lowest)
+                }
+            } else {
+                lowest
+            }
 
-        layout(width, height) {
-            scrimPlaceable.place(0, 0)
-            shadowPlate.place(curX, curY)
-            morphSurface.place(curX, curY)
-            dotsPlaceable.place(dotsX, dotsY)
-            menuContent.place(contentX, contentY)
+            val targetRect = Rect(
+                left = panelX.toFloat(),
+                top = panelY.toFloat(),
+                right = (panelX + panelW).toFloat(),
+                bottom = (panelY + panelH).toFloat(),
+            )
+            val defaultCircleSize = 44.dp.toPx()
+            val sourceRect = if (anchorBounds != null && !anchorBounds.isEmpty) {
+                val side = maxOf(anchorBounds.width, anchorBounds.height).coerceAtLeast(36.dp.toPx())
+                Rect(
+                    left = anchorBounds.center.x - side / 2f,
+                    top = anchorBounds.center.y - side / 2f,
+                    right = anchorBounds.center.x + side / 2f,
+                    bottom = anchorBounds.center.y + side / 2f,
+                )
+            } else {
+                val cx = targetRect.right - defaultCircleSize / 2f
+                val cy = if (opensAboveNow) targetRect.bottom - defaultCircleSize / 2f else targetRect.top + defaultCircleSize / 2f
+                Rect(cx - defaultCircleSize / 2f, cy - defaultCircleSize / 2f, cx + defaultCircleSize / 2f, cy + defaultCircleSize / 2f)
+            }
+
+            if (panelTargetInOverlay != targetRect) panelTargetInOverlay = targetRect
+            if (panelSourceInOverlay != sourceRect) panelSourceInOverlay = sourceRect
+            if (panelOpensAbove != opensAboveNow) panelOpensAbove = opensAboveNow
+
+            layout(width, height) {
+                scrimPlaceable.place(0, 0)
+                menuPlaceable.place(panelX, panelY)
+            }
         }
     }
-}
-
-private class DynamicRoundedRectShape(
-    private val cornerPx: () -> Float,
-) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val r = cornerPx().coerceIn(0f, minOf(size.width, size.height) / 2f)
-        return Outline.Rounded(
-            RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)),
-        )
-    }
-}
-
-private class DynamicClipWindowShape(
-    private val rect: () -> Rect,
-    private val cornerPx: () -> Float,
-) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val box = rect()
-        val w = box.width.coerceAtLeast(1f)
-        val h = box.height.coerceAtLeast(1f)
-        val r = cornerPx().coerceIn(0f, minOf(w, h) / 2f)
-        return Outline.Rounded(
-            RoundRect(box.left, box.top, box.left + w, box.top + h, CornerRadius(r, r)),
-        )
     }
 }
 
 /**
  * Crash-safe Compose [RenderEffect] blur for API 31+ transitions.
- * Returns null below Android 12 or whenever [radiusPx] is non-finite / < 0.5px so
- * `RenderEffect.createBlurEffect` can never throw [IllegalArgumentException].
  */
 internal fun safeBlurRenderEffect(radiusPx: Float): RenderEffect? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null

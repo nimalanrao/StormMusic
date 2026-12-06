@@ -270,7 +270,6 @@ fun SettingsScreen(
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
     val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
-    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
     val liquidGlassSupported = isGlassSupported()
     val lyricsBlur by AppSettings.lyricsBlur.collectAsStateWithLifecycle()
@@ -374,6 +373,9 @@ fun SettingsScreen(
     var importStatus by remember { mutableStateOf<String?>(null) }
     var confirmImport by remember { mutableStateOf(false) }
     var confirmClearSongCache by remember { mutableStateOf(false) }
+    var showCachedLyricsDialog by remember { mutableStateOf(false) }
+    val cachedLyricsEntries by com.music.storm.data.lyrics.LyricsDiskCache.entries.collectAsStateWithLifecycle()
+    val cachedLyricsBytes by com.music.storm.data.lyrics.LyricsDiskCache.totalBytes.collectAsStateWithLifecycle()
     var confirmDeleteAutomixModel by remember { mutableStateOf(false) }
     var showPerformanceWarning by remember { mutableStateOf(false) }
     var showPerformanceConfirmation by remember { mutableStateOf(false) }
@@ -1391,7 +1393,7 @@ fun SettingsScreen(
                     )
                 }
                 val liquidGlassTitle = stringResource(R.string.liquid_glass)
-                row(liquidGlassTitle, "glass", "blur") {
+                row(liquidGlassTitle, "glasmio", "navigation", "navbar", "bottom bar", "tabs", "glass", "blur") {
                     SettingsRow(
                         icon = SfIcons.AutoAwesome,
                         title = liquidGlassTitle,
@@ -1414,14 +1416,6 @@ fun SettingsScreen(
                     )
                 }
                 if (liquidGlass && liquidGlassSupported) {
-                    val glassPerformanceTitle = stringResource(R.string.glass_performance)
-                    row(glassPerformanceTitle, "glass", "performance", "refraction", "frosted", "lag", divided = false) {
-                        SettingsSubRow(
-                            title = glassPerformanceTitle,
-                            checked = glassPerformance,
-                            onCheckedChange = AppSettings::setGlassPerformance,
-                        )
-                    }
                     val progressiveBlurTitle = stringResource(R.string.progressive_blur)
                     row(progressiveBlurTitle, "blur", "status bar", "top", divided = false) {
                         SettingsSubRow(
@@ -1811,6 +1805,31 @@ fun SettingsScreen(
                     },
                 )
             }
+            val cachedLyricsTitle = stringResource(R.string.cached_lyrics)
+            row(cachedLyricsTitle, "lyrics", "cache", "view", "delete", "storage") {
+                SettingsRow(
+                    icon = SfIcons.Notes,
+                    title = cachedLyricsTitle,
+                    subtitle = stringResource(
+                        R.string.cached_lyrics_count_size,
+                        cachedLyricsEntries.size,
+                        com.music.storm.ui.components.formatLyricsBytes(cachedLyricsBytes),
+                    ),
+                    onClick = { showCachedLyricsDialog = true },
+                )
+            }
+            val clearLyricsCacheTitle = stringResource(R.string.clear_lyrics_cache)
+            row(clearLyricsCacheTitle, "lyrics", "cache", "delete", "clear", "free space") {
+                SettingsRow(
+                    icon = SfIcons.DeleteSweep,
+                    title = clearLyricsCacheTitle,
+                    subtitle = stringResource(R.string.clear_lyrics_cache_subtitle),
+                    onClick = {
+                        com.music.storm.data.lyrics.LyricsDiskCache.clearAll()
+                        Toast.makeText(context, context.getString(R.string.lyrics_cache_cleared), Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
         }
 
         // Only in a build that carries the watch app — see app/build.gradle.kts.
@@ -2185,6 +2204,12 @@ fun SettingsScreen(
     }
 
     // Everything in the Cached songs folder goes with it, so say so first.
+    if (showCachedLyricsDialog) {
+        com.music.storm.ui.components.CachedLyricsDialog(
+            onDismiss = { showCachedLyricsDialog = false },
+        )
+    }
+
     if (confirmClearSongCache) {
         AlertDialog(
             onDismissRequest = { confirmClearSongCache = false },
@@ -2912,7 +2937,7 @@ private fun bitPerfectSubtitle(mode: BitPerfectMode, status: BitPerfectOutput.St
 
 // ---- Building blocks --------------------------------------------------------
 
-internal val GroupShape = RoundedCornerShape(14.dp)
+internal val GroupShape = com.kyant.capsule.ContinuousRoundedRectangle(26.dp)
 internal val GROUP_INSET = 16.dp
 internal val ROW_INSET = 16.dp
 internal val ICON_SIZE = 22.dp
@@ -2943,6 +2968,8 @@ private class SettingsSearch(
 
     var anyMatch = false
         private set
+
+    var groupCount = 0
 
     fun matches(vararg keywords: String?): Boolean {
         val hit = needle.isEmpty() ||
@@ -3005,14 +3032,16 @@ private inline fun SearchableSettingsGroup(
     val scope = SettingsGroupScope(search, header)
     scope.content()
     if (scope.entries.isEmpty()) return
-    // A category's page is titled by its large heading; the header over its
-    // first card would only say the same word again. The card takes the
-    // header's place, straight under the heading, as on Account's page.
-    val inPageHeader = header != null && search.inPage
+    // Only the very first card on a category sub-page sits directly under the
+    // large category heading without repeating its title; every subsequent
+    // section keeps its uppercase header and full vertical separation.
+    val isFirstInPage = search.inPage && search.groupCount == 0
+    search.groupCount++
+    val hideHeader = isFirstInPage && header != null
     SettingsGroup(
-        header = header.takeUnless { inPageHeader },
+        header = header.takeUnless { hideHeader },
         footer = footer,
-        topSpacing = if (inPageHeader) 0.dp else topSpacing,
+        topSpacing = if (hideHeader) 6.dp else topSpacing,
     ) {
         scope.entries.forEachIndexed { index, entry ->
             when {

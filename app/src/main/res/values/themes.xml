@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Cold-boot Android SplashScreen handing off seamlessly to LaunchIntroOverlay. -->
+    <style name="Theme.Storm.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@android:color/black</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
+        <item name="postSplashScreenTheme">@style/Theme.Storm</item>
+    </style>
+
     <!-- Compose owns all theming; this just gives an edge-to-edge, action-bar-free window. -->
     <style name="Theme.Storm" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>

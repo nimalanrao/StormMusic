@@ -352,6 +352,7 @@ fun ListenTogetherScreen(
                 failure = null
             },
             sheetState = sheetState,
+            shape = com.kyant.capsule.ContinuousRoundedRectangle(topStart = 38.dp, topEnd = 38.dp),
             containerColor = MaterialTheme.colorScheme.background,
         ) {
             when (open) {

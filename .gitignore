@@ -54,6 +54,8 @@ AGENTS.md
 # Local reference repos & non-mobile targets (excluded from mobile repo)
 Classipod-master/
 Convx-main/
+/Glasmio/
+/Mochy-Music/
 web/
 tv/
 backend/

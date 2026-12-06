@@ -320,7 +320,15 @@ dependencies {
     // The scheduled check behind "Keep playlists updated"; see PlaylistSync.
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // Glasmio continuous-corner & capsule shapes (non-transitive so Compose stays pinned at 1.10).
+    implementation("io.github.kyant0:capsule:2.1.3") {
+        isTransitive = false
+    }
+    implementation("io.github.kyant0:shapes:1.2.1") {
+        isTransitive = false
+    }
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // ---- Media playback: Media3 / ExoPlayer ----

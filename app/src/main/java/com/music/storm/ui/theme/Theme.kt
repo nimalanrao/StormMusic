@@ -3,11 +3,14 @@ package com.music.storm.ui.theme
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -16,8 +19,17 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.storm.R
 import com.music.storm.data.settings.AppFont
+import com.music.storm.data.settings.AppSettings
+import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.GlassDimensions
+import io.github.neoruaa.glasmio.core.GlasmioShapes
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.defaultGlassColors
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 
 // Apple Music's signature red. No longer the primary accent, but kept for the
 // spots (Replay's rank badge) that want that specific red regardless of theme.
@@ -144,14 +156,49 @@ fun StormTheme(
     font: AppFont = AppFont.DEFAULT,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = when (font) {
-            AppFont.DEFAULT -> StormTypography
-            AppFont.LEGACY -> LegacyTypography
-        },
-        content = content,
-    )
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val stormColorScheme = if (darkTheme) DarkColors else LightColors
+    val stormTypography = when (font) {
+        AppFont.DEFAULT -> StormTypography
+        AppFont.LEGACY -> LegacyTypography
+    }
+    val glasmioShapes = remember { GlasmioShapes() }
+    val materialShapes = remember(glasmioShapes) {
+        Shapes(
+            extraSmall = glasmioShapes.extraSmall,
+            small = glasmioShapes.small,
+            medium = glasmioShapes.medium,
+            large = glasmioShapes.large,
+            extraLarge = glasmioShapes.extraLarge,
+        )
+    }
+    val fallbackBackdrop = remember { emptyBackdrop() }
+    GlasmioTheme(
+        isDark = darkTheme,
+        colorScheme = stormColorScheme,
+        typography = stormTypography,
+        colors = defaultGlassColors(
+            isDark = darkTheme,
+            accent = if (darkTheme) Color.White else Color.Black,
+        ),
+        appearance = GlassAppearance(
+            liquidGlassEnabled = !reduceDynamicBlur,
+            reduceTransparency = reduceDynamicBlur,
+            adaptiveColorScheme = false,
+            glassDiffusion = 0.5f,
+        ),
+        dimensions = GlassDimensions(),
+        shapes = glasmioShapes,
+    ) {
+        GlasmioBackdropProvider(fallbackBackdrop) {
+            MaterialTheme(
+                colorScheme = stormColorScheme,
+                typography = stormTypography,
+                shapes = materialShapes,
+                content = content,
+            )
+        }
+    }
 }
 
 /**

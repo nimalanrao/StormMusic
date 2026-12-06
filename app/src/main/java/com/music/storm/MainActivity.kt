@@ -262,7 +262,25 @@ import com.music.storm.ui.components.LongPressOrigin
 import com.music.storm.ui.components.MenuAnchor
 import com.music.storm.ui.components.menuAnchor
 import com.music.storm.ui.components.IosMenuPopover
+import com.music.storm.ui.components.IosMenuShape
+import com.music.storm.ui.components.GlasmioStormNavBar
+import com.music.storm.ui.components.rememberGlasmioFoldingNavScrollConnection
 import com.music.storm.ui.components.safeBlurRenderEffect
+import com.music.storm.ui.launch.HomeTopBarRise
+import com.music.storm.ui.launch.LaunchGate
+import com.music.storm.ui.launch.LaunchIntroOverlay
+import com.music.storm.ui.launch.LaunchIntroState
+import com.music.storm.ui.launch.LocalLaunchIntro
+import com.music.storm.ui.launch.ReportLaunchHomeComposed
+import com.music.storm.ui.launch.handOffToLaunchIntro
+import com.music.storm.ui.launch.launchMarkTarget
+import com.music.storm.ui.launch.launchRise
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.glassBackdropSource
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.ui.GlasmioMenu
+import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import com.music.storm.ui.components.SongActionsMenu
 import com.music.storm.ui.components.HeldContextMenu
 import com.music.storm.ui.components.HeldItem
@@ -447,9 +465,15 @@ internal fun inPageOrder(shown: List<String>, page: List<String>): Boolean {
 
 
 class MainActivity : AppCompatActivity() {
+    private var introRequested = false
+    private var introPlays = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen().handOffToLaunchIntro { introPlays }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        introRequested = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN
+        if (introRequested) LaunchGate.begin() else LaunchGate.skip()
         // Before the composition, so a cold launch from a widget's artwork has
         // the request already standing by the time StormApp first reads it.
         PlayerDeepLink.consume(intent)
@@ -472,16 +496,13 @@ class MainActivity : AppCompatActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
+            val launchIntro = remember {
+                val plays = introRequested && !AppSettings.reduceAnimation.value
+                introPlays = plays
+                if (introRequested && !plays) LaunchGate.skip()
+                LaunchIntroState(plays)
+            }
             StormTheme(darkTheme = darkTheme, font = appFont) {
-                // The glass surfaces sample this layer, and a layer records only
-                // what is drawn into it — which, for Storm, is a page that
-                // paints no background of its own. Everywhere a page is not
-                // showing artwork the recording is transparent, so the glass had
-                // nothing to blur there and you saw straight through it to the
-                // sharp page underneath: album art came through the bar blurred
-                // and text came through it untouched. The window's background is
-                // the floor the pages have always been drawn against, so it is
-                // laid down here too and the recording is opaque like the screen.
                 val windowBackground = MaterialTheme.colorScheme.background
                 val paintBackdrop: ContentDrawScope.() -> Unit = remember(windowBackground) {
                     {
@@ -490,30 +511,28 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 val appBackdrop = rememberLayerBackdrop(onDraw = paintBackdrop)
-                CompositionLocalProvider(
-                    LocalOverscrollFactory provides iosOverscrollFactory,
-                    LocalLiquidGlassEnabled provides liquidGlassEnabled,
-                    LocalAppBackdrop provides appBackdrop,
-                ) {
-                // The window's width, measured rather than asked for.
-                //
-                // `Configuration.screenWidthDp` is the wrong question here: in a
-                // freeform or desktop window it can report the display rather
-                // than the window it is actually in, and it lands a beat late
-                // when that window is dragged. The layout downstream splits in
-                // two on the strength of this number and sizes both halves from
-                // it, so a stale one is a player pane sized for a window that no
-                // longer exists and a page squeezed to a sliver to pay for it.
-                // A measured constraint cannot be stale — it is the very width
-                // the split is about to be laid out in.
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    StormApp(
-                        darkTheme = darkTheme,
-                        windowWidth = maxWidth,
-                        windowHeight = maxHeight,
-                        appBackdrop = appBackdrop,
-                    )
+                val glasmioPageBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop {
+                    drawRect(windowBackground)
+                    drawContent()
                 }
+                GlasmioBackdropProvider(glasmioPageBackdrop) {
+                    CompositionLocalProvider(
+                        LocalOverscrollFactory provides iosOverscrollFactory,
+                        LocalLiquidGlassEnabled provides liquidGlassEnabled,
+                        LocalAppBackdrop provides appBackdrop,
+                        LocalLaunchIntro provides launchIntro,
+                    ) {
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            StormApp(
+                                darkTheme = darkTheme,
+                                windowWidth = maxWidth,
+                                windowHeight = maxHeight,
+                                appBackdrop = appBackdrop,
+                                glasmioPageBackdrop = glasmioPageBackdrop,
+                                launchIntro = launchIntro,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -582,27 +601,20 @@ private fun StormApp(
      */
     windowHeight: Dp,
     appBackdrop: LayerBackdrop,
+    glasmioPageBackdrop: io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop,
+    launchIntro: LaunchIntroState,
     viewModel: MainViewModel = viewModel(),
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val hazeState = remember { HazeState() }
-    // Recording the backdrop layer costs a draw pass, so it only runs when a
-    // liquid-glass surface (the nav bar or artwork-page back button) can sample it.
+    val glasmioPlayerBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop()
+    // Unified Liquid Glass flag: controls the Glasmio + Convx folding liquid glass navbar & chrome.
     val glassActive = LocalLiquidGlassEnabled.current && isGlassSupported()
-    // "Reduce dynamic blur" keeps the glass bar's *shape* — the folding
-    // now-playing-and-tabs component is a layout, not an effect, and dropping
-    // back to the two stacked bars would be answering a question about material
-    // with a different screen. What it drops is the sampling: the surfaces fill
-    // solid (see [Modifier.liquidGlass]) and the whole-page layer recording
-    // below goes with them, which is the part that costs a draw pass.
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
     val glassSamplesBackdrop = glassActive && !reduceDynamicBlur
-    // What folds [GlassNavBar] between its expanded and inline shapes. Held here
-    // rather than inside the bar because the page's scroll is what drives it,
-    // and the page is a sibling of the bar rather than a child.
-    val navBarScroll = rememberFloatingTabBarScrollConnection()
+    val glasmioNavScroll = rememberGlasmioFoldingNavScrollConnection()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     // Explore loads the first time it's shown, not at launch beside Home.
     LaunchedEffect(selectedTab) {
@@ -1287,6 +1299,7 @@ private fun StormApp(
         TAB_LIBRARY -> libraryListState
         else -> searchListState
     }
+    glasmioNavScroll.enabled = glassActive && selectedTab != TAB_SEARCH
 
     // Pull-to-refresh: the drag lives with the feed, but the indicator is the
     // line under the top bar, so the state has to be visible to both.
@@ -2566,8 +2579,6 @@ private fun StormApp(
     val replayPageOpen = replayEntryId != null || replayStory != null || showReplayShare
     val (replay, setReplayPeriod) = rememberReplayState(replayOpen, replayPageOpen)
     // The year the Home button offers. Read only while Home or the story is up.
-    var bootSplashActive by rememberSaveable { mutableStateOf(true) }
-    var homeLogoWindowBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val replayYear = com.music.storm.ui.replay.year.rememberReplayYear(
         active = selectedTab == TAB_HOME || yearStoryOpen,
     )
@@ -3044,14 +3055,7 @@ private fun StormApp(
         }
     }
 
-    val accountSelectorDepthProgress by animateFloatAsState(
-        targetValue = if (showAccountSelector && !reducePlayerMotion) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f),
-        label = "accountSelectorDepth",
-    )
-
-    // Root black backdrop so both the main page's depth push-back and the in-window
-    // Convx morphing player live in the same Activity window (no separate ModalBottomSheet layer).
+    // Root black backdrop so the in-window Convx morphing player lives in the same Activity window.
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // A pushed page replaces the tab content but leaves the tab bar and
         // mini player in place.
@@ -3097,7 +3101,7 @@ private fun StormApp(
                         } else {
                             0f
                         }
-                        val depth = maxOf(playerOpen, accountSelectorDepthProgress)
+                        val depth = playerOpen
                         if (depth > 0.001f) {
                             // Symmetrical centered depth pushback: equal top and bottom black bars.
                             val s = 1f - 0.10f * depth
@@ -3180,12 +3184,17 @@ private fun StormApp(
                     modifier = Modifier
                         .hazeSource(hazeState)
                         .then(
+                            if (!reduceDynamicBlur) {
+                                Modifier
+                                    .glassBackdropSource(glasmioPageBackdrop)
+                                    .trackBackdropPosition(glasmioPageBackdrop)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(
                             if (glassActive) {
                                 Modifier
-                                    // Not under "reduce dynamic blur": nothing
-                                    // samples the layer then, and recording a
-                                    // whole page into one for no reader is the
-                                    // cost that setting exists to remove.
                                     .then(
                                         if (glassSamplesBackdrop) {
                                             Modifier.layerBackdrop(appBackdrop)
@@ -3193,14 +3202,12 @@ private fun StormApp(
                                             Modifier
                                         },
                                     )
-                                    // Every page's scroll passes through here, so
-                                    // the glass bar collapses on all of them
-                                    // without each one having to know about it.
-                                    .nestedScroll(navBarScroll)
+                                    .nestedScroll(glasmioNavScroll)
                             } else {
                                 Modifier
                             },
-                        ),
+                        )
+                        .launchRise(order = 1),
                     label = "content",
                 ) { destination ->
                     // Every branch below reads `destination` rather than the
@@ -3685,7 +3692,9 @@ private fun StormApp(
                                 },
                             )
                         } else when ((destination as? AppDestination.Tab)?.index ?: selectedTab) {
-                            TAB_HOME -> HomeScreen(
+                            TAB_HOME -> {
+                                ReportLaunchHomeComposed()
+                                HomeScreen(
                                 state = visibleHomeState,
                                 listState = homeListState,
                                 currentSong = player.song,
@@ -3745,6 +3754,7 @@ private fun StormApp(
                                     }
                                 },
                             )
+                            }
                             TAB_EXPLORE -> selectedMoodGenre?.let { category ->
                                 MoodGenrePlaylistsScreen(
                                     title = category.title,
@@ -4208,17 +4218,16 @@ private fun StormApp(
                                     tint = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier
                                         .size(logoHeight)
-                                        .onGloballyPositioned { coords ->
-                                            homeLogoWindowBounds = coords.boundsInWindow()
-                                        }
-                                        .graphicsLayer { alpha = if (bootSplashActive) 0f else 1f },
+                                        .launchMarkTarget(),
                                 )
                                 if (replayYearBadge != null) {
                                     Spacer(Modifier.width(12.dp))
-                                    com.music.storm.ui.screens.ReplayYearButton(
-                                        badge = replayYearBadge,
-                                        height = 24.dp,
-                                    )
+                                    Box(Modifier.launchRise(order = 0, distance = HomeTopBarRise)) {
+                                        com.music.storm.ui.screens.ReplayYearButton(
+                                            badge = replayYearBadge,
+                                            height = 24.dp,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -4360,30 +4369,32 @@ private fun StormApp(
                             // the one thing a playlist or album card carries: a
                             // title.
                             if (route is AppRoute.LibraryShowAll) {
-                                Box {
-                                    IconButton(onClick = { librarySortMenuOpen = true }) {
-                                        Icon(
-                                            Icons.Rounded.Sort,
-                                            contentDescription = stringResource(R.string.sort_library),
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = librarySortMenuOpen,
-                                        onDismissRequest = { librarySortMenuOpen = false },
-                                    ) {
-                                        LibrarySort.entries.forEach { option ->
-                                            DropdownMenuItem(
-                                                text = { Text(option.localizedLabel()) },
-                                                trailingIcon = if (option == librarySort) {
-                                                    { Icon(Icons.Rounded.Check, contentDescription = null) }
-                                                } else null,
-                                                onClick = {
-                                                    AppSettings.setLibrarySort(option)
-                                                    librarySortMenuOpen = false
-                                                },
+                                GlasmioMenu(
+                                    expanded = librarySortMenuOpen,
+                                    onExpandedChange = { librarySortMenuOpen = it },
+                                    itemCount = LibrarySort.entries.size,
+                                    reserveCheckmarkSpace = true,
+                                    expandFromAnchor = Alignment.End,
+                                    anchor = { openMenu ->
+                                        IconButton(onClick = openMenu) {
+                                            Icon(
+                                                Icons.Rounded.Sort,
+                                                contentDescription = stringResource(R.string.sort_library),
+                                                tint = MaterialTheme.colorScheme.onSurface,
                                             )
                                         }
+                                    },
+                                ) { menuBackdrop, closeMenu ->
+                                    LibrarySort.entries.forEach { option ->
+                                        GlasmioMenuItem(
+                                            title = option.localizedLabel(),
+                                            onClick = {
+                                                AppSettings.setLibrarySort(option)
+                                                closeMenu()
+                                            },
+                                            checked = option == librarySort,
+                                            backdrop = menuBackdrop,
+                                        )
                                     }
                                 }
                             }
@@ -4549,10 +4560,14 @@ private fun StormApp(
                 val haptics = rememberHaptics()
                 val scrollScope = rememberCoroutineScope()
                 var scrollJob by remember { mutableStateOf<Job?>(null) }
-                /** Scroll the current tab's list back to top when the active tab is tapped (excludes Search). */
+                /** Return to tab root (e.g. Home from Settings) or scroll the active tab's list to top. */
                 val onActiveTabTap: () -> Unit = fun() {
-                    // Capture overlay state at tap time, before any navigation handler clears it.
-                    if (route != null || detail != null || selectedMoodGenre != null) return
+                    if (route != null || detail != null || selectedMoodGenre != null) {
+                        haptics.play(Haptic.Select)
+                        navigator.clear()
+                        viewModel.closeMoodGenre()
+                        return
+                    }
                     if (selectedTab == TAB_SEARCH) return
                     haptics.play(Haptic.Select)
                     scrollJob?.cancel()
@@ -4562,23 +4577,22 @@ private fun StormApp(
                 }
 
                 val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
+                val hasOverlayRoute = route != null || detail != null || selectedMoodGenre != null
                 if (glassActive) Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .launchRise(order = 3)
                         .widthIn(max = FLOATING_BAR_MAX_WIDTH)
                         .fillMaxWidth()
                         .onSizeChanged { floatingBarsHeight.intValue = it.height },
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     QueueActionNoticeHost(queueNotice)
-                    // Liquid glass replaces the two stacked bars with the single
-                    // component they are stacked to imitate: the now playing
-                    // controls dock into the tab bar rather than riding above it,
-                    // and the pair folds together on scroll. See [GlassNavBar].
-                    GlassNavBar(
+                    GlasmioStormNavBar(
                         tabs = tabs,
                         selectedIndex = selectedTab,
                         onTabSelected = onTabSelected,
-                        scrollConnection = navBarScroll,
+                        scrollConnection = glasmioNavScroll,
                         song = player.song,
                         isPlaying = player.isPlaying,
                         isLoading = playPauseBusy,
@@ -4589,23 +4603,20 @@ private fun StormApp(
                         onNext = { controller?.seekToNextMediaItem() },
                         onPrevious = { controller?.seekToPrevious() },
                         onExpand = openPlayer,
+                        hasOverlayRoute = hasOverlayRoute,
                         controlsLocked = controlsLocked,
                         onBlockedControl = showHostOnlyNotice,
                         dock = activeDock,
                         pull = convxMiniPull.takeIf { !reducePlayerMotion },
                         modifier = Modifier.fillMaxWidth(),
+                        backdrop = glasmioPageBackdrop,
                         onActiveTabTap = onActiveTabTap,
                         autoMixArtwork = miniArtwork,
                     )
                 } else Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        // Capped and centred rather than run to the page's edges
-                        // — see [FLOATING_BAR_MAX_WIDTH]. It sits on the Column
-                        // rather than on each bar so the two are held to the same
-                        // width and keep the shared left and right edge they have
-                        // on a phone. Before fillMaxWidth, so the fill has
-                        // already been bounded by the time it is applied.
+                        .launchRise(order = 3)
                         .widthIn(max = FLOATING_BAR_MAX_WIDTH)
                         .fillMaxWidth()
                         .onSizeChanged { floatingBarsHeight.intValue = it.height },
@@ -5073,11 +5084,6 @@ private fun StormApp(
                     playerBackdrop.release()
                 }
             }
-            val menuDepthProgress by animateFloatAsState(
-                targetValue = if (playerMenuUp && !reducePlayerMotion) 1f else 0f,
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
-                label = "playerMenuDepth",
-            )
             ConvxPlayerMorphSheet(
                 state = convxPlayerSheetState,
                 thumbnailUrl = playerSong.thumbnailUrl,
@@ -5086,27 +5092,19 @@ private fun StormApp(
                 handleBack = !reducePlayerMotion && songActions == null,
                 keepContentComposed = true,
             ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .then(if (menuDepthProgress > 0.001f) Modifier.background(Color.Black) else Modifier),
-                ) {
+                Box(Modifier.fillMaxSize()) {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                if (!reducePlayerMotion && menuDepthProgress > 0.001f) {
-                                    // Symmetrical centered depth pushback: EQUAL top and bottom black bars.
-                                    val depthScale = 1f - 0.10f * menuDepthProgress
-                                    scaleX = depthScale
-                                    scaleY = depthScale
-                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
-                                    translationY = 0f
-                                    alpha = 1f - 0.34f * menuDepthProgress
-                                    shape = RoundedCornerShape(32.dp.toPx() * menuDepthProgress)
-                                    clip = true
-                                }
-                            }
+                            .then(
+                                if (reduceDynamicBlur) {
+                                    Modifier
+                                } else {
+                                    Modifier
+                                        .glassBackdropSource(glasmioPlayerBackdrop)
+                                        .trackBackdropPosition(glasmioPlayerBackdrop)
+                                },
+                            )
                             .then(
                                 when {
                                     reduceDynamicBlur -> Modifier
@@ -5124,13 +5122,16 @@ private fun StormApp(
                     }
                 }
                 if (playerRaised) {
-                    IosMenuPopover(
-                        item = songActions?.takeIf { songMenuOrigin == null && menuFromPlayer },
-                        anchor = songMenuAnchor,
-                        onDismiss = { songActions = null },
-                        backdrop = if (playerLiveCanvas) livePlayerBackdrop else playerBackdrop,
-                    ) { song ->
-                        songMenuBody(song)
+                    GlasmioBackdropProvider(glasmioPlayerBackdrop) {
+                        IosMenuPopover(
+                            item = songActions?.takeIf { songMenuOrigin == null && menuFromPlayer },
+                            anchor = songMenuAnchor,
+                            onDismiss = { songActions = null },
+                            backdrop = if (playerLiveCanvas) livePlayerBackdrop else playerBackdrop,
+                            forceDark = true,
+                        ) { song ->
+                            songMenuBody(song)
+                        }
                     }
                     HeldContextMenu(
                         item = songActions?.takeIf { menuFromPlayer },
@@ -6382,117 +6383,13 @@ private fun StormApp(
             )
         }
 
-        if (bootSplashActive) {
-            StormBootLogoOverlay(
-                targetBounds = homeLogoWindowBounds,
-                onFinished = { bootSplashActive = false },
-            )
-        }
-
-    }
-}
-
-@Composable
-private fun StormBootLogoOverlay(
-    targetBounds: androidx.compose.ui.geometry.Rect?,
-    onFinished: () -> Unit,
-) {
-    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
-    val entrance = remember { androidx.compose.animation.core.Animatable(0f) }
-    val flight = remember { androidx.compose.animation.core.Animatable(0f) }
-    var overlayOrigin by remember { mutableStateOf(Offset.Zero) }
-    val density = LocalDensity.current
-
-    LaunchedEffect(Unit) {
-        if (reduceAnimation) {
-            onFinished()
-            return@LaunchedEffect
-        }
-        entrance.animateTo(
-            1f,
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        )
-        kotlinx.coroutines.delay(140)
-        flight.animateTo(
-            1f,
-            animationSpec = tween(
-                durationMillis = 560,
-                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-            ),
-        )
-        onFinished()
-    }
-
-    val bgColor = MaterialTheme.colorScheme.background
-    val logoTint = MaterialTheme.colorScheme.onBackground
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onGloballyPositioned { overlayOrigin = it.positionInWindow() },
-    ) {
-        val bgAlpha = (1f - (flight.value / 0.72f).coerceIn(0f, 1f))
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = bgAlpha }
-                .background(bgColor),
+        LaunchIntroOverlay(
+            state = launchIntro,
+            essentialsReady = true,
+            targetLogoColor = MaterialTheme.colorScheme.onBackground,
+            reduceMotion = reducePlayerMotion,
         )
 
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-            val screenW = constraints.maxWidth.toFloat()
-            val screenH = constraints.maxHeight.toFloat()
-            val startSizePx = with(density) { 92.dp.toPx() }
-            val endSizePx = targetBounds?.width?.takeIf { it > 4f } ?: with(density) { 36.dp.toPx() }
-            val startCx = screenW / 2f
-            val startCy = screenH / 2f
-            val endCx = if (targetBounds != null && targetBounds.width > 4f) {
-                targetBounds.center.x - overlayOrigin.x
-            } else {
-                with(density) { 16.dp.toPx() } + endSizePx / 2f
-            }
-            val endCy = if (targetBounds != null && targetBounds.height > 4f) {
-                targetBounds.center.y - overlayOrigin.y
-            } else {
-                with(density) { 64.dp.toPx() }
-            }
-
-            val f = flight.value.coerceIn(0f, 1f)
-            val e = entrance.value.coerceIn(0f, 1f)
-            val curSizePx = androidx.compose.ui.util.lerp(startSizePx, endSizePx, f)
-            val curCx = androidx.compose.ui.util.lerp(startCx, endCx, f)
-            val curCy = androidx.compose.ui.util.lerp(startCy, endCy, f)
-            val enterScale = androidx.compose.ui.util.lerp(0.76f, 1f, e)
-            val blurPx = with(density) {
-                val enterBlur = (1f - e) * 14.dp.toPx()
-                val flightBlur = kotlin.math.sin(f * kotlin.math.PI).toFloat() * 4.dp.toPx()
-                enterBlur + flightBlur
-            }
-
-            Icon(
-                painter = org.jetbrains.compose.resources.painterResource(SharedRes.drawable.ic_logo),
-                contentDescription = null,
-                tint = logoTint,
-                modifier = Modifier
-                    .size(with(density) { curSizePx.toDp() })
-                    .graphicsLayer {
-                        translationX = curCx - curSizePx / 2f
-                        translationY = curCy - curSizePx / 2f
-                        scaleX = enterScale
-                        scaleY = enterScale
-                        alpha = e
-                        renderEffect = if (blurPx > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            androidx.compose.ui.graphics.BlurEffect(
-                                blurPx,
-                                blurPx,
-                                androidx.compose.ui.graphics.TileMode.Decal,
-                            )
-                        } else {
-                            null
-                        }
-                    },
-            )
-        }
     }
 }
 
@@ -6642,7 +6539,7 @@ private fun FrostedMenuPanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val shape = MaterialTheme.shapes.extraLarge
+    val shape = IosMenuShape
     Box(
         Modifier
             .fillMaxSize()
