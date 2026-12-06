@@ -18,7 +18,6 @@ Music Client Exclusive to Android
 
 ## What's New
 
-- Multi-platform targets: Android TV (`tv`), Wear OS (`wearos`), Desktop (JVM via `sharedUi`), and Web (`web`)
 - Listen Together (Party mode) with synced playback and queue server ([backend/README.md](backend/README.md))
 - On-demand lyrics translation with timing projection ([docs/LYRICS_TRANSLATION.md](docs/LYRICS_TRANSLATION.md))
 - Liquid Glass UI with floating tab bar, smooth blur-fade miniplayer controls, top-bar logo + Replay alignment, and cold-boot logo animation
