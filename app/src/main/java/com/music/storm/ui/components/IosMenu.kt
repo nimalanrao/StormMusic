@@ -92,9 +92,11 @@ import io.github.neoruaa.glasmio.glass.GlasmioMenuDragSelection
 import io.github.neoruaa.glasmio.glass.InteractiveHighlight
 import io.github.neoruaa.glasmio.glass.LiquidMenuMorphMotion
 import io.github.neoruaa.glasmio.glass.LiquidMenuMorphSurface
+import io.github.neoruaa.glasmio.glass.LiquidMenuShaderPrograms
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.navigationGlassBackground
+import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import io.github.neoruaa.glasmio.ui.LocalMenuPanelMotion
 import io.github.neoruaa.glasmio.ui.MenuDragSelectionContent
@@ -173,7 +175,19 @@ private val QuickActionShape: Shape = ContinuousRoundedRectangle(IosMenuCornerRa
 private val MenuRowHighlightShape: Shape = Capsule()
 
 /** Wide enough for "Remove from listening history" on one line or two. */
-val IosMenuWidth = 256.dp
+/** Glasmio's exact 238dp popup menu width. */
+val IosMenuWidth = 238.dp
+
+/** Process-wide cached AGSL shader programs & C++ CASDF warm-up for zero-jank Liquid Menu opens. */
+internal object SharedLiquidMenuShaders {
+    val programs: LiquidMenuShaderPrograms? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isRuntimeShaderSupported()) {
+            LiquidMenuShaderPrograms()
+        } else {
+            null
+        }
+    }
+}
 
 /**
  * Shadow, slab and rim — used by [HeldContextMenu] and legacy call sites.
@@ -469,12 +483,18 @@ fun <T : Any> IosMenuPopover(
     val glasmioBackdrop = LocalBlurBackdrop.current
     val baseGlassColors = LocalGlassColors.current
     val baseGlassAppearance = LocalGlassAppearance.current
+    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
+    val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
     val effectiveDark = forceDark || (MaterialTheme.colorScheme.background.luminance() < 0.5f)
-    // Clear, refractive iOS 26/27 liquid glass (lower diffusion & translucent tint so artwork/content shows crisply through).
-    val glassAppearance = remember(baseGlassAppearance) {
-        baseGlassAppearance.copy(glassDiffusion = 0.12f)
+    // 1:1 Glasmio Liquid Menu glass appearance, honoring Storm's glass optimization settings.
+    val glassAppearance = remember(baseGlassAppearance, glassPerformance, glassUltraSmooth) {
+        baseGlassAppearance.copy(
+            liquidGlassEnabled = baseGlassAppearance.liquidGlassEnabled && !glassPerformance && !glassUltraSmooth,
+            reduceTransparency = baseGlassAppearance.reduceTransparency,
+            glassDiffusion = if (glassUltraSmooth) 0.22f else 0.5f,
+        )
     }
-    val glassColors = remember(baseGlassColors, effectiveDark) {
+    val glassColors = remember(baseGlassColors, effectiveDark, glassUltraSmooth) {
         val base = if (effectiveDark == baseGlassColors.isDark) {
             baseGlassColors
         } else {
@@ -485,9 +505,9 @@ fun <T : Any> IosMenuPopover(
         }
         base.copy(
             container = if (effectiveDark) {
-                Color(0xFF1C1C1E).copy(alpha = 0.20f)
+                Color(0xFF1C1C1E).copy(alpha = if (glassUltraSmooth) 0.24f else 0.54f)
             } else {
-                Color(0xFFF6F6F7).copy(alpha = 0.28f)
+                Color(0xFFF8F8FA).copy(alpha = if (glassUltraSmooth) 0.32f else 0.64f)
             },
         )
     }
@@ -743,7 +763,7 @@ fun <T : Any> IosMenuPopover(
                             backdrop = glasmioBackdrop,
                             exportChildBackdrop = false,
                             sourcePortal = null,
-                            shaderPrograms = null,
+                            shaderPrograms = SharedLiquidMenuShaders.programs,
                             menuScale = { 1f },
                             transformOrigin = TransformOrigin(1f, if (panelOpensAbove) 1f else 0f),
                             highlight = interactiveHighlight,

@@ -274,6 +274,8 @@ fun SettingsScreen(
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
     val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
+    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
+    val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
     val liquidGlassSupported = isGlassSupported()
     val lyricsBlur by AppSettings.lyricsBlur.collectAsStateWithLifecycle()
@@ -461,8 +463,26 @@ fun SettingsScreen(
     // A category page shows all of its rows, so it searches for nothing. The
     // main page searches every category at once: typed into, it lays out the
     // rows that answer from all of them, as the single page Settings once was.
-    val search = SettingsSearch(if (section == null) searchQuery else "", inPage = section != null)
     val searching = section == null && searchQuery.isNotBlank()
+    // Render Settings groups progressively one by one across animation frames instead of
+    // composing every group, slider, and live preview synchronously on frame 0.
+    var revealedGroups by remember(section) { androidx.compose.runtime.mutableIntStateOf(1) }
+    LaunchedEffect(section, searching) {
+        if (searching) {
+            revealedGroups = Int.MAX_VALUE
+        } else {
+            revealedGroups = 1
+            while (revealedGroups < 24) {
+                androidx.compose.runtime.withFrameNanos { }
+                revealedGroups++
+            }
+        }
+    }
+    val search = SettingsSearch(
+        query = if (section == null) searchQuery else "",
+        inPage = section != null,
+        maxVisibleGroups = if (searching) Int.MAX_VALUE else revealedGroups,
+    )
     fun shows(category: SettingsCategory) = section == category || searching
     val watchAvailable = remember { WatchInstaller.available(context) }
 
@@ -1177,12 +1197,17 @@ fun SettingsScreen(
                             PlayerTheme.CLASSIC_POD -> ClassicPodMiniPreview(
                                 shellColor = activeShell,
                                 darkLcd = previewDark,
+                                customShellStyle = ClassicPodColor.parseCustomColor(classicPodColorName)
+                                    ?.let(ClassicPodColor::styleForCustomColor),
                                 currentSong = currentSong,
                             )
                             PlayerTheme.POSTER -> PosterMiniPreview(
                                 currentSong = currentSong,
                                 visualizerEnabled = posterVisualizer,
                                 backgroundStyle = posterBackground,
+                            )
+                            PlayerTheme.TURNTABLE -> com.music.storm.ui.player.turntable.TurntableMiniPreview(
+                                currentSong = currentSong,
                             )
                             PlayerTheme.DEFAULT -> {
                             val previewBg = androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -1268,12 +1293,15 @@ fun SettingsScreen(
                 }
                 if (playerTheme == PlayerTheme.CLASSIC_POD) {
                     val activeShell = ClassicPodColor.fromName(classicPodColorName)
+                    val customShellColor = ClassicPodColor.parseCustomColor(classicPodColorName)
+                    val isCustomShell = customShellColor != null
+                    var showShellColorPicker by remember { mutableStateOf(false) }
                     val shellColorTitle = stringResource(R.string.classic_pod_shell_color)
-                    row(shellColorTitle, "classic", "pod", "color", "shell", "silver", "black", divided = false) {
+                    row(shellColorTitle, "classic", "pod", "color", "shell", "silver", "black", "picker", "custom", divided = false) {
                         SettingsRow(
                             icon = SfIcons.Gradient,
                             title = shellColorTitle,
-                            value = activeShell.label,
+                            value = ClassicPodColor.resolveLabel(classicPodColorName),
                         )
                         Row(
                             modifier = Modifier
@@ -1283,7 +1311,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             ClassicPodColor.entries.forEach { swatch ->
-                                val selected = swatch == activeShell
+                                val selected = !isCustomShell && swatch == activeShell
                                 Box(
                                     modifier = Modifier
                                         .size(32.dp)
@@ -1300,7 +1328,130 @@ fun SettingsScreen(
                                             },
                                             shape = CircleShape,
                                         )
-                                        .clickable { AppSettings.setClassicPodColor(swatch.name) },
+                                        .clickable {
+                                            showShellColorPicker = false
+                                            AppSettings.setClassicPodColor(swatch.name)
+                                        },
+                                )
+                            }
+                            // Custom color picker swatch
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.sweepGradient(
+                                            listOf(
+                                                Color(0xFFFF3B30),
+                                                Color(0xFFFFCC00),
+                                                Color(0xFF34C759),
+                                                Color(0xFF00C7BE),
+                                                Color(0xFF007AFF),
+                                                Color(0xFFAF52DE),
+                                                Color(0xFFFF2D55),
+                                                Color(0xFFFF3B30),
+                                            ),
+                                        ),
+                                    )
+                                    .border(
+                                        width = if (isCustomShell || showShellColorPicker) 2.5.dp else 1.dp,
+                                        color = if (isCustomShell || showShellColorPicker) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        shape = CircleShape,
+                                    )
+                                    .clickable {
+                                        showShellColorPicker = !showShellColorPicker
+                                        if (showShellColorPicker && customShellColor == null) {
+                                            AppSettings.setClassicPodColor(
+                                                ClassicPodColor.formatCustomColor(Color(0xFF3A7BD5)),
+                                            )
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (customShellColor != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(customShellColor)
+                                            .border(1.dp, Color.White, CircleShape),
+                                    )
+                                }
+                            }
+                        }
+                        if (showShellColorPicker) {
+                            val currentColor = customShellColor ?: Color(0xFF3A7BD5)
+                            val hsv = remember(currentColor) {
+                                FloatArray(3).also {
+                                    android.graphics.Color.colorToHSV(
+                                        androidx.compose.ui.graphics.Color(currentColor.value).let { c ->
+                                            android.graphics.Color.rgb(
+                                                (c.red * 255f).toInt(),
+                                                (c.green * 255f).toInt(),
+                                                (c.blue * 255f).toInt(),
+                                            )
+                                        },
+                                        it,
+                                    )
+                                }
+                            }
+                            var hue by remember(showShellColorPicker) { androidx.compose.runtime.mutableFloatStateOf(hsv[0]) }
+                            var sat by remember(showShellColorPicker) { androidx.compose.runtime.mutableFloatStateOf(hsv[1].coerceAtLeast(0.15f)) }
+                            var value by remember(showShellColorPicker) { androidx.compose.runtime.mutableFloatStateOf(hsv[2].coerceAtLeast(0.25f)) }
+
+                            fun applyHsv(h: Float, s: Float, v: Float) {
+                                val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))
+                                AppSettings.setClassicPodColor(ClassicPodColor.formatCustomColor(Color(argb)))
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Hue",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Slider(
+                                    value = hue,
+                                    onValueChange = {
+                                        hue = it
+                                        applyHsv(hue, sat, value)
+                                    },
+                                    valueRange = 0f..360f,
+                                )
+                                Text(
+                                    text = "Saturation",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Slider(
+                                    value = sat,
+                                    onValueChange = {
+                                        sat = it
+                                        applyHsv(hue, sat, value)
+                                    },
+                                    valueRange = 0f..1f,
+                                )
+                                Text(
+                                    text = "Brightness",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Slider(
+                                    value = value,
+                                    onValueChange = {
+                                        value = it
+                                        applyHsv(hue, sat, value)
+                                    },
+                                    valueRange = 0.08f..1f,
                                 )
                             }
                         }
@@ -1478,6 +1629,24 @@ fun SettingsScreen(
                     )
                 }
                 if (liquidGlass && liquidGlassSupported) {
+                    val optimizeGlassTitle = "Optimize Liquid Glass"
+                    row(optimizeGlassTitle, "glass", "performance", "fast", "smooth", "lag", "fps", "frost") {
+                        SettingsSubRow(
+                            title = optimizeGlassTitle,
+                            subtitle = "Use fast frosted blur instead of lens refraction for smoother scrolling",
+                            checked = glassPerformance,
+                            onCheckedChange = AppSettings::setGlassPerformance,
+                        )
+                    }
+                    val ultraSmoothGlassTitle = "Ultra Smooth Glass"
+                    row(ultraSmoothGlassTitle, "glass", "ultra", "smooth", "performance", "fast", "lag", "fps", "lightweight") {
+                        SettingsSubRow(
+                            title = ultraSmoothGlassTitle,
+                            subtitle = "Low-res native transparent blur without refraction for smoother scrolling",
+                            checked = glassUltraSmooth,
+                            onCheckedChange = AppSettings::setGlassUltraSmooth,
+                        )
+                    }
                     val progressiveBlurTitle = stringResource(R.string.progressive_blur)
                     row(progressiveBlurTitle, "blur", "status bar", "top", divided = false) {
                         SettingsSubRow(
@@ -2734,22 +2903,20 @@ private fun CreditProfileRow(
 }
 
 @Composable
-private fun PlayerTheme.localizedLabel(): String = stringResource(
-    when (this) {
-        PlayerTheme.DEFAULT -> R.string.player_theme_default
-        PlayerTheme.CLASSIC_POD -> R.string.player_theme_classic_pod
-        PlayerTheme.POSTER -> R.string.player_theme_poster
-    },
-)
+private fun PlayerTheme.localizedLabel(): String = when (this) {
+    PlayerTheme.DEFAULT -> stringResource(R.string.player_theme_default)
+    PlayerTheme.CLASSIC_POD -> stringResource(R.string.player_theme_classic_pod)
+    PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster)
+    PlayerTheme.TURNTABLE -> "Turntable"
+}
 
 @Composable
-private fun PlayerTheme.description(): String = stringResource(
-    when (this) {
-        PlayerTheme.DEFAULT -> R.string.player_theme_default_subtitle
-        PlayerTheme.CLASSIC_POD -> R.string.player_theme_classic_pod_subtitle
-        PlayerTheme.POSTER -> R.string.player_theme_poster_subtitle
-    },
-)
+private fun PlayerTheme.description(): String = when (this) {
+    PlayerTheme.DEFAULT -> stringResource(R.string.player_theme_default_subtitle)
+    PlayerTheme.CLASSIC_POD -> stringResource(R.string.player_theme_classic_pod_subtitle)
+    PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster_subtitle)
+    PlayerTheme.TURNTABLE -> "Spinning vinyl record, interactive tonearm seek, disc swipe, and staggered lyrics"
+}
 
 @Composable
 private fun PosterBackgroundStyle.localizedLabel(): String = stringResource(
@@ -3038,11 +3205,15 @@ private class SettingsSearch(
     query: String,
     /** Drawing one category's page rather than the main one: its top bar names it. */
     val inPage: Boolean = false,
+    /** Progressive reveal cap so groups mount one by one instead of all on frame 0. */
+    val maxVisibleGroups: Int = Int.MAX_VALUE,
 ) {
     // Trimmed, because a trailing space is a typo rather than a search for
     // something ending in one — and on a phone keyboard it is one keystroke
     // away from every word typed.
     private val needle = query.trim()
+
+    val isSearching: Boolean get() = needle.isNotEmpty()
 
     var anyMatch = false
         private set
@@ -3107,6 +3278,10 @@ private inline fun SearchableSettingsGroup(
     topSpacing: Dp = 26.dp,
     content: @Composable SettingsGroupScope.() -> Unit,
 ) {
+    if (!search.isSearching && search.groupCount >= search.maxVisibleGroups) {
+        search.groupCount++
+        return
+    }
     val scope = SettingsGroupScope(search, header)
     scope.content()
     if (scope.entries.isEmpty()) return

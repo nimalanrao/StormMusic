@@ -157,6 +157,8 @@ fun StormTheme(
     content: @Composable () -> Unit,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
+    val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
     val stormColorScheme = if (darkTheme) DarkColors else LightColors
     val stormTypography = when (font) {
         AppFont.DEFAULT -> StormTypography
@@ -182,10 +184,10 @@ fun StormTheme(
             accent = if (darkTheme) Color.White else Color.Black,
         ),
         appearance = GlassAppearance(
-            liquidGlassEnabled = !reduceDynamicBlur,
+            liquidGlassEnabled = !reduceDynamicBlur && !glassPerformance && !glassUltraSmooth,
             reduceTransparency = reduceDynamicBlur,
             adaptiveColorScheme = false,
-            glassDiffusion = 0.5f,
+            glassDiffusion = if (glassUltraSmooth) 0.22f else 0.5f,
         ),
         dimensions = GlassDimensions(),
         shapes = glasmioShapes,

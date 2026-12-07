@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kyant.shapes.Capsule
@@ -150,16 +151,22 @@ fun AccountProfileSelector(
     val glasmioBackdrop = LocalBlurBackdrop.current
     val baseGlassColors = LocalGlassColors.current
     val baseGlassAppearance = LocalGlassAppearance.current
+    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
+    val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val glassAppearance = remember(baseGlassAppearance) {
-        baseGlassAppearance.copy(glassDiffusion = 0.12f)
+    val glassAppearance = remember(baseGlassAppearance, glassPerformance, glassUltraSmooth) {
+        baseGlassAppearance.copy(
+            liquidGlassEnabled = baseGlassAppearance.liquidGlassEnabled && !glassPerformance && !glassUltraSmooth,
+            reduceTransparency = baseGlassAppearance.reduceTransparency,
+            glassDiffusion = if (glassUltraSmooth) 0.22f else 0.5f,
+        )
     }
-    val glassColors = remember(baseGlassColors, dark) {
+    val glassColors = remember(baseGlassColors, dark, glassUltraSmooth) {
         baseGlassColors.copy(
             container = if (dark) {
-                Color(0xFF1C1C1E).copy(alpha = 0.20f)
+                Color(0xFF1C1C1E).copy(alpha = if (glassUltraSmooth) 0.24f else 0.54f)
             } else {
-                Color(0xFFF6F6F7).copy(alpha = 0.28f)
+                Color(0xFFF8F8FA).copy(alpha = if (glassUltraSmooth) 0.32f else 0.64f)
             },
         )
     }
@@ -415,7 +422,7 @@ fun AccountProfileSelector(
                                 backdrop = glasmioBackdrop,
                                 exportChildBackdrop = false,
                                 sourcePortal = null,
-                                shaderPrograms = null,
+                                shaderPrograms = SharedLiquidMenuShaders.programs,
                                 menuScale = { 1f },
                                 transformOrigin = TransformOrigin(1f, 0f),
                                 highlight = interactiveHighlight,
@@ -448,7 +455,7 @@ fun AccountProfileSelector(
                 val topInset = insets.getTop(this)
                 val bottomInset = insets.getBottom(this)
                 val topMargin = maxOf(topInset + 12.dp.roundToPx(), 56.dp.roundToPx())
-                val cardWidth = minOf(320.dp.roundToPx(), (width - horizontalMargin * 2).coerceAtLeast(1))
+                val cardWidth = minOf(256.dp.roundToPx(), (width - horizontalMargin * 2).coerceAtLeast(1))
                 val maxCardHeight = (height - topMargin - bottomInset - 24.dp.roundToPx()).coerceAtLeast(1)
 
                 val scrimPlaceable = measurables[0].measure(Constraints.fixed(width, height))
@@ -564,14 +571,14 @@ private fun ProfileRow(
 private fun SelectorAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    iconSize: Dp = 22.dp,
+    iconSize: Dp = 20.dp,
     onClick: () -> Unit,
 ) {
     val highlight = rememberMenuItemHighlight()
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
+            .heightIn(min = 44.dp)
             .clip(Capsule())
             .menuDragTarget(
                 enabled = true,
@@ -587,13 +594,21 @@ private fun SelectorAction(
                 onClick = onClick,
             )
             .semantics { contentDescription = label }
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(iconSize), tint = MaterialTheme.colorScheme.onSurface)
         }
         Spacer(Modifier.width(12.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 17.sp,
+                lineHeight = 21.sp,
+                letterSpacing = (-0.3).sp,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

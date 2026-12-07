@@ -283,8 +283,8 @@ fun PosterPlayerScreen(
         lyrics.filter { it.text.isNotBlank() && !it.isGap }
     }
 
-    PlayerBackHandler(enabled = true) {
-        if (menuOpen) menuOpen = false else onDismiss()
+    PlayerBackHandler(enabled = menuOpen) {
+        menuOpen = false
     }
 
     // Peek seek arc when track starts playing or changes (1:1 CoverRing).

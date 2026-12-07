@@ -1,31 +1,60 @@
 package com.music.storm.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -35,56 +64,33 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.halilibo.richtext.markdown.Markdown
 import com.halilibo.richtext.ui.RichTextStyle
 import com.halilibo.richtext.ui.material3.RichText
+import com.kyant.capsule.ContinuousRoundedRectangle
 import com.music.storm.R
 import com.music.storm.data.AppUpdateChecker
-import com.music.storm.data.settings.AppSettings
+import com.music.storm.ui.theme.AccentRed
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
-import dev.chrisbanes.haze.materials.HazeMaterials
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** Glasmio iOS 27 alert metrics: 34dp continuous corners, 44pt rows. */
 internal val ALERT_WIDTH = 270.dp
 internal val ALERT_CORNER = 34.dp
-internal val ALERT_SHAPE = com.kyant.capsule.ContinuousRoundedRectangle(ALERT_CORNER)
+internal val ALERT_SHAPE = ContinuousRoundedRectangle(ALERT_CORNER)
 internal val ACTION_HEIGHT = 44.dp
 
-/**
- * The dim behind the alert. Flat on purpose — the glass is the card, and
- * blurring the wallpaper *behind* it too leaves nothing for the card to be
- * frosted against, which is what made this read as a grey box before.
- */
 internal val SCRIM_COLOR = Color.Black.copy(alpha = 0.28f)
 
-private val DOWNLOAD_ROW_HEIGHT = 4.dp
-
-/** How much of the card's height the release notes are allowed to fill before scrolling. */
-private val NOTES_MAX_HEIGHT = 220.dp
-
 /**
- * Once-per-launch nudge that a newer build is on GitHub Releases — the top
- * bar's [Icons.Rounded.Upgrade][androidx.compose.material.icons.rounded.Upgrade]
- * icon is the quiet, always-there version of this; this is the one-time,
- * hard-to-miss version shown the moment the check comes back.
- *
- * Shaped like an iOS system alert, which is the same lineage as the rest of the
- * app's Apple Music styling: frosted card, hairline rules, full-width actions
- * stacked under the message rather than a Material button pair in the corner.
- *
- * The update round trip happens here rather than in a browser: Download pulls
- * the release's APK into the app cache (progress fills the hairline under the
- * message), then Install hands it to the system installer. Where the release
- * carries no APK at all, the actions fall back to opening the releases page.
- *
- * Sits over the whole app as an overlay rather than an Android [Dialog][androidx.compose.ui.window.Dialog]
- * so its glass can sample the same [HazeState] the rest of the app's frosted
- * surfaces use, the way [FrostedTopBar] and [MiniPlayer] already do.
+ * Full-screen Software Update experience with an animated atmospheric mesh background,
+ * universal APK release badge, frosted release notes card, live download progress,
+ * and automatic installer handoff once download finishes.
  */
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun UpdateAvailableDialog(
     version: String,
     notes: String?,
-    hazeState: HazeState,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState,
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -92,189 +98,395 @@ fun UpdateAvailableDialog(
     onOpenReleasePage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val state by AppUpdateChecker.download.collectAsStateWithLifecycle()
-    val shape = ALERT_SHAPE
+    val updateInfo by AppUpdateChecker.available.collectAsStateWithLifecycle()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    // Automatically open the Android installer as soon as the Universal APK finishes verifying
+    LaunchedEffect(state) {
+        if (state is AppUpdateChecker.DownloadState.Ready) {
+            onInstall()
+        }
+    }
+
+    // Subtle slow-drifting ambient glow background
+    val infinite = rememberInfiniteTransition(label = "updateBg")
+    val drift by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2.0).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "updateOrbDrift",
+    )
+
+    val bgBase = if (isDark) Color(0xFF07080D) else Color(0xFFF3F4FA)
+    val fgPrimary = if (isDark) Color.White else Color(0xFF0E0F14)
+    val fgSecondary = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF3A3C48)
+    val cardFill = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.78f)
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SCRIM_COLOR)
-            // Tapping the scrim reads the same as Remind Me Later — nothing
-            // about this update is mandatory, so backing out of it should be as
-            // easy as getting into it. Mid-download it only closes the sheet;
-            // the download keeps going and the top-bar icon reopens this.
+            .background(bgBase)
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-                onClick = onDismiss,
+                onClick = {},
             ),
-        contentAlignment = Alignment.Center,
     ) {
+        // Atmospheric multi-orb gradient backdrop
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val orb1 = Offset(w * (0.22f + 0.08f * cos(drift)), h * (0.18f + 0.05f * sin(drift)))
+            val orb2 = Offset(w * (0.82f + 0.07f * sin(drift * 0.8f)), h * (0.34f + 0.06f * cos(drift)))
+            val orb3 = Offset(w * (0.48f + 0.10f * cos(drift * 0.6f)), h * (0.82f + 0.05f * sin(drift)))
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(
+                        AccentRed.copy(alpha = if (isDark) 0.34f else 0.18f),
+                        Color.Transparent,
+                    ),
+                    center = orb1,
+                    radius = w * 0.85f,
+                ),
+                radius = w * 0.85f,
+                center = orb1,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(
+                        Color(0xFF4F46E5).copy(alpha = if (isDark) 0.30f else 0.16f),
+                        Color.Transparent,
+                    ),
+                    center = orb2,
+                    radius = w * 0.9f,
+                ),
+                radius = w * 0.9f,
+                center = orb2,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(
+                        Color(0xFF0EA5E9).copy(alpha = if (isDark) 0.22f else 0.14f),
+                        Color.Transparent,
+                    ),
+                    center = orb3,
+                    radius = w * 0.85f,
+                ),
+                radius = w * 0.85f,
+                center = orb3,
+            )
+        }
+
         Column(
             modifier = Modifier
-                .width(ALERT_WIDTH)
-                .clip(shape)
-                .then(
-                    if (reduceDynamicBlur) {
-                        Modifier.background(MaterialTheme.colorScheme.surface)
-                    } else {
-                        Modifier.optimizedHazeEffect(
-                            state = hazeState,
-                            style = HazeMaterials.regular(MaterialTheme.colorScheme.surface),
-                        )
-                    },
-                )
-                // Swallows the tap before it reaches the scrim behind, so
-                // touching the card itself never dismisses it.
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() },
-                    onClick = {},
-                ),
+                .fillMaxSize()
+                .padding(top = statusTop + 12.dp, bottom = navBottom + 20.dp, start = 22.dp, end = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
+            // Top close button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(cardFill)
+                        .border(1.dp, cardBorder, CircleShape)
+                        .clickable(onClick = onDismiss),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.later),
+                        tint = fgPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Hero glowing Storm Update emblem
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 19.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .size(76.dp)
+                    .clip(ContinuousRoundedRectangle(24.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(AccentRed, Color(0xFF7C3AED)),
+                        ),
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), ContinuousRoundedRectangle(24.dp)),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Text(
+                text = stringResource(R.string.software_update),
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.W800,
+                ),
+                color = fgPrimary,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            // Version & Universal APK pill badge
+            val sizeLabel = updateInfo?.apkSize?.takeIf { it > 0L }?.let { bytes ->
+                val mb = bytes / (1024f * 1024f)
+                " · %.1f MB".format(mb)
+            }.orEmpty()
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(cardFill)
+                    .border(1.dp, cardBorder, CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.software_update),
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 17.sp,
+                    text = "Storm v$version · Universal$sizeLabel",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.W600,
                     ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
+                    color = fgPrimary,
                 )
-                Text(
-                    text = when (state) {
-                        is AppUpdateChecker.DownloadState.Downloading ->
-                            stringResource(R.string.update_downloading_body, version)
-                        is AppUpdateChecker.DownloadState.Ready ->
-                            stringResource(R.string.update_ready_body, version)
-                        is AppUpdateChecker.DownloadState.Failed ->
-                            stringResource(R.string.update_failed_body, version)
-                        else ->
-                            stringResource(R.string.update_available_body, version)
-                    },
-                    modifier = Modifier.padding(top = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                )
+            }
 
-                // The download's progress, drawn as a thin fill across a
-                // hairline track — same weight as [AlertRule], so it reads as
-                // part of the card rather than a widget bolted onto it.
-                val downloading = state as? AppUpdateChecker.DownloadState.Downloading
-                if (downloading != null || state is AppUpdateChecker.DownloadState.Failed) {
-                    Box(
-                        Modifier
-                            .padding(top = 12.dp)
-                            .fillMaxWidth()
-                            .height(DOWNLOAD_ROW_HEIGHT)
-                            .clip(RoundedCornerShape(DOWNLOAD_ROW_HEIGHT / 2))
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)),
-                    ) {
-                        if (downloading != null && downloading.fraction > 0f) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(downloading.fraction)
-                                    .height(DOWNLOAD_ROW_HEIGHT)
-                                    .clip(RoundedCornerShape(DOWNLOAD_ROW_HEIGHT / 2))
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                        }
-                    }
-                }
-                if (state is AppUpdateChecker.DownloadState.Failed) {
-                    Text(
-                        text = (state as AppUpdateChecker.DownloadState.Failed).message,
-                        modifier = Modifier.padding(top = 6.dp),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+            Spacer(Modifier.height(10.dp))
 
-                // The release's own notes, rendered as Markdown rather than
-                // dumped as raw text — GitHub release bodies lean on headings,
-                // bullet lists and bold for the changelog, and those are the
-                // whole point of reading this before installing.
-                if (!notes.isNullOrBlank()) {
-                    AlertRule(modifier = Modifier.padding(top = 12.dp))
+            Text(
+                text = when (state) {
+                    is AppUpdateChecker.DownloadState.Downloading ->
+                        stringResource(R.string.update_downloading_body, version)
+                    is AppUpdateChecker.DownloadState.Ready ->
+                        stringResource(R.string.update_ready_body, version)
+                    is AppUpdateChecker.DownloadState.Failed ->
+                        stringResource(R.string.update_failed_body, version)
+                    else ->
+                        stringResource(R.string.update_available_body, version)
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                color = fgSecondary,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            // Frosted release notes card
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(ContinuousRoundedRectangle(26.dp))
+                    .background(cardFill)
+                    .border(1.dp, cardBorder, ContinuousRoundedRectangle(26.dp))
+                    .padding(18.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     Text(
-                        text = stringResource(R.string.whats_new),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.W600,
+                        text = stringResource(R.string.whats_new).uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.W700,
+                            letterSpacing = 0.8.sp,
                         ),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        textAlign = TextAlign.Start,
+                        color = fgSecondary,
                     )
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .heightIn(max = NOTES_MAX_HEIGHT)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        // RichText's Material3 Text leans on LocalContentColor,
-                        // which nothing here provides — this card is a plain
-                        // Column.background(...), not a Surface, so without
-                        // this the notes render at LocalContentColor's black
-                        // default regardless of theme.
-                        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                            RichText(style = RichTextStyle.Default) {
-                                Markdown(notes)
-                            }
+                    Spacer(Modifier.height(10.dp))
+                    val displayNotes = notes?.takeIf { it.isNotBlank() }
+                        ?: "A new Universal build of Storm is ready to download and install from GitHub Releases."
+                    CompositionLocalProvider(LocalContentColor provides fgPrimary) {
+                        RichText(style = RichTextStyle.Default) {
+                            Markdown(displayNotes)
                         }
                     }
                 }
             }
 
-            AlertRule()
-            when (state) {
-                is AppUpdateChecker.DownloadState.Downloading -> {
-                    AlertAction(label = stringResource(R.string.cancel), emphasised = false, onClick = onCancelDownload)
+            Spacer(Modifier.height(18.dp))
+
+            // Progress or failure status card
+            val downloading = state as? AppUpdateChecker.DownloadState.Downloading
+            if (downloading != null) {
+                val smoothProgress by animateFloatAsState(
+                    targetValue = downloading.fraction.coerceIn(0f, 1f),
+                    animationSpec = tween(180),
+                    label = "updateDownloadProgress",
+                )
+                val pct = (smoothProgress * 100f).roundToInt()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Downloading Universal APK…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = fgSecondary,
+                        )
+                        Text(
+                            text = "$pct%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.W700),
+                            color = fgPrimary,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape)
+                            .background(fgPrimary.copy(alpha = 0.14f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(smoothProgress.coerceAtLeast(0.03f))
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(Brush.horizontalGradient(listOf(AccentRed, Color(0xFF7C3AED)))),
+                        )
+                    }
                 }
-                is AppUpdateChecker.DownloadState.Ready -> {
-                    AlertAction(label = stringResource(R.string.install_now), emphasised = true, onClick = onInstall)
-                    AlertRule()
-                    AlertAction(label = stringResource(R.string.later), emphasised = false, onClick = onDismiss)
+            } else if (state is AppUpdateChecker.DownloadState.Failed) {
+                Text(
+                    text = (state as AppUpdateChecker.DownloadState.Failed).message,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+
+            // Primary pill action button
+            val primaryLabel = when (state) {
+                is AppUpdateChecker.DownloadState.Downloading -> stringResource(R.string.cancel)
+                is AppUpdateChecker.DownloadState.Ready -> stringResource(R.string.install_now)
+                is AppUpdateChecker.DownloadState.Failed -> stringResource(R.string.try_again)
+                else -> stringResource(R.string.download_now)
+            }
+            val primaryIcon = when (state) {
+                is AppUpdateChecker.DownloadState.Downloading -> Icons.Rounded.Close
+                is AppUpdateChecker.DownloadState.Ready -> Icons.Rounded.InstallMobile
+                is AppUpdateChecker.DownloadState.Failed -> Icons.Rounded.Refresh
+                else -> Icons.Rounded.Download
+            }
+            val primaryAction = when (state) {
+                is AppUpdateChecker.DownloadState.Downloading -> onCancelDownload
+                is AppUpdateChecker.DownloadState.Ready -> onInstall
+                else -> onDownload
+            }
+            val primaryBg = if (state is AppUpdateChecker.DownloadState.Downloading) {
+                cardFill
+            } else {
+                fgPrimary
+            }
+            val primaryFg = if (state is AppUpdateChecker.DownloadState.Downloading) {
+                fgPrimary
+            } else {
+                if (isDark) Color.Black else Color.White
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(CircleShape)
+                    .background(primaryBg)
+                    .then(
+                        if (state is AppUpdateChecker.DownloadState.Downloading) {
+                            Modifier.border(1.dp, cardBorder, CircleShape)
+                        } else Modifier,
+                    )
+                    .clickable(onClick = primaryAction),
+            ) {
+                Icon(
+                    imageVector = primaryIcon,
+                    contentDescription = null,
+                    tint = primaryFg,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = primaryLabel,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.W700,
+                    ),
+                    color = primaryFg,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Secondary row: Later or Open on GitHub
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        onClick = if (state is AppUpdateChecker.DownloadState.Failed) onOpenReleasePage else onDismiss,
+                    ),
+            ) {
+                if (state is AppUpdateChecker.DownloadState.Failed) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = fgSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
                 }
-                is AppUpdateChecker.DownloadState.Failed -> {
-                    AlertAction(label = stringResource(R.string.try_again), emphasised = true, onClick = onDownload)
-                    AlertRule()
-                    AlertAction(label = stringResource(R.string.open_releases_page), emphasised = false, onClick = onOpenReleasePage)
-                }
-                else -> {
-                    AlertAction(label = stringResource(R.string.download_now), emphasised = true, onClick = onDownload)
-                    AlertRule()
-                    AlertAction(label = stringResource(R.string.remind_me_later), emphasised = false, onClick = onDismiss)
-                }
+                Text(
+                    text = if (state is AppUpdateChecker.DownloadState.Failed) {
+                        stringResource(R.string.open_releases_page)
+                    } else {
+                        stringResource(R.string.remind_me_later)
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.W600,
+                    ),
+                    color = fgSecondary,
+                )
             }
         }
     }
 }
 
-/**
- * Full-bleed action row. Tinted rather than filled, so the two read as equals
- * in weight and only the font differentiates the default action — the alert's
- * whole point is that neither choice is a trap.
- *
- * [destructive] is the one exception to that: an action that deletes something
- * is red in this lineage, because the point there *is* to break the symmetry.
- * It stays a plain row rather than a filled button, so it reads as a warning
- * and not as the thing to press.
- */
 @Composable
 internal fun AlertAction(
     label: String,
@@ -289,7 +501,6 @@ internal fun AlertAction(
         modifier = Modifier
             .fillMaxWidth()
             .height(ACTION_HEIGHT)
-            // iOS washes the whole row instead of drawing a ripple inside it.
             .background(
                 if (pressed) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f) else Color.Transparent,
             )
@@ -313,7 +524,6 @@ internal fun AlertAction(
     }
 }
 
-/** Hairline separator — [HorizontalDivider][androidx.compose.material3.HorizontalDivider]'s 1dp reads as a bar at this scale. */
 @Composable
 internal fun AlertRule(modifier: Modifier = Modifier) {
     Box(

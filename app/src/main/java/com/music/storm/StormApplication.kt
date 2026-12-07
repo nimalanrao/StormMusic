@@ -129,6 +129,9 @@ class StormApplication : Application(), SingletonImageLoader.Factory, Configurat
             // all — it is the fix for canvas clips re-fetching the same few
             // seconds of video from the network on every loop.
             CanvasCache.init(this)
+            // Preload Liquid Glass AGSL shader programs + C++ CASDF native engine off the main thread
+            // so the first navbar/menu render has zero shader compilation hitch.
+            runCatching { com.music.storm.ui.components.preloadLiquidGlassEngine() }
         }
         // Migration-safe: an old single cookie becomes the first encrypted
         // session, while newer installs restore the profile the listener chose.

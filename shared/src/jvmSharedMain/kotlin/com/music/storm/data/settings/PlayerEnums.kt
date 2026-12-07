@@ -37,6 +37,9 @@ enum class PlayerTheme {
 
     /** Mochy-Music 1:1 Poster style: giant circular cover, curved rim visualizer & seek arc, expressive lyrics, vertical pills. */
     POSTER,
+
+    /** Mochy-Music 1:1 Turntable style: spinning vinyl record, interactive tonearm seek, disc swipe carousel, and staggered lyrics. */
+    TURNTABLE,
 }
 
 /** Background treatment behind the Poster Style player. */

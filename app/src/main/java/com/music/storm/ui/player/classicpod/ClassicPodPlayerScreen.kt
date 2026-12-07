@@ -144,6 +144,7 @@ fun ClassicPodPlayerScreen(
     lyrics: List<LyricLine>? = null,
     darkLcd: Boolean,
     shellColor: ClassicPodColor,
+    customShellStyle: ClassicPodShellStyle? = null,
     clickSoundEnabled: Boolean,
     haptics: ClassicPodHaptics = ClassicPodHaptics.LIGHT,
     onShellColorChange: (ClassicPodColor) -> Unit,
@@ -184,7 +185,7 @@ fun ClassicPodPlayerScreen(
     }
 
     val batteryPercent = remember { readBatteryPercent(context) }
-    val shell = shellColor.style
+    val shell = customShellStyle ?: shellColor.style
     val effectiveQueue = remember(queue, song) {
         if (queue.isNotEmpty()) queue else listOf(song)
     }
@@ -1408,10 +1409,11 @@ private fun readBatteryPercent(context: Context): Int = runCatching {
 fun ClassicPodMiniPreview(
     shellColor: ClassicPodColor,
     darkLcd: Boolean,
+    customShellStyle: ClassicPodShellStyle? = null,
     currentSong: Song? = null,
     modifier: Modifier = Modifier,
 ) {
-    val shell = shellColor.style
+    val shell = customShellStyle ?: shellColor.style
     val frameBg = if (shell.solidFrameColor != null) {
         Modifier.background(shell.solidFrameColor)
     } else {

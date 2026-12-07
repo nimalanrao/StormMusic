@@ -53,8 +53,11 @@ object AppUpdateChecker {
 
     private const val CACHE_SUBDIR = "updates"
 
+    private const val RELEASES_URL =
+        "https://api.github.com/repos/nimalanrao/StormMusic/releases?per_page=10"
+
     private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/storm/Storm/releases/latest"
+        "https://api.github.com/repos/nimalanrao/StormMusic/releases/latest"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -78,16 +81,12 @@ object AppUpdateChecker {
 
     suspend fun check() = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder().url(LATEST_RELEASE_URL).build()
-            val body = Http.client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null else response.body?.string()
-            } ?: return@runCatching
-            val release = json.parseToJsonElement(body) as? JsonObject ?: return@runCatching
+            val release = fetchNewestRelease() ?: return@runCatching
             val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
             val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
             val asset = selectUpdateApk(release, Build.SUPPORTED_ABIS.toList(), BuildConfig.UPDATE_APK_PREFIX)
             val notes = release["body"]?.jsonPrimitive?.contentOrNull
-            val latest = tag.removePrefix("v")
+            val latest = tag.removePrefix("v").removePrefix("V")
             if (isNewer(latest, BuildConfig.VERSION_NAME)) {
                 _available.value = UpdateInfo(
                     version = latest,
@@ -99,6 +98,39 @@ object AppUpdateChecker {
                 )
             }
         }
+    }
+
+    private fun fetchNewestRelease(): JsonObject? {
+        // Query /releases first so beta/pre-releases (e.g. v0.04-Beta) are also picked up automatically.
+        val listReq = Request.Builder()
+            .url(RELEASES_URL)
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        val fromList = runCatching {
+            Http.client.newCall(listReq).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string() ?: return@use null
+                json.parseToJsonElement(body).jsonArray
+                    .mapNotNull { it as? JsonObject }
+                    .firstOrNull { obj ->
+                        val draft = obj["draft"]?.jsonPrimitive?.contentOrNull == "true"
+                        !draft && obj["tag_name"] != null
+                    }
+            }
+        }.getOrNull()
+        if (fromList != null) return fromList
+
+        val latestReq = Request.Builder()
+            .url(LATEST_RELEASE_URL)
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        return runCatching {
+            Http.client.newCall(latestReq).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string() ?: return@use null
+                json.parseToJsonElement(body) as? JsonObject
+            }
+        }.getOrNull()
     }
 
     /**
@@ -127,24 +159,25 @@ object AppUpdateChecker {
      * page.
      */
     /**
-     * Pick this device's APK: its own ABI split first, then the universal file.
-     * Every asset's published digest and size travel with it so the download
-     * can be verified before the installer sees it.
+     * Picks the universal phone APK by default so every update installs cleanly across devices,
+     * falling back to a matching ABI split if no universal asset is published.
      */
     internal fun selectUpdateApk(
         release: JsonObject,
         supportedAbis: List<String>,
         prefix: String,
     ): UpdateAsset? {
-        val apks = release["assets"]?.jsonArray
+        val allApks = release["assets"]?.jsonArray
             ?.mapNotNull { it as? JsonObject }
             ?.mapNotNull { asset ->
                 val name = asset["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val url = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val ours = name.startsWith(prefix, ignoreCase = true) &&
-                    name.endsWith(".apk", ignoreCase = true) &&
+                val isApk = name.endsWith(".apk", ignoreCase = true) &&
                     asset["state"]?.jsonPrimitive?.contentOrNull == "uploaded"
-                if (!ours) return@mapNotNull null
+                if (!isApk) return@mapNotNull null
+                val lower = name.lowercase(java.util.Locale.ROOT)
+                val isOtherTarget = lower.contains("wear") || lower.contains("tv")
+                if (isOtherTarget && !prefix.contains("tv", ignoreCase = true)) return@mapNotNull null
                 val digest = asset["digest"]?.jsonPrimitive?.contentOrNull
                     ?.removePrefix("sha256:")
                     ?.takeIf { it.length == 64 }
@@ -153,13 +186,22 @@ object AppUpdateChecker {
             }
             .orEmpty()
 
+        val prefixed = allApks.filter { it.name.startsWith(prefix, ignoreCase = true) }
+        val pool = prefixed.ifEmpty { allApks }
+
+        // 1. Universal build by default (explicitly named "universal" or prefix APK with no ABI suffix)
+        pool.firstOrNull { it.name.contains("universal", ignoreCase = true) }?.let { return it }
+        pool.firstOrNull { asset ->
+            val base = asset.name.substringBeforeLast('.')
+            val lower = base.lowercase(java.util.Locale.ROOT)
+            !lower.contains("arm64") && !lower.contains("armeabi") && !lower.contains("x86")
+        }?.let { return it }
+
+        // 2. Fallback: matching ABI split
         supportedAbis.forEach { abi ->
-            apks.firstOrNull { it.name.substringBeforeLast('.').endsWith("_$abi", ignoreCase = true) }
-                ?.let { return it }
+            pool.firstOrNull { it.name.contains(abi, ignoreCase = true) }?.let { return it }
         }
-        return apks.firstOrNull { asset ->
-            asset.name.substringBeforeLast('.').substringAfter(prefix).none { it == '_' }
-        }
+        return pool.firstOrNull()
     }
 
     /**
@@ -301,9 +343,10 @@ object AppUpdateChecker {
     private data class ParsedVersion(val parts: List<Int>, val isPreRelease: Boolean)
 
     private fun parseVersion(raw: String): ParsedVersion {
-        val dash = raw.indexOf('-')
-        val base = if (dash >= 0) raw.substring(0, dash) else raw
-        return ParsedVersion(base.split(".").map { it.toIntOrNull() ?: 0 }, dash >= 0)
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+        val sep = cleaned.indexOfFirst { it == '-' || it == ' ' }
+        val base = if (sep >= 0) cleaned.substring(0, sep) else cleaned
+        return ParsedVersion(base.split(".").map { it.toIntOrNull() ?: 0 }, sep >= 0)
     }
 
     /**

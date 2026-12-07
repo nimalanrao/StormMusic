@@ -59,6 +59,26 @@ internal val LocalGlassExport = compositionLocalOf<LayerBackdrop?> { null }
  */
 fun isGlassSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= Build.VERSION_CODES.S
 
+/**
+ * Warms up the Liquid Glass AGSL shader engine and native C++ CASDF library during
+ * app launch so the first navbar/menu draw has zero shader-compilation hitch.
+ */
+fun preloadLiquidGlassEngine() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // Pre-compiles TransitionRefractionShader, TransitionHighlightShader, LiquidMenuPortalShader
+        // and loads libglasmio_liquid_menu_sdf.so via LiquidMenuNativeField.warmUp().
+        SharedLiquidMenuShaders.programs
+        runCatching {
+            android.graphics.RuntimeShader(
+                com.music.storm.ui.components.backdrop.internal.RoundedRectRefractionShaderString,
+            )
+            android.graphics.RuntimeShader(
+                com.music.storm.ui.components.backdrop.internal.DefaultHighlightShaderString,
+            )
+        }
+    }
+}
+
 /** Apple-matched defaults (Echo's GlassEffectConfig()), fixed rather than user sliders. */
 private const val VIBRANCY = 1f
 private const val BLUR_RADIUS_DP = 8f
@@ -78,16 +98,24 @@ private const val SURFACE_OPACITY = 0.4f
  * shader, on as many as six surfaces at once in the middle of a fold, and the
  * blur is what hides the upscale.
  */
-private const val GLASS_RESOLUTION_SCALE = 0.33f
+private const val GLASS_RESOLUTION_SCALE = 0.25f
 
 /**
  * The blur and resolution under [AppSettings.glassPerformance]. With no lens to
  * bend what is behind it, the frost alone has to break up a page's text, so it
  * is twice the radius — and that wider blur hides a smaller recording, which
- * takes the surface from about 11% of its pixels to about 6%.
+ * cuts pixel throughput dramatically for smooth scrolling.
  */
-private const val FROST_BLUR_RADIUS_DP = 16f
-private const val FROST_RESOLUTION_SCALE = 0.25f
+private const val FROST_BLUR_RADIUS_DP = 14f
+private const val FROST_RESOLUTION_SCALE = 0.20f
+
+/**
+ * Ultra Smooth mode: low-res translucent blur (~2% pixel fill rate) with no lens
+ * shader or color matrix, paired with a 60fps animation lock.
+ */
+private const val ULTRA_SMOOTH_BLUR_RADIUS_DP = 10f
+private const val ULTRA_SMOOTH_RESOLUTION_SCALE = 0.14f
+private const val ULTRA_SMOOTH_SURFACE_OPACITY = 0.22f
 
 /**
  * The hairline along a bar's edge, and what stands in for the glass rim
@@ -224,33 +252,48 @@ fun Modifier.liquidGlass(
             .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)
     }
     val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
-    val backdrop = LocalAppBackdrop.current
-    val exportedBackdrop = LocalGlassExport.current
-    val density = LocalDensity.current
-    val resolutionScale = if (glassPerformance) FROST_RESOLUTION_SCALE else GLASS_RESOLUTION_SCALE
-    val blurRadiusDp = if (glassPerformance) FROST_BLUR_RADIUS_DP else BLUR_RADIUS_DP
-    val blurPx = with(density) { blurRadiusDp.dp.toPx() } * resolutionScale
-    val lensHeightPx = with(density) { (LENS_HEIGHT * LENS_MAX_DP).dp.toPx() } * resolutionScale
-    val lensAmountPx = with(density) { (LENS_AMOUNT * LENS_MAX_DP).dp.toPx() } * resolutionScale
+    val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
     val themeTint = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
         Color(0xFFFAFAFA)
     } else {
         Color(0xFF121212)
     }
-    val surfaceTintColor = surfaceTint ?: themeTint.copy(alpha = SURFACE_OPACITY)
+    val tintAlpha = if (glassUltraSmooth) ULTRA_SMOOTH_SURFACE_OPACITY else SURFACE_OPACITY
+    val surfaceTintColor = surfaceTint?.let {
+        if (glassUltraSmooth) it.copy(alpha = (it.alpha * 0.6f).coerceAtMost(ULTRA_SMOOTH_SURFACE_OPACITY)) else it
+    } ?: themeTint.copy(alpha = tintAlpha)
+    val backdrop = LocalAppBackdrop.current
+    val exportedBackdrop = LocalGlassExport.current
+    val density = LocalDensity.current
+    val resolutionScale = when {
+        glassUltraSmooth -> ULTRA_SMOOTH_RESOLUTION_SCALE
+        glassPerformance -> FROST_RESOLUTION_SCALE
+        else -> GLASS_RESOLUTION_SCALE
+    }
+    val blurRadiusDp = when {
+        glassUltraSmooth -> ULTRA_SMOOTH_BLUR_RADIUS_DP
+        glassPerformance -> FROST_BLUR_RADIUS_DP
+        else -> BLUR_RADIUS_DP
+    }
+    val blurPx = with(density) { blurRadiusDp.dp.toPx() } * resolutionScale
+    val lensHeightPx = with(density) { (LENS_HEIGHT * LENS_MAX_DP).dp.toPx() } * resolutionScale
+    val lensAmountPx = with(density) { (LENS_AMOUNT * LENS_MAX_DP).dp.toPx() } * resolutionScale
+    val skipLens = glassPerformance || glassUltraSmooth
 
     return drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
-            colorControls(saturation = 1f + 0.5f * VIBRANCY)
+            if (!skipLens) {
+                colorControls(saturation = 1f + 0.5f * VIBRANCY)
+            }
             blur(blurPx)
-            if (!glassPerformance && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (!skipLens && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 lens(
                     refractionHeight = lensHeightPx,
                     refractionAmount = lensAmountPx,
                     depthEffect = true,
-                    chromaticAberration = true,
+                    chromaticAberration = false,
                 )
             }
         },

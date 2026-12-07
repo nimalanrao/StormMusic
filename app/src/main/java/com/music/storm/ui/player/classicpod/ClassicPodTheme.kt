@@ -2,6 +2,9 @@ package com.music.storm.ui.player.classicpod
 
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 
 /**
  * Exact ClassiPod color palette, hardware shell styles, and LCD gradients
@@ -109,8 +112,53 @@ enum class ClassicPodColor(val label: String, val style: ClassicPodShellStyle) {
     );
 
     companion object {
+        const val CUSTOM_PREFIX = "CUSTOM:#"
+
         fun fromName(name: String?): ClassicPodColor =
             entries.firstOrNull { it.name == name } ?: SILVER
+
+        fun isCustom(name: String?): Boolean =
+            name != null && name.startsWith(CUSTOM_PREFIX)
+
+        fun parseCustomColor(name: String?): Color? {
+            if (name == null || !name.startsWith(CUSTOM_PREFIX)) return null
+            val hex = name.removePrefix(CUSTOM_PREFIX)
+            val rgb = hex.toLongOrNull(16) ?: return null
+            return Color((0xFF000000L or (rgb and 0xFFFFFFL)).toInt())
+        }
+
+        fun formatCustomColor(color: Color): String {
+            val rgb = color.toArgb() and 0xFFFFFF
+            return CUSTOM_PREFIX + "%06X".format(rgb)
+        }
+
+        fun styleForCustomColor(base: Color): ClassicPodShellStyle {
+            val lightShell = base.luminance() > 0.72f
+            return ClassicPodShellStyle(
+                frameGradient = listOf(
+                    lerp(base, Color.White, 0.30f),
+                    lerp(base, Color.Black, 0.34f),
+                ),
+                wheelBackground = if (lightShell) Color(0xFFFFFFFF) else Color(0xFF0E0E10),
+                wheelBorder = if (lightShell) Color(0xFFAEADAD) else Color(0xFF1D1D1D),
+                centerButtonGradient = listOf(
+                    lerp(base, Color.White, 0.18f),
+                    lerp(base, Color.Black, 0.22f),
+                ),
+                buttonLabelColor = if (lightShell) Color(0xFF6E7884) else Color(0xFFF7F7F2),
+                isDarkShell = base.luminance() <= 0.55f,
+            )
+        }
+
+        fun resolveStyle(name: String?): ClassicPodShellStyle =
+            parseCustomColor(name)?.let(::styleForCustomColor) ?: fromName(name).style
+
+        fun resolveLabel(name: String?): String =
+            if (isCustom(name)) {
+                "Custom (#${name!!.removePrefix(CUSTOM_PREFIX)})"
+            } else {
+                fromName(name).label
+            }
     }
 }
 
