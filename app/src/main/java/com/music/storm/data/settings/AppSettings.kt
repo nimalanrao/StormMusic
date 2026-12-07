@@ -564,6 +564,12 @@ object AppSettings {
      */
     val progressiveBlur = MutableStateFlow(true)
 
+    /** Automatically checks GitHub Releases for newer builds on app launch. */
+    val autoCheckUpdates = MutableStateFlow(true)
+
+    /** Downloads and installs the universal APK by default instead of per-ABI splits. */
+    val preferUniversalUpdate = MutableStateFlow(true)
+
     /** Blurs unfocused lyric lines, keeping the active line sharp. */
     val lyricsBlur = MutableStateFlow(true)
 
@@ -1150,6 +1156,8 @@ object AppSettings {
         glassPerformance.value = prefs.getBoolean(KEY_GLASS_PERFORMANCE, false)
         glassUltraSmooth.value = prefs.getBoolean(KEY_GLASS_ULTRA_SMOOTH, false)
         progressiveBlur.value = prefs.getBoolean(KEY_PROGRESSIVE_BLUR, true)
+        autoCheckUpdates.value = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
+        preferUniversalUpdate.value = prefs.getBoolean(KEY_PREFER_UNIVERSAL_UPDATE, true)
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)
         lyricsOffsetMs.value = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0)
             .coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
@@ -1697,6 +1705,16 @@ object AppSettings {
     fun setProgressiveBlur(value: Boolean) {
         progressiveBlur.value = value
         prefs.edit().putBoolean(KEY_PROGRESSIVE_BLUR, value).apply()
+    }
+
+    fun setAutoCheckUpdates(value: Boolean) {
+        autoCheckUpdates.value = value
+        prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATES, value).apply()
+    }
+
+    fun setPreferUniversalUpdate(value: Boolean) {
+        preferUniversalUpdate.value = value
+        prefs.edit().putBoolean(KEY_PREFER_UNIVERSAL_UPDATE, value).apply()
     }
 
     fun setHighPerformanceMode(value: Boolean) {
@@ -2537,6 +2555,8 @@ object AppSettings {
     private const val KEY_GLASS_PERFORMANCE = "glass_performance"
     private const val KEY_GLASS_ULTRA_SMOOTH = "glass_ultra_smooth"
     private const val KEY_PROGRESSIVE_BLUR = "progressive_blur"
+    private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+    private const val KEY_PREFER_UNIVERSAL_UPDATE = "prefer_universal_update"
     private const val KEY_LYRICS_BLUR = "lyrics_blur"
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"

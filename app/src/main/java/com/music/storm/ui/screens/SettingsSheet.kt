@@ -238,6 +238,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     /** Currently playing track, shown live inside the Appearance preview card. */
     currentSong: Song? = null,
+    /** Opens the full-screen Software Update screen when an update is available. */
+    onOpenUpdateScreen: () -> Unit = {},
     /**
      * The category this page is, or null for the main page — which lists the
      * categories rather than their rows, until something is typed into its
@@ -277,6 +279,11 @@ fun SettingsScreen(
     val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
     val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
+    val autoCheckUpdates by AppSettings.autoCheckUpdates.collectAsStateWithLifecycle()
+    val preferUniversalUpdate by AppSettings.preferUniversalUpdate.collectAsStateWithLifecycle()
+    val availableUpdate by com.music.storm.data.AppUpdateChecker.available.collectAsStateWithLifecycle()
+    var checkingForUpdates by remember { mutableStateOf(false) }
+    var updateCheckStatus by remember { mutableStateOf<String?>(null) }
     val liquidGlassSupported = isGlassSupported()
     val lyricsBlur by AppSettings.lyricsBlur.collectAsStateWithLifecycle()
     val animatedCanvas by AppSettings.animatedCanvas.collectAsStateWithLifecycle()
@@ -2376,12 +2383,78 @@ fun SettingsScreen(
             }
         }
 
+        val displayVersion = remember(version) {
+            val formatted = version.replace('-', ' ').removePrefix("v").removePrefix("V")
+            "v$formatted"
+        }
+        val triggerUpdateCheck: () -> Unit = {
+            if (availableUpdate != null) {
+                onOpenUpdateScreen()
+            } else if (!checkingForUpdates) {
+                checkingForUpdates = true
+                updateCheckStatus = "Checking GitHub Releases…"
+                scrobbleScope.launch {
+                    when (val result = com.music.storm.data.AppUpdateChecker.checkManual()) {
+                        is com.music.storm.data.AppUpdateChecker.ManualCheckResult.UpdateFound -> {
+                            checkingForUpdates = false
+                            updateCheckStatus = "Update available: v${result.info.version}"
+                            onOpenUpdateScreen()
+                        }
+                        is com.music.storm.data.AppUpdateChecker.ManualCheckResult.UpToDate -> {
+                            checkingForUpdates = false
+                            updateCheckStatus = "You're up to date ($displayVersion)"
+                        }
+                        is com.music.storm.data.AppUpdateChecker.ManualCheckResult.Failed -> {
+                            checkingForUpdates = false
+                            updateCheckStatus = result.message
+                        }
+                    }
+                }
+            }
+        }
+
+        if (shows(SettingsCategory.ABOUT) || section == null) SearchableSettingsGroup(search, header = "Software Updates") {
+            row("Check for Updates", "update", "github", "upgrade", "version", "beta", "auto", "universal") {
+                val updateSubtitle = when {
+                    checkingForUpdates -> "Checking GitHub Releases…"
+                    availableUpdate != null -> "Storm v${availableUpdate!!.version} is ready to install"
+                    updateCheckStatus != null -> updateCheckStatus
+                    else -> "Current version: $displayVersion · Tap to check GitHub"
+                }
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = "Check for Updates",
+                    subtitle = updateSubtitle,
+                    badge = availableUpdate?.let { "v${it.version}" },
+                    onClick = triggerUpdateCheck,
+                )
+            }
+            if (shows(SettingsCategory.ABOUT) || searching) {
+                row("Auto-Check for Updates", "update", "auto", "github", "launch", divided = false) {
+                    SettingsSubRow(
+                        title = "Auto-Check on Launch",
+                        subtitle = "Automatically check GitHub Releases for new builds",
+                        checked = autoCheckUpdates,
+                        onCheckedChange = AppSettings::setAutoCheckUpdates,
+                    )
+                }
+                row("Universal Build by Default", "update", "universal", "apk", "abi", divided = false) {
+                    SettingsSubRow(
+                        title = "Universal Build by Default",
+                        subtitle = "Download and install the universal APK instead of per-ABI splits",
+                        checked = preferUniversalUpdate,
+                        onCheckedChange = AppSettings::setPreferUniversalUpdate,
+                    )
+                }
+            }
+        }
+
         if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = stringResource(R.string.about)) {
-            row("Version", "beta", "storm", "0.03") {
+            row("Version", "beta", "storm", "0.04", version) {
                 SettingsRow(
                     icon = SfIcons.MusicNote,
                     title = "Version",
-                    value = "v0.03 Beta",
+                    value = displayVersion,
                 )
             }
             row("nimalanrao", "github", "credits", "developer") {
@@ -2451,7 +2524,7 @@ fun SettingsScreen(
         // Bottom colophon on both the main Settings page and the About page.
         if ((section == null || section == SettingsCategory.ABOUT) && searchQuery.isBlank()) {
             Text(
-                text = "Storm v0.03 Beta\nBased on BitChord",
+                text = "Storm $displayVersion\nBased on BitChord",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -3786,6 +3859,8 @@ fun SettingsChoicePage(
     modifier: Modifier = Modifier,
     /** Currently playing track, shown live inside the Appearance preview card. */
     currentSong: Song? = null,
+    /** Opens the full-screen Software Update screen when an update is available. */
+    onOpenUpdateScreen: () -> Unit = {},
 ) {
     Column(
         modifier

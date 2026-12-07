@@ -3547,6 +3547,7 @@ private fun StormApp(
                                 signedIn = signedIn,
                                 account = account,
                                 currentSong = playerSong,
+                                onOpenUpdateScreen = { showUpdateDialog = true },
                                 onSignIn = {
                                     navigator.clear()
                                     webSession = WebSessionMode.SIGN_IN

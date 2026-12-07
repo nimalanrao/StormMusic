@@ -79,16 +79,35 @@ object AppUpdateChecker {
     @Volatile
     private var downloadCancelled = false
 
-    suspend fun check() = withContext(Dispatchers.IO) {
+    sealed interface ManualCheckResult {
+        data class UpdateFound(val info: UpdateInfo) : ManualCheckResult
+        data class UpToDate(val latestVersion: String) : ManualCheckResult
+        data class Failed(val message: String) : ManualCheckResult
+    }
+
+    suspend fun check() {
+        checkManual()
+    }
+
+    suspend fun checkManual(): ManualCheckResult = withContext(Dispatchers.IO) {
         runCatching {
-            val release = fetchNewestRelease() ?: return@runCatching
-            val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
-            val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
-            val asset = selectUpdateApk(release, Build.SUPPORTED_ABIS.toList(), BuildConfig.UPDATE_APK_PREFIX)
+            val release = fetchNewestRelease()
+                ?: return@withContext ManualCheckResult.Failed("Could not reach GitHub Releases")
+            val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull
+                ?: return@withContext ManualCheckResult.Failed("Invalid release metadata")
+            val url = release["html_url"]?.jsonPrimitive?.contentOrNull
+                ?: "https://github.com/nimalanrao/StormMusic/releases"
+            val preferUniversal = com.music.storm.data.settings.AppSettings.preferUniversalUpdate.value
+            val asset = selectUpdateApk(
+                release = release,
+                supportedAbis = Build.SUPPORTED_ABIS.toList(),
+                prefix = BuildConfig.UPDATE_APK_PREFIX,
+                preferUniversal = preferUniversal,
+            )
             val notes = release["body"]?.jsonPrimitive?.contentOrNull
             val latest = tag.removePrefix("v").removePrefix("V")
             if (isNewer(latest, BuildConfig.VERSION_NAME)) {
-                _available.value = UpdateInfo(
+                val info = UpdateInfo(
                     version = latest,
                     releaseUrl = url,
                     apkUrl = asset?.url,
@@ -96,7 +115,13 @@ object AppUpdateChecker {
                     apkSize = asset?.size,
                     notes = notes,
                 )
+                _available.value = info
+                ManualCheckResult.UpdateFound(info)
+            } else {
+                ManualCheckResult.UpToDate(latest)
             }
+        }.getOrElse { error ->
+            ManualCheckResult.Failed(error.message ?: "Update check failed")
         }
     }
 
@@ -166,6 +191,7 @@ object AppUpdateChecker {
         release: JsonObject,
         supportedAbis: List<String>,
         prefix: String,
+        preferUniversal: Boolean = true,
     ): UpdateAsset? {
         val allApks = release["assets"]?.jsonArray
             ?.mapNotNull { it as? JsonObject }
@@ -189,19 +215,25 @@ object AppUpdateChecker {
         val prefixed = allApks.filter { it.name.startsWith(prefix, ignoreCase = true) }
         val pool = prefixed.ifEmpty { allApks }
 
-        // 1. Universal build by default (explicitly named "universal" or prefix APK with no ABI suffix)
-        pool.firstOrNull { it.name.contains("universal", ignoreCase = true) }?.let { return it }
-        pool.firstOrNull { asset ->
-            val base = asset.name.substringBeforeLast('.')
-            val lower = base.lowercase(java.util.Locale.ROOT)
-            !lower.contains("arm64") && !lower.contains("armeabi") && !lower.contains("x86")
-        }?.let { return it }
+        fun findUniversal(): UpdateAsset? =
+            pool.firstOrNull { it.name.contains("universal", ignoreCase = true) }
+                ?: pool.firstOrNull { asset ->
+                    val lower = asset.name.substringBeforeLast('.').lowercase(java.util.Locale.ROOT)
+                    !lower.contains("arm64") && !lower.contains("armeabi") && !lower.contains("x86")
+                }
 
-        // 2. Fallback: matching ABI split
-        supportedAbis.forEach { abi ->
-            pool.firstOrNull { it.name.contains(abi, ignoreCase = true) }?.let { return it }
+        fun findAbiSplit(): UpdateAsset? {
+            supportedAbis.forEach { abi ->
+                pool.firstOrNull { it.name.contains(abi, ignoreCase = true) }?.let { return it }
+            }
+            return null
         }
-        return pool.firstOrNull()
+
+        return if (preferUniversal) {
+            findUniversal() ?: findAbiSplit() ?: pool.firstOrNull()
+        } else {
+            findAbiSplit() ?: findUniversal() ?: pool.firstOrNull()
+        }
     }
 
     /**
