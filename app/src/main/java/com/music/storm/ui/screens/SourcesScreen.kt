@@ -127,6 +127,7 @@ fun SourcesScreen(
 ) {
     val context = LocalContext.current
     val configs by SourceRegistry.configs.collectAsStateWithLifecycle()
+    val losslessOutput by LosslessOutput.state.collectAsStateWithLifecycle()
     val wifiQuality by AppSettings.audioQualityWifi.collectAsStateWithLifecycle()
     val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
     val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
@@ -147,7 +148,7 @@ fun SourcesScreen(
     // was any good, and the only place a manifest that fails validation gets to
     // say why.
     val probeKey = configs.filter { it.kind.needsServer }
-        .joinToString { "${it.id}@${it.baseUrl}" }
+        .joinToString { "${it.id}@${it.baseUrl}:${it.requiresLosslessOutput && !losslessOutput.capable}" }
     LaunchedEffect(probeKey) {
         configs.filter { it.kind.needsServer && it.isComplete }.forEach { config ->
             val source = SourceRegistry.instance(config.id) ?: return@forEach
@@ -240,7 +241,9 @@ fun SourcesScreen(
                         // connection keeps meaning "…and here is what it costs
                         // today".
                         skippedByQuality = config.enabled && !ceiling.permits(config.kind),
-                        awaitingOutput = null,
+                        awaitingOutput = losslessOutput.takeIf {
+                            config.enabled && config.isComplete && config.requiresLosslessOutput && !it.capable
+                        },
                         onMetered = metered == true,
                         ceiling = ceiling,
                         // Anything the user configured is theirs to edit or
@@ -277,6 +280,12 @@ fun SourcesScreen(
             fixed.forEachIndexed { index, config ->
                 if (index > 0) RowDivider()
                 row(addons.size + index + 1, config, null)
+            }
+
+            if (losslessOutput.bluetoothCodecUnknown &&
+                configs.any { it.enabled && it.isComplete && it.requiresLosslessOutput }
+            ) {
+                BluetoothCodecPermissionRow()
             }
 
             RowDivider()
@@ -701,6 +710,7 @@ private fun BluetoothCodecPermissionRow() {
         if (!isGranted()) ask.launch(permission)
     }
     if (granted) return
+    RowDivider()
     Row(
         modifier = Modifier
             .fillMaxWidth()

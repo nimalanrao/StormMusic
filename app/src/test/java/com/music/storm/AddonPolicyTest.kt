@@ -1,11 +1,15 @@
 package com.music.storm
 
 import android.media.AudioDeviceInfo
+import com.music.storm.data.settings.AudioQuality
 import com.music.storm.data.sources.SourceConfig
+import com.music.storm.data.sources.SourceKind
+import com.music.storm.data.sources.SourceRegistry
 import com.music.storm.data.sources.addon.AddonManifest
 import com.music.storm.data.sources.addon.AddonQualityOption
 import com.music.storm.playback.audio.LosslessOutput
 import kotlinx.serialization.json.Json
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -134,8 +138,97 @@ class AddonPolicyTest {
         assertTrue(state.bluetoothCodecUnknown)
     }
 
+    private val configsBefore = SourceRegistry.configs.value
+
+    @After
+    fun tearDown() {
+        LosslessOutput.forcedForTest = null
+        SourceRegistry.configs.value = configsBefore
+    }
+
     @Test
     fun `the phone speaker alone does not qualify`() {
         assertEquals(LosslessOutput.State(), LosslessOutput.decide(setOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), null))
+    }
+
+    @Test
+    fun `lossless quality options require lossless output while explicitly lossy options do not`() {
+        val losslessOptions = listOf(
+            AddonQualityOption("auto", "Best Available · Auto"),
+            AddonQualityOption("max", "Max · Hi-Res"),
+            AddonQualityOption("high", "High · Lossless"),
+            AddonQualityOption("atmos", "Dolby Atmos · Spatial"),
+            AddonQualityOption("hires", "24-bit / 96 kHz"),
+            AddonQualityOption("studio", "96 kHz"),
+            AddonQualityOption("flac", "FLAC"),
+            AddonQualityOption("high", "High"),
+        )
+        for (option in losslessOptions) {
+            assertFalse("$option should not be lossy", option.isExplicitlyLossy)
+            val cfg = SourceConfig(
+                kind = SourceKind.ADDON,
+                baseUrl = "https://addon.example",
+                qualityOptions = listOf(option),
+            )
+            assertTrue("$option should require lossless output", cfg.requiresLosslessOutput)
+        }
+
+        val lossyOptions = listOf(
+            AddonQualityOption("low", "Low · 320 kbps"),
+            AddonQualityOption("low", "Low"),
+            AddonQualityOption("320", "320 kbps"),
+            AddonQualityOption("high", "High · 320 kbps AAC"),
+            AddonQualityOption("mp3_320", "Best MP3 (320 kbps)"),
+            AddonQualityOption("normal", "Normal"),
+            AddonQualityOption("128", "MP3 128"),
+        )
+        for (option in lossyOptions) {
+            assertTrue("$option should be lossy", option.isExplicitlyLossy)
+            val cfg = SourceConfig(
+                kind = SourceKind.ADDON,
+                baseUrl = "https://addon.example",
+                qualityOptions = listOf(option),
+            )
+            assertFalse("$option without checkValidLossless should not require lossless output", cfg.requiresLosslessOutput)
+            assertTrue(
+                "$option with checkValidLossless must still require lossless output",
+                cfg.copy(checkValidLossless = true).requiresLosslessOutput,
+            )
+        }
+    }
+
+    @Test
+    fun `source registry gates lossless addons on output capability for playback and downloads`() {
+        val losslessAddon = SourceConfig(
+            kind = SourceKind.ADDON,
+            baseUrl = "https://lossless.example",
+            label = "Serein · Ephemera",
+            qualityOptions = listOf(
+                AddonQualityOption("auto", "Best Available · Auto"),
+                AddonQualityOption("low", "Low · 320 kbps"),
+            ),
+        )
+        val youtube = SourceConfig(kind = SourceKind.YOUTUBE)
+
+        SourceRegistry.configs.value = emptyList()
+        SourceRegistry.add(losslessAddon)
+        SourceRegistry.add(youtube)
+
+        LosslessOutput.forcedForTest = false
+        assertTrue(losslessAddon.awaitsLosslessOutput)
+        assertEquals(listOf(youtube.id), SourceRegistry.active().map { it.configId })
+        assertEquals(listOf(youtube.id), SourceRegistry.activeForDownload().map { it.configId })
+        assertFalse(SourceRegistry.permitsForPlayback(losslessAddon.id, AudioQuality.LOSSLESS))
+        assertEquals(
+            listOf(losslessAddon.id to SourceRegistry.DownloadExclusion.NEEDS_LOSSLESS_OUTPUT),
+            SourceRegistry.addonsLeftOutOfDownloads().map { (c, why) -> c.id to why },
+        )
+
+        LosslessOutput.forcedForTest = true
+        assertFalse(losslessAddon.awaitsLosslessOutput)
+        assertEquals(listOf(losslessAddon.id, youtube.id), SourceRegistry.active().map { it.configId })
+        assertEquals(listOf(losslessAddon.id, youtube.id), SourceRegistry.activeForDownload().map { it.configId })
+        assertTrue(SourceRegistry.permitsForPlayback(losslessAddon.id, AudioQuality.LOSSLESS))
+        assertTrue(SourceRegistry.addonsLeftOutOfDownloads().isEmpty())
     }
 }

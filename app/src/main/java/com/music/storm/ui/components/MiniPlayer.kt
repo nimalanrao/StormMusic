@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.kyant.capsule.ContinuousRoundedRectangle
 import com.music.storm.data.model.ROW_ART_PX
 import com.music.storm.data.model.Song
 import com.music.storm.data.model.artworkAt
@@ -101,6 +104,7 @@ private val GLYPH_SLOT = 40.dp
  * still 4dp of clearance to the slot's edge on every side.
  */
 private val GLYPH_SIZE = 32.dp
+private val PLAY_GLYPH_SIZE = 38.dp
 
 /** The spinner that stands in for the play glyph, kept in proportion to it. */
 private val SPINNER_SIZE = 22.dp
@@ -465,8 +469,8 @@ fun MiniPlayer(
                     .size(width = artWidth, height = 40.dp)
                     .playerDockArt(dock, ART_CORNER)
                     .miniArtworkMorphSource(artCornerPx)
-                    .clip(RoundedCornerShape(ART_CORNER))
-                    .thumbnailBorder(RoundedCornerShape(ART_CORNER))
+                    .clip(ContinuousRoundedRectangle(ART_CORNER))
+                    .thumbnailBorder(ContinuousRoundedRectangle(ART_CORNER))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 MiniPlayerArtwork(song, autoMixArtwork)
@@ -509,6 +513,14 @@ fun MiniPlayer(
                     )
                 }
             } else {
+                val playPauseScale by animateFloatAsState(
+                    targetValue = if (isPlaying) GLYPH_SIZE / PLAY_GLYPH_SIZE else 1f,
+                    animationSpec = if (reduceAnimation) snap() else spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                    label = "miniPlayScale",
+                )
                 IconButton(
                     onClick = {
                         haptics.play(if (isPlaying) Haptic.Pause else Haptic.Resume)
@@ -525,7 +537,12 @@ fun MiniPlayer(
                         pausePainter = rememberVectorPainter(Icons.Rounded.Pause),
                         contentDescription = stringResource(if (isPlaying) R.string.pause else R.string.play),
                         tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(GLYPH_SIZE),
+                        modifier = Modifier
+                            .size(PLAY_GLYPH_SIZE)
+                            .graphicsLayer {
+                                scaleX = playPauseScale
+                                scaleY = playPauseScale
+                            },
                     )
                 }
             }

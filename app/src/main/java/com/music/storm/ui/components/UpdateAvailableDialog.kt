@@ -1,13 +1,7 @@
 package com.music.storm.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,10 +24,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.InstallMobile
@@ -51,8 +44,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
@@ -67,11 +58,8 @@ import com.halilibo.richtext.ui.material3.RichText
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.music.storm.R
 import com.music.storm.data.AppUpdateChecker
-import com.music.storm.ui.theme.AccentRed
 import dev.chrisbanes.haze.HazeState
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /** Glasmio iOS 27 alert metrics: 34dp continuous corners, 44pt rows. */
 internal val ALERT_WIDTH = 270.dp
@@ -82,9 +70,9 @@ internal val ACTION_HEIGHT = 44.dp
 internal val SCRIM_COLOR = Color.Black.copy(alpha = 0.28f)
 
 /**
- * Full-screen Software Update experience with an animated atmospheric mesh background,
- * universal APK release badge, frosted release notes card, live download progress,
- * and automatic installer handoff once download finishes.
+ * Minimal monochrome Software Update screen: pure black/white palette with
+ * hairline borders, circle `i` info mark, release notes card, live download
+ * progress, and automatic installer handoff once download finishes.
  */
 @Composable
 fun UpdateAvailableDialog(
@@ -111,23 +99,11 @@ fun UpdateAvailableDialog(
         }
     }
 
-    // Subtle slow-drifting ambient glow background
-    val infinite = rememberInfiniteTransition(label = "updateBg")
-    val drift by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2.0).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "updateOrbDrift",
-    )
-
-    val bgBase = if (isDark) Color(0xFF07080D) else Color(0xFFF3F4FA)
-    val fgPrimary = if (isDark) Color.White else Color(0xFF0E0F14)
-    val fgSecondary = if (isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF3A3C48)
-    val cardFill = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.78f)
-    val cardBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+    val bgBase = if (isDark) Color.Black else Color.White
+    val fgPrimary = if (isDark) Color.White else Color.Black
+    val fgSecondary = if (isDark) Color.White.copy(alpha = 0.60f) else Color.Black.copy(alpha = 0.56f)
+    val surfaceFill = if (isDark) Color(0xFF141414) else Color(0xFFF5F5F5)
+    val hairlineBorder = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
 
     Box(
         modifier = modifier
@@ -139,52 +115,6 @@ fun UpdateAvailableDialog(
                 onClick = {},
             ),
     ) {
-        // Atmospheric multi-orb gradient backdrop
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val orb1 = Offset(w * (0.22f + 0.08f * cos(drift)), h * (0.18f + 0.05f * sin(drift)))
-            val orb2 = Offset(w * (0.82f + 0.07f * sin(drift * 0.8f)), h * (0.34f + 0.06f * cos(drift)))
-            val orb3 = Offset(w * (0.48f + 0.10f * cos(drift * 0.6f)), h * (0.82f + 0.05f * sin(drift)))
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(
-                        AccentRed.copy(alpha = if (isDark) 0.34f else 0.18f),
-                        Color.Transparent,
-                    ),
-                    center = orb1,
-                    radius = w * 0.85f,
-                ),
-                radius = w * 0.85f,
-                center = orb1,
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(
-                        Color(0xFF4F46E5).copy(alpha = if (isDark) 0.30f else 0.16f),
-                        Color.Transparent,
-                    ),
-                    center = orb2,
-                    radius = w * 0.9f,
-                ),
-                radius = w * 0.9f,
-                center = orb2,
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(
-                        Color(0xFF0EA5E9).copy(alpha = if (isDark) 0.22f else 0.14f),
-                        Color.Transparent,
-                    ),
-                    center = orb3,
-                    radius = w * 0.85f,
-                ),
-                radius = w * 0.85f,
-                center = orb3,
-            )
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -201,8 +131,8 @@ fun UpdateAvailableDialog(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(cardFill)
-                        .border(1.dp, cardBorder, CircleShape)
+                        .background(surfaceFill)
+                        .border(1.dp, hairlineBorder, CircleShape)
                         .clickable(onClick = onDismiss),
                 ) {
                     Icon(
@@ -214,36 +144,33 @@ fun UpdateAvailableDialog(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Hero glowing Storm Update emblem
+            // Clean monochrome hero badge with circle `i` icon
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(76.dp)
-                    .clip(ContinuousRoundedRectangle(24.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(AccentRed, Color(0xFF7C3AED)),
-                        ),
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.28f), ContinuousRoundedRectangle(24.dp)),
+                    .size(64.dp)
+                    .clip(ContinuousRoundedRectangle(20.dp))
+                    .background(surfaceFill)
+                    .border(1.dp, hairlineBorder, ContinuousRoundedRectangle(20.dp)),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
+                    imageVector = Icons.Outlined.Info,
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp),
+                    tint = fgPrimary,
+                    modifier = Modifier.size(30.dp),
                 )
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
             Text(
                 text = stringResource(R.string.software_update),
                 style = MaterialTheme.typography.headlineLarge.copy(
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.W800,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.W700,
+                    letterSpacing = (-0.5).sp,
                 ),
                 color = fgPrimary,
                 textAlign = TextAlign.Center,
@@ -259,8 +186,8 @@ fun UpdateAvailableDialog(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(cardFill)
-                    .border(1.dp, cardBorder, CircleShape)
+                    .background(surfaceFill)
+                    .border(1.dp, hairlineBorder, CircleShape)
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 Text(
@@ -293,14 +220,14 @@ fun UpdateAvailableDialog(
 
             Spacer(Modifier.height(20.dp))
 
-            // Frosted release notes card
+            // Monochrome release notes card
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(ContinuousRoundedRectangle(26.dp))
-                    .background(cardFill)
-                    .border(1.dp, cardBorder, ContinuousRoundedRectangle(26.dp))
+                    .clip(ContinuousRoundedRectangle(22.dp))
+                    .background(surfaceFill)
+                    .border(1.dp, hairlineBorder, ContinuousRoundedRectangle(22.dp))
                     .padding(18.dp),
             ) {
                 Column(
@@ -312,7 +239,7 @@ fun UpdateAvailableDialog(
                         text = stringResource(R.string.whats_new).uppercase(),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.W700,
+                            fontWeight = FontWeight.W600,
                             letterSpacing = 0.8.sp,
                         ),
                         color = fgSecondary,
@@ -330,7 +257,7 @@ fun UpdateAvailableDialog(
 
             Spacer(Modifier.height(18.dp))
 
-            // Progress or failure status card
+            // Monochrome progress or failure status
             val downloading = state as? AppUpdateChecker.DownloadState.Downloading
             if (downloading != null) {
                 val smoothProgress by animateFloatAsState(
@@ -363,16 +290,16 @@ fun UpdateAvailableDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
+                            .height(6.dp)
                             .clip(CircleShape)
                             .background(fgPrimary.copy(alpha = 0.14f)),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(smoothProgress.coerceAtLeast(0.03f))
-                                .height(8.dp)
+                                .height(6.dp)
                                 .clip(CircleShape)
-                                .background(Brush.horizontalGradient(listOf(AccentRed, Color(0xFF7C3AED)))),
+                                .background(fgPrimary),
                         )
                     }
                 }
@@ -380,13 +307,13 @@ fun UpdateAvailableDialog(
                 Text(
                     text = (state as AppUpdateChecker.DownloadState.Failed).message,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = MaterialTheme.colorScheme.error,
+                    color = fgSecondary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(bottom = 12.dp),
                 )
             }
 
-            // Primary pill action button
+            // Primary monochrome pill action button
             val primaryLabel = when (state) {
                 is AppUpdateChecker.DownloadState.Downloading -> stringResource(R.string.cancel)
                 is AppUpdateChecker.DownloadState.Ready -> stringResource(R.string.install_now)
@@ -405,14 +332,14 @@ fun UpdateAvailableDialog(
                 else -> onDownload
             }
             val primaryBg = if (state is AppUpdateChecker.DownloadState.Downloading) {
-                cardFill
+                surfaceFill
             } else {
                 fgPrimary
             }
             val primaryFg = if (state is AppUpdateChecker.DownloadState.Downloading) {
                 fgPrimary
             } else {
-                if (isDark) Color.Black else Color.White
+                bgBase
             }
 
             Row(
@@ -420,13 +347,15 @@ fun UpdateAvailableDialog(
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(52.dp)
                     .clip(CircleShape)
                     .background(primaryBg)
                     .then(
                         if (state is AppUpdateChecker.DownloadState.Downloading) {
-                            Modifier.border(1.dp, cardBorder, CircleShape)
-                        } else Modifier,
+                            Modifier.border(1.dp, hairlineBorder, CircleShape)
+                        } else {
+                            Modifier
+                        },
                     )
                     .clickable(onClick = primaryAction),
             ) {
@@ -434,22 +363,22 @@ fun UpdateAvailableDialog(
                     imageVector = primaryIcon,
                     contentDescription = null,
                     tint = primaryFg,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = primaryLabel,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.W700,
+                        fontWeight = FontWeight.W600,
                     ),
                     color = primaryFg,
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // Secondary row: Later or Open on GitHub
+            // Secondary row: Later or View on GitHub
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
@@ -478,7 +407,7 @@ fun UpdateAvailableDialog(
                     },
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.W600,
+                        fontWeight = FontWeight.W500,
                     ),
                     color = fgSecondary,
                 )

@@ -43,8 +43,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +84,7 @@ import com.music.storm.ui.components.SHELF_CARD_WIDTH
 import com.music.storm.ui.components.VideoThumbnails
 import com.music.storm.ui.components.SearchPlayingBars
 import com.music.storm.ui.components.SignInBanner
+import com.music.storm.ui.components.SquircleShape
 import com.music.storm.ui.components.feedMoreSkeleton
 import com.music.storm.ui.components.feedSkeleton
 import com.music.storm.ui.components.recentlyPlayedSkeleton
@@ -158,6 +161,17 @@ fun HomeScreen(
 ) {
     // Top Picks' pictures and motion wait for the feed — see LocalArtworkImages.
     val feedReady = state !is UiState.Loading
+    // Keep the initial app launch pinned at the very top of Home instead of
+    // letting async shelves (e.g. Recents) shift the viewport downward.
+    var userScrolledHome by remember { mutableStateOf(false) }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) userScrolledHome = true
+    }
+    LaunchedEffect(feedReady, recentlyPlayedLoading, topPicks) {
+        if (!userScrolledHome && (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0)) {
+            listState.scrollToItem(0, 0)
+        }
+    }
     CompositionLocalProvider(
         LocalArtworkMotion provides (artworkMotion && feedReady),
         LocalArtworkImages provides feedReady,
@@ -421,8 +435,8 @@ fun CompactTrackRow(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .matchParentSize()
-                    .clip(RoundedCornerShape(7.dp))
-                    .thumbnailBorder(RoundedCornerShape(7.dp))
+                    .clip(SquircleShape(7.dp))
+                    .thumbnailBorder(SquircleShape(7.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             )
             if (isCurrent && isPlaying) SearchPlayingBars(Modifier.align(Alignment.Center))
@@ -794,8 +808,8 @@ fun VideoShelfCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(VIDEO_ASPECT)
-                .clip(RoundedCornerShape(12.dp))
-                .thumbnailBorder(RoundedCornerShape(12.dp))
+                .clip(SquircleShape(12.dp))
+                .thumbnailBorder(SquircleShape(12.dp))
                 .background(placeholderColor),
         ) {
             AsyncImage(
@@ -854,7 +868,7 @@ internal fun NewShelfCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(SquircleShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
@@ -906,7 +920,7 @@ private fun ServiceCard(colors: List<Color>, trackKey: String, icon: ImageVector
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(12.dp)),
+            .clip(SquircleShape(12.dp)),
         contentAlignment = Alignment.Center,
     ) {
         MeshGradientBackground(
@@ -990,8 +1004,8 @@ internal fun ShelfCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .thumbnailBorder(RoundedCornerShape(12.dp))
+                        .clip(SquircleShape(12.dp))
+                        .thumbnailBorder(SquircleShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
                     AsyncImage(

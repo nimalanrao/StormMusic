@@ -149,6 +149,7 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.music.storm.ui.components.ExplicitBadge
+import com.music.storm.ui.components.SquircleShape
 import com.music.storm.ui.components.VideoThumbnails
 import com.music.storm.ui.components.menuAnchor
 import com.music.storm.ui.theme.HideStatusBar
@@ -577,7 +578,7 @@ private class DockFrame {
     fun cornerShape(radius: Dp): Shape {
         if (radius != cornerRadius) {
             cornerRadius = radius
-            corner = RoundedCornerShape(radius)
+            corner = SquircleShape(radius)
         }
         return corner
     }
@@ -603,7 +604,7 @@ private class DockFrame {
 private class LandscapeDockPose(val left: Float, val top: Float, val scale: Float)
 
 /** The placeholder tile's corners — one shape, not a new one every frame it moves. */
-private val TileShape = RoundedCornerShape(8.dp)
+private val TileShape = SquircleShape(8.dp)
 
 /** The endpoint of the ordinary sleeve, not the animated clip's current share. */
 internal fun autoMixStaticSleeveShare(fullBleed: Boolean, settledShare: Float, revealing: Boolean): Float =
@@ -3739,7 +3740,7 @@ fun NowPlayingScreen(
                                         } else {
                                             null
                                         }
-                                        shape = RoundedCornerShape(sleeveCorner())
+                                        shape = SquircleShape(sleeveCorner())
                                         clip = true
                                     },
                             ) {
@@ -4211,7 +4212,7 @@ fun NowPlayingScreen(
                                         VideoLoadingBackdrop(
                                             Modifier
                                                 .fillMaxSize()
-                                                .clip(RoundedCornerShape(10.dp)),
+                                                .clip(SquircleShape(10.dp)),
                                         )
                                     }
                                     MusicVideoSurface(
@@ -4220,7 +4221,7 @@ fun NowPlayingScreen(
                                         onRenderedChanged = { videoRendered = it },
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(RoundedCornerShape(10.dp)),
+                                            .clip(SquircleShape(10.dp)),
                                     )
                                     VideoCornerControls(
                                         fullscreen = false,

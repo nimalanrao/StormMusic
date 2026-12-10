@@ -15,6 +15,7 @@ import com.music.storm.data.sources.addon.AddonException
 import com.music.storm.data.sources.addon.AddonQualityOption
 import com.music.storm.data.sources.addon.AddonUnavailable
 import com.music.storm.playback.StreamContainer
+import com.music.storm.playback.audio.LosslessOutput
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -63,6 +64,7 @@ class AddonSourceTest {
         // Both are read on every stream answer. Pinned so a test asserting on
         // format never depends on what the machine running it can decode.
         DeviceCodecs.forced = true
+        LosslessOutput.forcedForTest = true
         AppSettings.dolbyAtmos.value = true
         // Every fixture manifest declares `stormAuth`, as an up-to-date
         // addon must. Attestation needs secure hardware, so this stands in.
@@ -73,6 +75,7 @@ class AddonSourceTest {
     fun tearDown() {
         server.shutdown()
         DeviceCodecs.forced = null
+        LosslessOutput.forcedForTest = null
         AppSettings.dolbyAtmos.value = true
         AddonAuth.testHeaders = null
         AddonAuth.refuseForTest(null)
@@ -1340,6 +1343,63 @@ class AddonSourceTest {
     private fun requestFor(path: String) = synchronized(seen) {
         seen.first { it.requestUrl?.encodedPath == path }.requestUrl!!
     }
+
+    @Test
+    fun `a lossless addon is not contacted while no lossless output is connected`() = runBlocking {
+        LosslessOutput.forcedForTest = false
+        route("/manifest.json", manifest())
+        route("/search", json("""{"tracks":[{"id":"t1","title":"S","artist":"A"}]}"""))
+        route("/stream/t1", json("""{"url":"https://cdn/a.flac","codec":"flac"}"""))
+        val source = source()
+
+        assertTrue(source.health() is SourceHealth.Rejected)
+        assertNull(source.manifestName())
+        assertTrue(source.search("S", 10, false, null).isEmpty())
+        assertNull(source.stream("t1", StreamRequest.Lossless))
+        assertTrue("expected zero requests without lossless output", synchronized(seen) { seen.isEmpty() })
+
+        // Connecting a lossless output (e.g. wired IEM / USB DAC / LDAC) unlocks it immediately.
+        LosslessOutput.forcedForTest = true
+        assertTrue(source.health() is SourceHealth.Ok)
+        assertEquals(1, source.search("S", 10, false, null).size)
+        assertNotNull(source.stream("t1", StreamRequest.Lossless))
+    }
+
+    @Test
+    fun `an addon on an explicitly lossy quality pick works without a lossless output unless checkValidLossless is set`() =
+        runBlocking {
+            LosslessOutput.forcedForTest = false
+            route("/manifest.json", qualityManifest())
+            route("/search", json("""{"tracks":[{"id":"t1","title":"S","artist":"A"}]}"""))
+            route("/stream/t1", json("""{"url":"https://cdn/a.mp3","codec":"mp3"}"""))
+
+            val lossyOptions = listOf(
+                AddonQualityOption("max", "Max · Hi-Res"),
+                AddonQualityOption("low", "Low · 320 kbps"),
+            )
+            val lossySource = AddonSource(
+                config().copy(
+                    qualityOptions = lossyOptions,
+                    pickedQuality = "low",
+                    checkValidLossless = false,
+                ),
+            )
+            assertTrue(lossySource.health() is SourceHealth.Ok)
+            assertEquals(1, lossySource.search("S", 10, false, null).size)
+            assertNotNull(lossySource.stream("t1", StreamRequest.Best))
+
+            // Manifest checkValidLossless always requires a lossless output even on a lossy pick.
+            val strictSource = AddonSource(
+                config().copy(
+                    qualityOptions = lossyOptions,
+                    pickedQuality = "low",
+                    checkValidLossless = true,
+                ),
+            )
+            assertTrue(strictSource.health() is SourceHealth.Rejected)
+            assertTrue(strictSource.search("S", 10, false, null).isEmpty())
+            assertNull(strictSource.stream("t1", StreamRequest.Best))
+        }
 
     @Test
     fun `an addon URL is stored normalised so two spellings are one source`() {

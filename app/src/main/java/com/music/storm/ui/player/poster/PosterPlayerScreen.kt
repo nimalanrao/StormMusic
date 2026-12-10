@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -134,6 +135,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextMotion
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -144,20 +146,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.text.TextDirectionHeuristicsCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
 import com.music.storm.data.lyrics.LyricAlignment
 import com.music.storm.data.lyrics.LyricLine
 import com.music.storm.data.model.Song
+import com.music.storm.data.settings.AppSettings
 import com.music.storm.data.settings.PosterBackgroundStyle
 import com.music.storm.playback.PlaybackPosition
 import com.music.storm.playback.audio.LiveAudioSpectrum
+import com.music.storm.ui.components.MenuFrostDark
 import com.music.storm.ui.components.menuAnchor
+import com.music.storm.ui.components.optimizedHazeEffect
 import com.music.storm.ui.launch.BlurEffectCache
 import com.music.storm.ui.player.FullArtworkBlurBackdrop
 import com.music.storm.ui.player.PlayerBackHandler
+import com.music.storm.ui.player.SyncedLyricsPanel
 import com.music.storm.ui.player.rememberFullArtworkBlurImage
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeInputScale
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -275,21 +288,65 @@ fun PosterPlayerScreen(
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val tablet = configuration.smallestScreenWidthDp >= 600
-    val clock = rememberPosterClock(position, isPlaying, durationMs)
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val posterHaze = remember { HazeState() }
     val ring = rememberCoverRingState()
+    val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
+    var fullLyricsOpen by remember { mutableStateOf(false) }
+    val lyricsReveal = remember { Animatable(0f) }
+    val lyricsSpring = remember {
+        spring<Float>(dampingRatio = 0.86f, stiffness = 280f)
+    }
+
+    val posterClockVisible by remember {
+        derivedStateOf { !fullLyricsOpen || lyricsReveal.value < 0.99f }
+    }
+    val clock = rememberPosterClock(position, isPlaying && posterClockVisible, durationMs)
 
     val syncedLines = remember(lyrics) {
         lyrics.filter { it.text.isNotBlank() && !it.isGap }
     }
 
-    PlayerBackHandler(enabled = menuOpen) {
-        menuOpen = false
+    val closeFullLyrics: () -> Unit = {
+        fullLyricsOpen = false
+        scope.launch {
+            lyricsReveal.animateTo(0f, lyricsSpring)
+        }
+    }
+
+    val onLyricsDragProgress: (Float) -> Unit = { progress ->
+        if (menuOpen) menuOpen = false
+        scope.launch {
+            lyricsReveal.snapTo(progress.coerceIn(0f, 1f))
+        }
+    }
+
+    val onLyricsDragEnd: (Boolean) -> Unit = { shouldOpen ->
+        fullLyricsOpen = shouldOpen
+        scope.launch {
+            lyricsReveal.animateTo(if (shouldOpen) 1f else 0f, lyricsSpring)
+        }
+    }
+
+    LaunchedEffect(syncedLines.isEmpty()) {
+        if (syncedLines.isEmpty() && (fullLyricsOpen || lyricsReveal.value > 0f)) {
+            fullLyricsOpen = false
+            lyricsReveal.animateTo(0f, lyricsSpring)
+        }
+    }
+
+    PlayerBackHandler(enabled = menuOpen || fullLyricsOpen) {
+        if (menuOpen) {
+            menuOpen = false
+        } else if (fullLyricsOpen) {
+            closeFullLyrics()
+        }
     }
 
     // Peek seek arc when track starts playing or changes (1:1 CoverRing).
     LaunchedEffect(song.videoId, isPlaying, seekArcEnabled) {
-        if (seekArcEnabled && isPlaying && !ring.held) {
+        if (seekArcEnabled && isPlaying && !ring.held && !fullLyricsOpen) {
             ring.peek(StartPeekMs)
         }
     }
@@ -299,9 +356,28 @@ fun PosterPlayerScreen(
         prepare = backgroundStyle != PosterBackgroundStyle.PURE_BLACK,
     )
 
-    // Swipe down to dismiss, swipe left/right to skip track.
+    val lyricsOverlayShown by remember {
+        derivedStateOf { fullLyricsOpen || lyricsReveal.value > 0.005f }
+    }
+    val lyricsActive by rememberUpdatedState(lyricsOverlayShown)
+
+    // Swipe down to dismiss, swipe left/right to skip track (disabled while full lyrics are open).
     var dismissDragY by remember { mutableFloatStateOf(0f) }
     var horizontalDragX by remember { mutableFloatStateOf(0f) }
+
+    val posterVisualTransform: GraphicsLayerScope.() -> Unit = {
+        val p = lyricsReveal.value
+        alpha = (1f - p * 1.45f).coerceIn(0f, 1f)
+        val s = 1f - 0.06f * p
+        scaleX = s
+        scaleY = s
+        translationY = -34.dp.toPx() * p
+        renderEffect = if (!reduceDynamicBlur && p > 0.02f) {
+            BlurEffectCache.element((p * 14f).dp.toPx())
+        } else {
+            null
+        }
+    }
 
     Box(
         modifier = modifier
@@ -311,10 +387,10 @@ fun PosterPlayerScreen(
                 detectVerticalDragGestures(
                     onDragStart = { dismissDragY = 0f },
                     onVerticalDrag = { _, dragAmount ->
-                        dismissDragY += dragAmount
+                        if (!lyricsActive) dismissDragY += dragAmount
                     },
                     onDragEnd = {
-                        if (dismissDragY > 140f) onDismiss()
+                        if (!lyricsActive && dismissDragY > 140f) onDismiss()
                         dismissDragY = 0f
                     },
                     onDragCancel = { dismissDragY = 0f },
@@ -323,40 +399,20 @@ fun PosterPlayerScreen(
             .pointerInput(onNext, onPrevious) {
                 detectHorizontalDragGestures(
                     onDragStart = { horizontalDragX = 0f },
-                    onHorizontalDrag = { _, dragAmount -> horizontalDragX += dragAmount },
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (!lyricsActive) horizontalDragX += dragAmount
+                    },
                     onDragEnd = {
-                        if (horizontalDragX < -130f) onNext()
-                        else if (horizontalDragX > 130f) onPrevious()
+                        if (!lyricsActive) {
+                            if (horizontalDragX < -130f) onNext()
+                            else if (horizontalDragX > 130f) onPrevious()
+                        }
                         horizontalDragX = 0f
                     },
                     onDragCancel = { horizontalDragX = 0f },
                 )
             },
     ) {
-        // 1. Background layer (customizable in Appearance)
-        when (backgroundStyle) {
-            PosterBackgroundStyle.COVER_GRADIENT -> {
-                FullArtworkBlurBackdrop(blurArt, Modifier.fillMaxSize())
-            }
-            PosterBackgroundStyle.DARK_GRADIENT -> {
-                FullArtworkBlurBackdrop(blurArt, Modifier.fillMaxSize())
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.25f),
-                                0.55f to Color.Black.copy(alpha = 0.62f),
-                                1f to Color.Black.copy(alpha = 0.86f),
-                            ),
-                        ),
-                )
-            }
-            PosterBackgroundStyle.PURE_BLACK -> {
-                Box(Modifier.fillMaxSize().background(Color.Black))
-            }
-        }
-
         val direction = LocalLayoutDirection.current
         val navAndCutout = WindowInsets.navigationBars.union(WindowInsets.displayCutout).asPaddingValues()
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -372,79 +428,247 @@ fun PosterPlayerScreen(
             fun responsiveSp(frac: Float, minSp: Float, maxSp: Float): TextUnit =
                 (shortSideDp * frac).coerceIn(minSp, maxSp).sp
 
-            if (!landscape) {
-                val posterW = if (tablet) minOf(w, h * 0.48f) else w
-                CircleCover(
-                    url = song.thumbnailUrl,
-                    center = Offset(0.13f, 0.06f),
-                    radius = 1.14f,
-                    unit = posterW,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(posterW * 1.22f),
-                )
+            // Haze source container: backdrop + poster artwork/ring + full lyrics live inside,
+            // while top-right circular glass controls sit outside as siblings so Haze samples
+            // real cover art & background pixels behind every circular button.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (!reduceDynamicBlur) Modifier.hazeSource(posterHaze) else Modifier),
+            ) {
+                // 1. Background layer (customizable in Appearance)
+                when (backgroundStyle) {
+                    PosterBackgroundStyle.COVER_GRADIENT -> {
+                        FullArtworkBlurBackdrop(blurArt, Modifier.fillMaxSize())
+                    }
+                    PosterBackgroundStyle.DARK_GRADIENT -> {
+                        FullArtworkBlurBackdrop(blurArt, Modifier.fillMaxSize())
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black.copy(alpha = 0.25f),
+                                        0.55f to Color.Black.copy(alpha = 0.62f),
+                                        1f to Color.Black.copy(alpha = 0.86f),
+                                    ),
+                                ),
+                        )
+                    }
+                    PosterBackgroundStyle.PURE_BLACK -> {
+                        Box(Modifier.fillMaxSize().background(Color.Black))
+                    }
+                }
 
-                val bottom = insetBottom + 36.dp
-                val baseLyricsSize = responsiveSp(0.12f, 34f, 56f)
-                val smallTitleSize = responsiveSp(0.05f, 17f, 22f)
-                val artistSize = responsiveSp(0.034f, 12f, 15f)
+                // Subtle contrast scrim fading in smoothly behind full lyrics over bright artwork.
+                if (backgroundStyle == PosterBackgroundStyle.COVER_GRADIENT) {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                val p = lyricsReveal.value
+                                if (p > 0.005f) {
+                                    drawRect(Color.Black.copy(alpha = 0.28f * p))
+                                }
+                            },
+                    )
+                }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(
-                            top = (posterW * 1.24f).coerceAtMost(h * 0.6f) + (if (visualizerEnabled) VisualizerRoom else 0.dp),
-                            start = 28.dp,
-                            end = 22.dp + TurntablePillWidth + 16.dp,
-                            bottom = bottom,
-                        ),
-                ) {
-                    Column(Modifier.fillMaxSize()) {
-                        PosterText(
-                            lines = syncedLines,
-                            clock = clock,
-                            title = song.title,
-                            artist = song.artist,
-                            baseSize = baseLyricsSize,
-                            smallTitle = smallTitleSize,
-                            artistSize = artistSize,
-                            gap = 12.dp,
-                            push = { Offset(0f, ring.expand.value * with(density) { RingPush.toPx() }) },
+                // 2. Poster main content
+                if (!landscape) {
+                    val posterW = if (tablet) minOf(w, h * 0.48f) else w
+                    CircleCover(
+                        url = song.thumbnailUrl,
+                        center = Offset(0.13f, 0.06f),
+                        radius = 1.14f,
+                        unit = posterW,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(posterW * 1.22f)
+                            .graphicsLayer(posterVisualTransform),
+                    )
+
+                    val wPx = with(density) { posterW.toPx() }
+                    CoverRing(
+                        state = ring,
+                        circle = RingCircle(Offset(0.13f * wPx, 0.06f * wPx), 1.14f * wPx),
+                        visualizer = visualizerEnabled,
+                        visualizerScale = visualizerScale,
+                        seekArc = seekArcEnabled,
+                        live = !fullLyricsOpen,
+                        isPlaying = isPlaying,
+                        durationMs = durationMs,
+                        clock = clock,
+                        onSeekMs = onSeekMs,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(posterVisualTransform),
+                    )
+
+                    val bottom = insetBottom + 36.dp
+                    val baseLyricsSize = responsiveSp(0.12f, 34f, 56f)
+                    val smallTitleSize = responsiveSp(0.05f, 17f, 22f)
+                    val artistSize = responsiveSp(0.034f, 12f, 15f)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                top = (posterW * 1.24f).coerceAtMost(h * 0.6f) + (if (visualizerEnabled) VisualizerRoom else 0.dp),
+                                start = 28.dp,
+                                end = 22.dp + TurntablePillWidth + 16.dp,
+                                bottom = bottom,
+                            ),
+                    ) {
+                        Column(Modifier.fillMaxSize()) {
+                            PosterText(
+                                lines = syncedLines,
+                                clock = clock,
+                                title = song.title,
+                                artist = song.artist,
+                                baseSize = baseLyricsSize,
+                                smallTitle = smallTitleSize,
+                                artistSize = artistSize,
+                                gap = 12.dp,
+                                push = { Offset(0f, ring.expand.value * with(density) { RingPush.toPx() }) },
+                                visualTransform = posterVisualTransform,
+                                onLyricsDragProgress = onLyricsDragProgress,
+                                onLyricsDragEnd = onLyricsDragEnd,
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 22.dp, bottom = bottom)
+                            .graphicsLayer(posterVisualTransform),
+                    ) {
+                        PosterPills(
+                            isPlaying = isPlaying,
+                            isLiked = isLiked,
+                            onToggleLike = onToggleLike,
+                            onPrevious = onPrevious,
+                            onPlayPause = onPlayPause,
+                            onNext = onNext,
+                            horizontal = false,
+                        )
+                    }
+                } else {
+                    val posterH = if (tablet) minOf(h, w * 0.45f) else h
+                    CircleCover(
+                        url = song.thumbnailUrl,
+                        center = Offset(0.04f, 0.30f),
+                        radius = 0.953f,
+                        unit = posterH,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(posterH)
+                            .graphicsLayer(posterVisualTransform),
+                    )
+
+                    val hPx = with(density) { posterH.toPx() }
+                    CoverRing(
+                        state = ring,
+                        circle = RingCircle(Offset(0.04f * hPx, 0.30f * hPx), 0.953f * hPx),
+                        visualizer = visualizerEnabled,
+                        visualizerScale = visualizerScale,
+                        seekArc = seekArcEnabled,
+                        live = !fullLyricsOpen,
+                        isPlaying = isPlaying,
+                        durationMs = durationMs,
+                        clock = clock,
+                        onSeekMs = onSeekMs,
+                        side = RingSide.Right,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(posterVisualTransform),
+                    )
+
+                    val baseLyricsSize = responsiveSp(0.095f, 28f, 46f)
+                    val smallTitleSize = responsiveSp(0.05f, 17f, 22f)
+                    val artistSize = responsiveSp(0.034f, 12f, 15f)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(
+                                start = maxOf(posterH * 1.08f, w * (if (tablet) 0.48f else 0.5f)) +
+                                    (if (visualizerEnabled) VisualizerRoomSideways else 0.dp),
+                                end = 24.dp + insetEnd,
+                                top = 18.dp + maxOf(PosterChevronSize, TurntablePillHeight) + 18.dp,
+                                bottom = 20.dp,
+                            ),
+                    ) {
+                        Column(Modifier.fillMaxHeight()) {
+                            PosterText(
+                                lines = syncedLines,
+                                clock = clock,
+                                title = song.title,
+                                artist = song.artist,
+                                baseSize = baseLyricsSize,
+                                smallTitle = smallTitleSize,
+                                artistSize = artistSize,
+                                gap = 8.dp,
+                                push = { Offset(ring.expand.value * with(density) { RingPush.toPx() }, 0f) },
+                                visualTransform = posterVisualTransform,
+                                onLyricsDragProgress = onLyricsDragProgress,
+                                onLyricsDragEnd = onLyricsDragEnd,
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 18.dp, end = 20.dp + insetEnd + PosterChevronSize + 8.dp)
+                            .graphicsLayer(posterVisualTransform),
+                    ) {
+                        PosterPills(
+                            isPlaying = isPlaying,
+                            isLiked = isLiked,
+                            onToggleLike = onToggleLike,
+                            onPrevious = onPrevious,
+                            onPlayPause = onPlayPause,
+                            onNext = onNext,
+                            horizontal = true,
                         )
                     }
                 }
 
-                val wPx = with(density) { posterW.toPx() }
-                CoverRing(
-                    state = ring,
-                    circle = RingCircle(Offset(0.13f * wPx, 0.06f * wPx), 1.14f * wPx),
-                    visualizer = visualizerEnabled,
-                    visualizerScale = visualizerScale,
-                    seekArc = seekArcEnabled,
-                    live = true,
-                    isPlaying = isPlaying,
-                    durationMs = durationMs,
-                    clock = clock,
-                    onSeekMs = onSeekMs,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 22.dp, bottom = bottom),
-                ) {
-                    PosterPills(
+                // 3. Embedded full lyrics view (default player's SyncedLyricsPanel animation)
+                if (lyricsOverlayShown && syncedLines.isNotEmpty()) {
+                    PosterFullLyricsOverlay(
+                        song = song,
+                        lyrics = lyrics,
+                        position = position,
                         isPlaying = isPlaying,
                         isLiked = isLiked,
+                        reveal = { lyricsReveal.value },
+                        centerFocus = landscape || tablet,
+                        insetTop = insetTop,
+                        insetBottom = insetBottom,
+                        insetEnd = insetEnd,
+                        onSeekMs = onSeekMs,
                         onToggleLike = onToggleLike,
                         onPrevious = onPrevious,
                         onPlayPause = onPlayPause,
                         onNext = onNext,
-                        horizontal = false,
+                        onClose = closeFullLyrics,
+                        onDragProgress = onLyricsDragProgress,
+                        onDragEnd = onLyricsDragEnd,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
+            }
 
+            // 4. Top-right circular glass controls (OUTSIDE hazeSource so Haze samples real artwork & backdrop)
+            val topMenuPaddingTop = if (landscape) 18.dp else insetTop + 16.dp
+            val topMenuPaddingEnd = if (landscape) 20.dp + insetEnd else 22.dp
+            val showTopMenu by remember { derivedStateOf { lyricsReveal.value < 0.7f } }
+            val showLyricsClose by remember { derivedStateOf { lyricsReveal.value > 0.2f } }
+
+            if (showTopMenu) {
                 PosterTopMenu(
                     open = menuOpen,
                     onToggle = { menuOpen = !menuOpen },
@@ -455,98 +679,50 @@ fun PosterPlayerScreen(
                     onOpenLyrics = { menuOpen = false; onOpenFullLyrics() },
                     onOpenQueue = { menuOpen = false; onOpenQueue() },
                     onOpenSongMenu = { menuOpen = false; onOpenSongMenu() },
+                    hazeState = posterHaze,
+                    reduceDynamicBlur = reduceDynamicBlur,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = insetTop + 16.dp, end = 22.dp),
+                        .padding(top = topMenuPaddingTop, end = topMenuPaddingEnd)
+                        .graphicsLayer {
+                            val p = lyricsReveal.value
+                            alpha = (1f - p * 1.8f).coerceIn(0f, 1f)
+                            val s = 1f - 0.14f * p
+                            scaleX = s
+                            scaleY = s
+                        },
                 )
-            } else {
-                val posterH = if (tablet) minOf(h, w * 0.45f) else h
-                CircleCover(
-                    url = song.thumbnailUrl,
-                    center = Offset(0.04f, 0.30f),
-                    radius = 0.953f,
-                    unit = posterH,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(posterH),
-                )
+            }
 
-                val baseLyricsSize = responsiveSp(0.095f, 28f, 46f)
-                val smallTitleSize = responsiveSp(0.05f, 17f, 22f)
-                val artistSize = responsiveSp(0.034f, 12f, 15f)
-
+            if (showLyricsClose) {
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(
-                            start = maxOf(posterH * 1.08f, w * (if (tablet) 0.48f else 0.5f)) +
-                                (if (visualizerEnabled) VisualizerRoomSideways else 0.dp),
-                            end = 24.dp + insetEnd,
-                            top = 18.dp + maxOf(PosterChevronSize, TurntablePillHeight) + 18.dp,
-                            bottom = 20.dp,
-                        ),
-                ) {
-                    Column(Modifier.fillMaxHeight()) {
-                        PosterText(
-                            lines = syncedLines,
-                            clock = clock,
-                            title = song.title,
-                            artist = song.artist,
-                            baseSize = baseLyricsSize,
-                            smallTitle = smallTitleSize,
-                            artistSize = artistSize,
-                            gap = 8.dp,
-                            push = { Offset(ring.expand.value * with(density) { RingPush.toPx() }, 0f) },
+                        .align(Alignment.TopEnd)
+                        .padding(top = topMenuPaddingTop, end = topMenuPaddingEnd)
+                        .graphicsLayer {
+                            val p = lyricsReveal.value
+                            val a = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                            alpha = a
+                            val s = 0.86f + 0.14f * a
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .size(PosterChevronSize)
+                        .posterGlassCircle(
+                            hazeState = posterHaze,
+                            reduceDynamicBlur = reduceDynamicBlur,
+                            active = false,
                         )
-                    }
-                }
-
-                val hPx = with(density) { posterH.toPx() }
-                CoverRing(
-                    state = ring,
-                    circle = RingCircle(Offset(0.04f * hPx, 0.30f * hPx), 0.953f * hPx),
-                    visualizer = visualizerEnabled,
-                    visualizerScale = visualizerScale,
-                    seekArc = seekArcEnabled,
-                    live = true,
-                    isPlaying = isPlaying,
-                    durationMs = durationMs,
-                    clock = clock,
-                    onSeekMs = onSeekMs,
-                    side = RingSide.Right,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 18.dp, end = 20.dp + insetEnd + PosterChevronSize + 8.dp),
+                        .clickable(onClick = closeFullLyrics),
                 ) {
-                    PosterPills(
-                        isPlaying = isPlaying,
-                        isLiked = isLiked,
-                        onToggleLike = onToggleLike,
-                        onPrevious = onPrevious,
-                        onPlayPause = onPlayPause,
-                        onNext = onNext,
-                        horizontal = true,
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.94f),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
-
-                PosterTopMenu(
-                    open = menuOpen,
-                    onToggle = { menuOpen = !menuOpen },
-                    shuffleEnabled = shuffleEnabled,
-                    repeatMode = repeatMode,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onOpenLyrics = { menuOpen = false; onOpenFullLyrics() },
-                    onOpenQueue = { menuOpen = false; onOpenQueue() },
-                    onOpenSongMenu = { menuOpen = false; onOpenSongMenu() },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 18.dp, end = 20.dp + insetEnd),
-                )
             }
         }
     }
@@ -1062,9 +1238,15 @@ private fun ColumnScope.PosterText(
     artistSize: TextUnit,
     gap: Dp,
     push: () -> Offset,
+    visualTransform: GraphicsLayerScope.() -> Unit,
+    onLyricsDragProgress: (Float) -> Unit,
+    onLyricsDragEnd: (Boolean) -> Unit,
 ) {
     val ink = Color.White
     val inkSoft = Color.White.copy(alpha = 0.72f)
+    val haptics = LocalHapticFeedback.current
+    val currentDragProgress by rememberUpdatedState(onLyricsDragProgress)
+    val currentDragEnd by rememberUpdatedState(onLyricsDragEnd)
     val hasLyrics = lines.isNotEmpty()
     val found = remember { Animatable(if (hasLyrics) 1f else 0f) }
     LaunchedEffect(hasLyrics) {
@@ -1076,66 +1258,127 @@ private fun ColumnScope.PosterText(
     val titleShown by remember { derivedStateOf { found.value < 0.999f } }
     val places = remember { arrayOfNulls<LayoutCoordinates>(3) }
 
+    // Keep the vertical scroll gesture detector on an un-transformed container so
+    // pointer deltas stay in stable screen coordinates during interactive expansion.
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .weight(1f)
-            .graphicsLayer {
-                val o = push()
-                translationX = o.x
-                translationY = o.y
-            }
-            .onPlaced { places[0] = it },
-    ) {
-        if (hasLyrics) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val f = found.value
-                        if (f < 0.999f) alpha = ((f - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                    },
-            ) {
-                PosterExpressiveLyrics(
-                    lines = lines,
-                    clock = clock,
-                    color = ink,
-                    baseSize = baseSize,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
-        if (titleShown) {
-            Box(
-                modifier = Modifier
-                    .onPlaced { places[1] = it }
-                    .graphicsLayer {
-                        val f = found.value
-                        val column = places[0]
-                        val from = places[1]
-                        val to = places[2]
-                        if (f > 0.0005f && column != null && from != null && to != null &&
-                            column.isAttached && from.isAttached && to.isAttached
-                        ) {
-                            val a = column.localPositionOf(from, Offset.Zero)
-                            val b = column.localPositionOf(to, Offset.Zero)
-                            translationX = (b.x - a.x) * f
-                            translationY = (b.y - a.y) * f
+            .then(
+                if (!hasLyrics) Modifier else Modifier.pointerInput(hasLyrics) {
+                    val slop = viewConfiguration.touchSlop
+                    val dragSpanPx = 170.dp.toPx().coerceAtLeast(1f)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
+                        var travel = Offset.Zero
+                        var locked = false
+                        var direction = 0f
+                        var lastProgress = 0f
+                        var lastStep = 0f
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (locked) {
+                                        currentDragEnd(lastProgress > 0.14f || lastStep > 6f)
+                                    }
+                                    return@awaitEachGesture
+                                }
+                                val delta = change.positionChange()
+                                travel += delta
+                                if (!locked) {
+                                    if (travel.getDistance() < slop) continue
+                                    if (abs(travel.y) <= abs(travel.x) * 1.1f) {
+                                        // Horizontal gesture — leave unconsumed for track skip.
+                                        return@awaitEachGesture
+                                    }
+                                    locked = true
+                                    direction = if (travel.y < 0f) -1f else 1f
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                change.consume()
+                                val signedTotal = (travel.y * direction).coerceAtLeast(0f)
+                                lastStep = delta.y * direction
+                                lastProgress = (signedTotal / dragSpanPx).coerceIn(0f, 1f)
+                                currentDragProgress(lastProgress)
+                            }
+                            if (locked) {
+                                currentDragEnd(lastProgress > 0.35f)
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         }
-                        val s = 1f + (smallTitle.value / baseSize.value - 1f) * f
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        alpha = 1f - ((f - 0.6f) / 0.35f).coerceIn(0f, 1f)
-                    },
-            ) {
-                ExpressiveTitle(text = title, baseSize = baseSize, color = ink)
+                    }
+                },
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    visualTransform()
+                    val o = push()
+                    translationX += o.x
+                    translationY += o.y
+                }
+                .onPlaced { places[0] = it },
+        ) {
+            if (hasLyrics) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val f = found.value
+                            if (f < 0.999f) alpha = ((f - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                        },
+                ) {
+                    PosterExpressiveLyrics(
+                        lines = lines,
+                        clock = clock,
+                        color = ink,
+                        baseSize = baseSize,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            if (titleShown) {
+                Box(
+                    modifier = Modifier
+                        .onPlaced { places[1] = it }
+                        .graphicsLayer {
+                            val f = found.value
+                            val column = places[0]
+                            val from = places[1]
+                            val to = places[2]
+                            if (f > 0.0005f && column != null && from != null && to != null &&
+                                column.isAttached && from.isAttached && to.isAttached
+                            ) {
+                                val a = column.localPositionOf(from, Offset.Zero)
+                                val b = column.localPositionOf(to, Offset.Zero)
+                                translationX = (b.x - a.x) * f
+                                translationY = (b.y - a.y) * f
+                            }
+                            val s = 1f + (smallTitle.value / baseSize.value - 1f) * f
+                            scaleX = s
+                            scaleY = s
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            alpha = 1f - ((f - 0.6f) / 0.35f).coerceIn(0f, 1f)
+                        },
+                ) {
+                    ExpressiveTitle(text = title, baseSize = baseSize, color = ink)
+                }
             }
         }
     }
     Spacer(Modifier.height(gap))
     if (artist.isNotBlank()) {
-        CreditLine(artist, color = inkSoft, style = posterType(artistSize, FontWeight.SemiBold))
+        CreditLine(
+            artist,
+            color = inkSoft,
+            style = posterType(artistSize, FontWeight.SemiBold),
+            modifier = Modifier.graphicsLayer(visualTransform),
+        )
     }
     Spacer(Modifier.height(3.dp))
     CreditLine(
@@ -1144,7 +1387,10 @@ private fun ColumnScope.PosterText(
         style = posterType(smallTitle, FontWeight.Bold),
         modifier = Modifier
             .onPlaced { places[2] = it }
-            .graphicsLayer { alpha = ((found.value - 0.6f) / 0.4f).coerceIn(0f, 1f) },
+            .graphicsLayer {
+                visualTransform()
+                alpha *= ((found.value - 0.6f) / 0.4f).coerceIn(0f, 1f)
+            },
     )
 }
 
@@ -2213,7 +2459,254 @@ private fun PosterPill(
     }
 }
 
+// ---- Embedded Full Lyrics Overlay (Default Player SyncedLyricsPanel) ---------------------------
+
+@Composable
+private fun PosterFullLyricsOverlay(
+    song: Song,
+    lyrics: List<LyricLine>,
+    position: PlaybackPosition,
+    isPlaying: Boolean,
+    isLiked: Boolean,
+    reveal: () -> Float,
+    centerFocus: Boolean,
+    insetTop: Dp,
+    insetBottom: Dp,
+    insetEnd: Dp,
+    onSeekMs: (Long) -> Unit,
+    onToggleLike: () -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+    onDragProgress: (Float) -> Unit,
+    onDragEnd: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentDragProgress by rememberUpdatedState(onDragProgress)
+    val currentDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnClose by rememberUpdatedState(onClose)
+
+    Box(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = reveal()
+                    alpha = ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
+                    translationY = (1f - p) * 44.dp.toPx()
+                    val s = 0.96f + 0.04f * p
+                    scaleX = s
+                    scaleY = s
+                },
+        ) {
+            // Compact song header (tap or swipe down via hit strip to return to Poster)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        top = insetTop + 14.dp,
+                        start = 24.dp,
+                        end = 22.dp + insetEnd + PosterChevronSize + 14.dp,
+                        bottom = 8.dp,
+                    ),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp)),
+                ) {
+                    if (!song.thumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = song.thumbnailUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.45f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = song.title,
+                        color = Color.White.copy(alpha = 0.96f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 2500,
+                            repeatDelayMillis = 2500,
+                            velocity = 26.dp,
+                        ),
+                    )
+                    if (song.artist.isNotBlank()) {
+                        Text(
+                            text = song.artist,
+                            color = Color.White.copy(alpha = 0.68f),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                initialDelayMillis = 2500,
+                                repeatDelayMillis = 2500,
+                                velocity = 26.dp,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            // Full lyrics using the default player's exact LyricsPanel & animations
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                SyncedLyricsPanel(
+                    lines = lyrics,
+                    trackKey = song.videoId,
+                    position = position,
+                    looking = false,
+                    isPlaying = isPlaying && position.advancing,
+                    onSeekToLine = onSeekMs,
+                    centerFocus = centerFocus,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 30.dp),
+                )
+            }
+
+            // Compact bottom playback bar keeping Poster's pill aesthetic
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = insetBottom + 18.dp, start = 22.dp, end = 22.dp + insetEnd),
+            ) {
+                PosterPills(
+                    isPlaying = isPlaying,
+                    isLiked = isLiked,
+                    onToggleLike = onToggleLike,
+                    onPrevious = onPrevious,
+                    onPlayPause = onPlayPause,
+                    onNext = onNext,
+                    horizontal = true,
+                )
+            }
+        }
+
+        // Un-transformed swipe-down hit strip over the top song header so dragging down
+        // tracks 1:1 with the finger and smoothly collapses back to the Poster view.
+        Spacer(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .padding(end = 22.dp + insetEnd + PosterChevronSize + 8.dp)
+                .height(insetTop + 72.dp)
+                .pointerInput(Unit) {
+                    val slop = viewConfiguration.touchSlop
+                    val dragSpanPx = 170.dp.toPx().coerceAtLeast(1f)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+                        var travel = Offset.Zero
+                        var draggingDown = false
+                        var lastProgress = 1f
+                        var lastStepDown = 0f
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (draggingDown) {
+                                    val keepOpen = lastProgress > 0.78f && lastStepDown <= 5f
+                                    currentDragEnd(keepOpen)
+                                } else if (travel.getDistance() < slop) {
+                                    currentOnClose()
+                                }
+                                return@awaitEachGesture
+                            }
+                            val delta = change.positionChange()
+                            travel += delta
+                            if (!draggingDown) {
+                                if (travel.getDistance() < slop) continue
+                                if (travel.y <= 0f || abs(travel.y) <= abs(travel.x) * 1.1f) {
+                                    return@awaitEachGesture
+                                }
+                                draggingDown = true
+                            }
+                            change.consume()
+                            lastStepDown = delta.y
+                            lastProgress = (1f - (travel.y / dragSpanPx)).coerceIn(0f, 1f)
+                            currentDragProgress(lastProgress)
+                        }
+                        if (draggingDown) {
+                            currentDragEnd(lastProgress > 0.5f)
+                        }
+                    }
+                },
+        )
+    }
+}
+
 // ---- Top-right StyleMenu Chevron & Actions -----------------------------------------------------
+
+@OptIn(ExperimentalHazeApi::class)
+private fun Modifier.posterGlassCircle(
+    hazeState: HazeState,
+    reduceDynamicBlur: Boolean,
+    active: Boolean = false,
+): Modifier {
+    val flatColor = if (active) Color.White.copy(alpha = 0.30f) else MenuFrostDark.copy(alpha = 0.56f)
+    val glassTints = if (active) {
+        listOf(
+            HazeTint(MenuFrostDark.copy(alpha = 0.22f)),
+            HazeTint(Color.White.copy(alpha = 0.24f)),
+        )
+    } else {
+        listOf(HazeTint(MenuFrostDark.copy(alpha = 0.34f)))
+    }
+    val rimBrush = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = if (active) 0.52f else 0.38f),
+        0.5f to Color.White.copy(alpha = if (active) 0.26f else 0.16f),
+        1f to Color.White.copy(alpha = if (active) 0.18f else 0.10f),
+    )
+    return this
+        .clip(CircleShape)
+        .then(
+            if (reduceDynamicBlur) {
+                Modifier.background(flatColor)
+            } else {
+                Modifier.optimizedHazeEffect(
+                    state = hazeState,
+                    style = HazeStyle(
+                        backgroundColor = MenuFrostDark,
+                        tints = glassTints,
+                        blurRadius = 20.dp,
+                        noiseFactor = 0f,
+                        fallbackTint = HazeTint(flatColor),
+                    ),
+                ) {
+                    inputScale = HazeInputScale.Fixed(0.25f)
+                    canDrawArea = { true }
+                }
+            },
+        )
+        .border(0.75.dp, rimBrush, CircleShape)
+}
 
 @Composable
 private fun PosterTopMenu(
@@ -2226,6 +2719,8 @@ private fun PosterTopMenu(
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSongMenu: () -> Unit,
+    hazeState: HazeState,
+    reduceDynamicBlur: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val rotation by animateFloatAsState(
@@ -2242,15 +2737,17 @@ private fun PosterTopMenu(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(PosterChevronSize)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.28f))
-                .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                .posterGlassCircle(
+                    hazeState = hazeState,
+                    reduceDynamicBlur = reduceDynamicBlur,
+                    active = false,
+                )
                 .clickable(onClick = onToggle),
         ) {
             Icon(
                 imageVector = Icons.Rounded.ExpandLess,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.92f),
+                tint = Color.White.copy(alpha = 0.94f),
                 modifier = Modifier
                     .size(22.dp)
                     .graphicsLayer { rotationZ = rotation },
@@ -2265,17 +2762,39 @@ private fun PosterTopMenu(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.End,
             ) {
-                PosterMenuActionPill(Icons.Rounded.FormatQuote, active = false, onClick = onOpenLyrics)
-                PosterMenuActionPill(Icons.Rounded.QueueMusic, active = false, onClick = onOpenQueue)
-                PosterMenuActionPill(Icons.Rounded.Shuffle, active = shuffleEnabled, onClick = onToggleShuffle)
+                PosterMenuActionPill(
+                    icon = Icons.Rounded.FormatQuote,
+                    active = false,
+                    hazeState = hazeState,
+                    reduceDynamicBlur = reduceDynamicBlur,
+                    onClick = onOpenLyrics,
+                )
+                PosterMenuActionPill(
+                    icon = Icons.Rounded.QueueMusic,
+                    active = false,
+                    hazeState = hazeState,
+                    reduceDynamicBlur = reduceDynamicBlur,
+                    onClick = onOpenQueue,
+                )
+                PosterMenuActionPill(
+                    icon = Icons.Rounded.Shuffle,
+                    active = shuffleEnabled,
+                    hazeState = hazeState,
+                    reduceDynamicBlur = reduceDynamicBlur,
+                    onClick = onToggleShuffle,
+                )
                 PosterMenuActionPill(
                     icon = if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     active = repeatMode != Player.REPEAT_MODE_OFF,
+                    hazeState = hazeState,
+                    reduceDynamicBlur = reduceDynamicBlur,
                     onClick = onCycleRepeat,
                 )
                 PosterMenuActionPill(
                     icon = Icons.Rounded.MoreHoriz,
                     active = false,
+                    hazeState = hazeState,
+                    reduceDynamicBlur = reduceDynamicBlur,
                     onClick = onOpenSongMenu,
                     modifier = Modifier.menuAnchor(),
                 )
@@ -2288,6 +2807,8 @@ private fun PosterTopMenu(
 private fun PosterMenuActionPill(
     icon: ImageVector,
     active: Boolean,
+    hazeState: HazeState,
+    reduceDynamicBlur: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2295,15 +2816,17 @@ private fun PosterMenuActionPill(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(PosterChevronSize)
-            .clip(CircleShape)
-            .background(if (active) Color.White.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.34f))
-            .border(0.75.dp, Color.White.copy(alpha = if (active) 0.35f else 0.14f), CircleShape)
+            .posterGlassCircle(
+                hazeState = hazeState,
+                reduceDynamicBlur = reduceDynamicBlur,
+                active = active,
+            )
             .clickable(onClick = onClick),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White.copy(alpha = if (active) 1f else 0.88f),
+            tint = Color.White.copy(alpha = if (active) 1f else 0.90f),
             modifier = Modifier.size(20.dp),
         )
     }

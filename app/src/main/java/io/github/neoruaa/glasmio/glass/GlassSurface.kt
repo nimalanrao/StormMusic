@@ -885,20 +885,25 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                         completion = completion,
                         darkFraction = darkFraction,
                         glassDiffusion = diffusion,
+                        chromaticAberration = appearance.resolvedChromaticAberration,
+                        refractionStrength = appearance.resolvedRefractionStrength,
+                        blurStrength = appearance.resolvedBlurStrength,
                     )
                 } else {
-                    val baseFrost = if (blurRadius.value.isFinite()) blurRadius.toPx() else geometry.blurRadius * density
+                    val baseFrost = (if (blurRadius.value.isFinite()) blurRadius.toPx() else geometry.blurRadius * density) * appearance.resolvedBlurStrength
                     val frost = if (material == NavigationGlassMaterial.Clear && !blurRadius.value.isFinite()) {
                         clearGlassDiffusionBlurRadius(baseFrost, diffusion)
                     } else baseFrost
+                    val scaledAmount = amount * appearance.resolvedRefractionStrength
+                    val useChromatic = appearance.resolvedChromaticAberration > 0.01f
                     val explicitOptics: io.github.neoruaa.glasmio.glass.render.BackdropEffectScope.() -> Unit = {
                         if (nativeRecipe == null && !preserveBackdropColors) vibrancy()
                         blur(frost)
-                        if (appearance.usesRefraction && height > 0f && amount > 0f) {
+                        if (appearance.usesRefraction && height > 0f && scaledAmount > 0f) {
                             if (contactShape != null && opticalCenter != null) {
-                                navigationContainerLens(contactShape, opticalCenter(), height, amount,
-                                    chromaticAberration = true)
-                            } else lens(height, amount, depthEffect = true, chromaticAberration = true)
+                                navigationContainerLens(contactShape, opticalCenter(), height, scaledAmount,
+                                    chromaticAberration = useChromatic)
+                            } else lens(height, scaledAmount, depthEffect = true, chromaticAberration = useChromatic)
                         }
                     }
                     if (completion != null) nativeControlGlassImpl(isDark, materialPaintAlpha,

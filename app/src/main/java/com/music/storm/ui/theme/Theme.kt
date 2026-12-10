@@ -8,10 +8,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.TextStyle
@@ -21,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.storm.R
+import com.music.storm.data.fonts.StormFontRepository
 import com.music.storm.data.settings.AppFont
 import com.music.storm.data.settings.AppSettings
 import io.github.neoruaa.glasmio.core.GlassAppearance
@@ -28,6 +31,10 @@ import io.github.neoruaa.glasmio.core.GlassDimensions
 import io.github.neoruaa.glasmio.core.GlasmioShapes
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.defaultGlassColors
+import io.github.neoruaa.glasmio.core.normalizeGlassBlurStrength
+import io.github.neoruaa.glasmio.core.normalizeGlassChromaticAberration
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
+import io.github.neoruaa.glasmio.core.normalizeGlassRefractionStrength
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 
@@ -156,13 +163,24 @@ fun StormTheme(
     font: AppFont = AppFont.DEFAULT,
     content: @Composable () -> Unit,
 ) {
+    val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
-    val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
+    val glassDiffusion by AppSettings.glassDiffusion.collectAsStateWithLifecycle()
+    val glassAdaptiveColor by AppSettings.glassAdaptiveColor.collectAsStateWithLifecycle()
+    val glassTintStrength by AppSettings.glassTintStrength.collectAsStateWithLifecycle()
+    val glassChromaticAberration by AppSettings.glassChromaticAberration.collectAsStateWithLifecycle()
+    val glassRefractionStrength by AppSettings.glassRefractionStrength.collectAsStateWithLifecycle()
+    val glassBlurStrength by AppSettings.glassBlurStrength.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    LaunchedEffect(context) { StormFontRepository.init(context) }
+    val customFontFamily by StormFontRepository.activeFontFamily.collectAsStateWithLifecycle()
     val stormColorScheme = if (darkTheme) DarkColors else LightColors
-    val stormTypography = when (font) {
+    val baseTypography = when (font) {
         AppFont.DEFAULT -> StormTypography
         AppFont.LEGACY -> LegacyTypography
+    }
+    val stormTypography = remember(baseTypography, customFontFamily) {
+        if (customFontFamily != null) baseTypography.withFamily(customFontFamily!!) else baseTypography
     }
     val glasmioShapes = remember { GlasmioShapes() }
     val materialShapes = remember(glasmioShapes) {
@@ -174,20 +192,33 @@ fun StormTheme(
             extraLarge = glasmioShapes.extraLarge,
         )
     }
+    val baseGlassColors = defaultGlassColors(
+        isDark = darkTheme,
+        accent = if (darkTheme) Color.White else Color.Black,
+    )
+    val resolvedTintScale = glassTintStrength.coerceIn(
+        AppSettings.MIN_GLASS_TINT_STRENGTH,
+        AppSettings.MAX_GLASS_TINT_STRENGTH,
+    )
+    val tunedContainerAlpha = (baseGlassColors.container.alpha * resolvedTintScale)
+        .coerceIn(0.08f, 0.92f)
+    val glassColors = baseGlassColors.copy(
+        container = baseGlassColors.container.copy(alpha = tunedContainerAlpha),
+    )
     val fallbackBackdrop = remember { emptyBackdrop() }
     GlasmioTheme(
         isDark = darkTheme,
         colorScheme = stormColorScheme,
         typography = stormTypography,
-        colors = defaultGlassColors(
-            isDark = darkTheme,
-            accent = if (darkTheme) Color.White else Color.Black,
-        ),
+        colors = glassColors,
         appearance = GlassAppearance(
-            liquidGlassEnabled = !reduceDynamicBlur && !glassPerformance && !glassUltraSmooth,
+            liquidGlassEnabled = liquidGlass && !reduceDynamicBlur,
             reduceTransparency = reduceDynamicBlur,
-            adaptiveColorScheme = false,
-            glassDiffusion = if (glassUltraSmooth) 0.22f else 0.5f,
+            adaptiveColorScheme = glassAdaptiveColor && liquidGlass && !reduceDynamicBlur,
+            glassDiffusion = normalizeGlassDiffusion(glassDiffusion),
+            chromaticAberration = normalizeGlassChromaticAberration(glassChromaticAberration),
+            refractionStrength = normalizeGlassRefractionStrength(glassRefractionStrength),
+            blurStrength = normalizeGlassBlurStrength(glassBlurStrength),
         ),
         dimensions = GlassDimensions(),
         shapes = glasmioShapes,

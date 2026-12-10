@@ -75,9 +75,22 @@ data class SourceConfig(
     val activeQuality: AddonQualityOption?
         get() = qualityOptions.firstOrNull { it.value == pickedQuality } ?: qualityOptions.firstOrNull()
 
-    /** Output-device gating is disabled: lossless sources are allowed on all outputs, including speakers. */
+    /**
+     * Whether this source requires a lossless-capable audio output (wired/IEM,
+     * USB DAC/headset, HDMI, dock, or high-bitrate Bluetooth such as LDAC,
+     * LHDC, aptX Lossless or SSC UHQ) before it may be used.
+     *
+     * True for any source whose kind serves FLAC/Lossless/Hi-Res unless the
+     * manifest did not set `checkValidLossless` and the listener explicitly
+     * chose a lossy-only quality tier (e.g. `Low · 320 kbps`).
+     */
+    val requiresLosslessOutput: Boolean
+        get() = kind.canServeLossless &&
+            (checkValidLossless || activeQuality?.isExplicitlyLossy != true)
+
+    /** Whether this source is gated off right now because no lossless output is connected. */
     val awaitsLosslessOutput: Boolean
-        get() = false
+        get() = requiresLosslessOutput && !LosslessOutput.capable
 
     /**
      * Whether this is an addon known to be out of date: its manifest doesn't
@@ -222,6 +235,9 @@ object SourceRegistry {
     fun active(): List<MusicSource> {
         val unverified = AddonAuth.standingRefusal() != null
         return enabledConfigs(configs.value)
+            // Skip lossless sources while no lossless-capable output (wired/IEM,
+            // USB DAC, HDMI, dock, or LDAC/LHDC/aptX Lossless/SSC UHQ) is connected.
+            .filterNot { it.awaitsLosslessOutput }
             // Skip addons that ask for auth while this device was just refused
             // verification: back in the walk once the backoff lapses, when the
             // next resolve asks the auth service again.
@@ -257,10 +273,13 @@ object SourceRegistry {
      */
     fun addonsLeftOutOfDownloads(): List<Pair<SourceConfig, DownloadExclusion>> =
         enabledConfigs(configs.value)
-            .filter { it.kind == SourceKind.ADDON }
+            .filter { it.kind.canServeLossless }
             .mapNotNull { config ->
                 when {
-                    !config.allowDownloads -> config to DownloadExclusion.DOWNLOADS_NOT_ALLOWED
+                    config.kind == SourceKind.ADDON && !config.allowDownloads ->
+                        config to DownloadExclusion.DOWNLOADS_NOT_ALLOWED
+                    config.awaitsLosslessOutput ->
+                        config to DownloadExclusion.NEEDS_LOSSLESS_OUTPUT
                     else -> null
                 }
             }
@@ -355,8 +374,9 @@ object SourceRegistry {
         configId: String?,
         ceiling: AudioQuality = AppSettings.effectiveAudioQuality,
     ): Boolean {
-        val kind = configId?.let { config(it)?.kind } ?: return true
-        return ceiling.permits(kind)
+        val cfg = configId?.let(::config) ?: return true
+        if (cfg.awaitsLosslessOutput) return false
+        return ceiling.permits(cfg.kind)
     }
 
     fun instance(configId: String): MusicSource? = instances[configId]

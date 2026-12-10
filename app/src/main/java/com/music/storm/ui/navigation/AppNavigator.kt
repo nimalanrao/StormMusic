@@ -55,6 +55,12 @@ sealed interface AppRoute {
 
     /** The Equalizer's list of preset curves. */
     data object EqualizerPresets : AppRoute
+
+    /** Settings → Appearance → Advanced Liquid Glass live preview & optics tuning. */
+    data object AdvancedLiquidGlass : AppRoute
+
+    /** Settings → Appearance → Storm Font marketplace & custom font manager. */
+    data object StormFonts : AppRoute
 }
 
 /**

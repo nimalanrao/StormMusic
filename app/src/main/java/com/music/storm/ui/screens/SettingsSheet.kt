@@ -12,7 +12,10 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -97,7 +100,9 @@ import androidx.compose.material3.SliderDefaults
 import com.music.storm.data.settings.PosterBackgroundStyle
 import com.music.storm.ui.components.IosSwitch
 import com.music.storm.ui.player.poster.PosterMiniPreview
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -149,10 +154,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
-import com.music.storm.ui.components.PillSegmentedControl
 import com.music.storm.ui.components.isGlassSupported
 import com.music.storm.ui.components.languageDisplayNameRes
 import com.music.storm.ui.components.MessageState
@@ -250,6 +255,10 @@ fun SettingsScreen(
     onOpenSection: (SettingsCategory) -> Unit = {},
     /** Opens a choice with more options than its row can show, as a page. */
     onOpenChoice: (SettingsChoiceKind) -> Unit = {},
+    /** Opens the Advanced Liquid Glass tuning & live preview page. */
+    onOpenAdvancedLiquidGlass: () -> Unit = {},
+    /** Opens the Storm Font marketplace & custom font picker. */
+    onOpenStormFonts: () -> Unit = {},
 ) {
     val context = LocalContext.current
 
@@ -276,8 +285,7 @@ fun SettingsScreen(
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
     val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
-    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
-    val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
+    val glassDiffusion by AppSettings.glassDiffusion.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
     val autoCheckUpdates by AppSettings.autoCheckUpdates.collectAsStateWithLifecycle()
     val preferUniversalUpdate by AppSettings.preferUniversalUpdate.collectAsStateWithLifecycle()
@@ -460,7 +468,8 @@ fun SettingsScreen(
     val version = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "1.0"
+                ?.replace('-', ' ')
+        }.getOrNull() ?: "0.05 Beta"
     }
 
     // Made fresh on every pass rather than remembered: it tallies the rows
@@ -522,7 +531,9 @@ fun SettingsScreen(
                 onQueryChange = { searchQuery = it },
                 onSubmit = {},
                 placeholder = stringResource(R.string.settings_search_hint),
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp),
+                modifier = Modifier
+                    .padding(start = 20.dp, end = 20.dp, bottom = 4.dp)
+                    .clip(ContinuousRoundedRectangle(22.dp)),
             )
 
             SearchableSettingsGroup(search) {
@@ -1217,77 +1228,168 @@ fun SettingsScreen(
                                 currentSong = currentSong,
                             )
                             PlayerTheme.DEFAULT -> {
-                            val previewBg = androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(Color(0xFF1E293B), Color(0xFF0F172A)),
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .width(146.dp)
-                                    .height(208.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(previewBg)
-                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                                    .padding(12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween,
-                            ) {
+                                val previewBg = androidx.compose.ui.graphics.Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFF28204A),
+                                        Color(0xFF1A2540),
+                                        Color(0xFF0E1528),
+                                    ),
+                                )
+                                val cardShape = ContinuousRoundedRectangle(18.dp)
+                                val artShape = ContinuousRoundedRectangle(12.dp)
                                 Box(
                                     modifier = Modifier
-                                        .size(96.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center,
+                                        .width(152.dp)
+                                        .height(228.dp)
+                                        .clip(cardShape)
+                                        .background(previewBg)
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), cardShape),
                                 ) {
-                                    if (currentSong?.thumbnailUrl != null) {
-                                        AsyncImage(
-                                            model = currentSong.thumbnailUrl,
-                                            contentDescription = null,
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = SfIcons.MusicNote,
-                                            contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.9f),
-                                            modifier = Modifier.size(34.dp),
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = currentSong?.title ?: "Midnight City",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = currentSong?.artist ?: "M83",
-                                        color = Color.White.copy(alpha = 0.68f),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(Modifier.height(8.dp))
+                                    // Subtle artwork-derived ambient mesh glow
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(3.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.24f)),
+                                            .fillMaxSize()
+                                            .background(
+                                                androidx.compose.ui.graphics.Brush.radialGradient(
+                                                    colors = listOf(
+                                                        Color(0xFF6366F1).copy(alpha = 0.28f),
+                                                        Color.Transparent,
+                                                    ),
+                                                ),
+                                            ),
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.SpaceBetween,
                                     ) {
+                                        // Grabber handle
                                         Box(
                                             modifier = Modifier
-                                                .fillMaxWidth(0.55f)
-                                                .height(3.dp)
+                                                .width(24.dp)
+                                                .height(2.5.dp)
                                                 .clip(CircleShape)
-                                                .background(Color.White),
+                                                .background(Color.White.copy(alpha = 0.35f)),
                                         )
+                                        // Squircle album cover
+                                        Box(
+                                            modifier = Modifier
+                                                .size(98.dp)
+                                                .clip(artShape)
+                                                .background(Color.White.copy(alpha = 0.14f))
+                                                .border(0.75.dp, Color.White.copy(alpha = 0.18f), artShape),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (currentSong?.thumbnailUrl != null) {
+                                                AsyncImage(
+                                                    model = currentSong.thumbnailUrl,
+                                                    contentDescription = null,
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = SfIcons.MusicNote,
+                                                    contentDescription = null,
+                                                    tint = Color.White.copy(alpha = 0.9f),
+                                                    modifier = Modifier.size(32.dp),
+                                                )
+                                            }
+                                        }
+                                        // Title + artist + two small circular Star / ⋯ discs
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = currentSong?.title ?: "Midnight City",
+                                                    color = Color.White,
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = currentSong?.artist ?: "M83",
+                                                    color = Color.White.copy(alpha = 0.68f),
+                                                    fontSize = 8.5.sp,
+                                                    lineHeight = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.16f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("★", color = Color.White, fontSize = 8.sp, lineHeight = 8.sp)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.16f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("⋯", color = Color.White, fontSize = 9.sp, lineHeight = 9.sp)
+                                            }
+                                        }
+                                        // Thin seek bar + micro timestamps
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(3.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.24f)),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.42f)
+                                                        .height(3.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.White),
+                                                )
+                                            }
+                                            Spacer(Modifier.height(2.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text("0:42", color = Color.White.copy(alpha = 0.55f), fontSize = 6.5.sp, lineHeight = 8.sp)
+                                                Text("3:20", color = Color.White.copy(alpha = 0.55f), fontSize = 6.5.sp, lineHeight = 8.sp)
+                                            }
+                                        }
+                                        // Prev / Play / Next transport glyphs
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("⏮", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, lineHeight = 12.sp)
+                                            Text("▶", color = Color.White, fontSize = 15.sp, lineHeight = 16.sp)
+                                            Text("⏭", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, lineHeight = 12.sp)
+                                        }
+                                        // Bottom lyrics / output / queue micro icons
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceAround,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("❝", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp, lineHeight = 10.sp)
+                                            Text("◉", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp, lineHeight = 10.sp)
+                                            Text("☰", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp, lineHeight = 10.sp)
+                                        }
                                     }
                                 }
-                            }
                             }
                         }
                     }
@@ -1564,6 +1666,15 @@ fun SettingsScreen(
                         onClick = { onOpenChoice(SettingsChoiceKind.FONT) },
                     )
                 }
+                val stormFontTitle = "Storm Font"
+                row(stormFontTitle, "font", "nerd", "custom", "marketplace", "ttf", "otf", "typeface") {
+                    SettingsRow(
+                        icon = SfIcons.Font,
+                        title = stormFontTitle,
+                        subtitle = "Custom fonts & Nerd Fonts marketplace",
+                        onClick = onOpenStormFonts,
+                    )
+                }
             }
 
             SearchableSettingsGroup(search, header = stringResource(R.string.liquid_glass)) {
@@ -1635,25 +1746,21 @@ fun SettingsScreen(
                         onClick = { AppSettings.setLiquidGlass(!liquidGlass) },
                     )
                 }
+                val advancedLiquidGlassTitle = "Advanced Liquid Glass"
+                row(
+                    advancedLiquidGlassTitle,
+                    "glass", "diffusion", "clear", "tinted", "preview", "adaptive", "tint", "optics", "glasmio",
+                ) {
+                    SettingsRow(
+                        icon = SfIcons.Tune,
+                        title = advancedLiquidGlassTitle,
+                        subtitle = "Live preview, diffusion, tint and optics",
+                        value = glassDiffusionLabel(glassDiffusion),
+                        enabled = liquidGlassSupported,
+                        onClick = onOpenAdvancedLiquidGlass,
+                    )
+                }
                 if (liquidGlass && liquidGlassSupported) {
-                    val optimizeGlassTitle = "Optimize Liquid Glass"
-                    row(optimizeGlassTitle, "glass", "performance", "fast", "smooth", "lag", "fps", "frost") {
-                        SettingsSubRow(
-                            title = optimizeGlassTitle,
-                            subtitle = "Use fast frosted blur instead of lens refraction for smoother scrolling",
-                            checked = glassPerformance,
-                            onCheckedChange = AppSettings::setGlassPerformance,
-                        )
-                    }
-                    val ultraSmoothGlassTitle = "Ultra Smooth Glass"
-                    row(ultraSmoothGlassTitle, "glass", "ultra", "smooth", "performance", "fast", "lag", "fps", "lightweight") {
-                        SettingsSubRow(
-                            title = ultraSmoothGlassTitle,
-                            subtitle = "Low-res native transparent blur without refraction for smoother scrolling",
-                            checked = glassUltraSmooth,
-                            onCheckedChange = AppSettings::setGlassUltraSmooth,
-                        )
-                    }
                     val progressiveBlurTitle = stringResource(R.string.progressive_blur)
                     row(progressiveBlurTitle, "blur", "status bar", "top", divided = false) {
                         SettingsSubRow(
@@ -1881,61 +1988,6 @@ fun SettingsScreen(
                 }
             }
         }
-        }
-
-        if (shows(SettingsCategory.PERFORMANCE)) SearchableSettingsGroup(search, header = stringResource(R.string.performance)) {
-            val highPerformanceModeTitle = stringResource(R.string.high_performance_mode)
-            row(highPerformanceModeTitle, "frame rate", "refresh rate", "hz", "battery", "smooth") {
-                SettingsRow(
-                    icon = SfIcons.Performance,
-                    title = highPerformanceModeTitle,
-                    subtitle = if (highPerformanceMode) {
-                        stringResource(R.string.high_performance_active, selectedPerformanceRefreshRate)
-                    } else {
-                        stringResource(R.string.high_performance_subtitle)
-                    },
-                    trailing = {
-                        IosSwitch(
-                            checked = highPerformanceMode,
-                            onCheckedChange = { enabled ->
-                                if (enabled) {
-                                    showPerformanceWarning = true
-                                } else {
-                                    AppSettings.setHighPerformanceMode(false)
-                                }
-                            },
-                        )
-                    },
-                    onClick = {
-                        if (highPerformanceMode) {
-                            AppSettings.setHighPerformanceMode(false)
-                        } else {
-                            showPerformanceWarning = true
-                        }
-                    },
-                )
-            }
-            if (highPerformanceMode) {
-                val refreshRateTitle = stringResource(R.string.refresh_rate)
-                row(refreshRateTitle, "hz", "frame rate") {
-                    SettingsRow(
-                        icon = SfIcons.FrameRate,
-                        title = refreshRateTitle,
-                    )
-                    SegmentedControl(
-                        options = supportedRefreshRates.map { "$it Hz" },
-                        selectedIndex = supportedRefreshRates.indexOf(selectedPerformanceRefreshRate),
-                        onSelect = { index ->
-                            AppSettings.setPerformanceRefreshRate(supportedRefreshRates[index])
-                        },
-                        modifier = Modifier.padding(
-                            start = TEXT_INSET,
-                            end = ROW_INSET,
-                            bottom = 14.dp,
-                        ),
-                    )
-                }
-            }
         }
 
         if (shows(SettingsCategory.LOCAL_MUSIC)) SearchableSettingsGroup(search, header = stringResource(R.string.local_music)) {
@@ -2216,21 +2268,6 @@ fun SettingsScreen(
                     onClick = { AppSettings.setShowListenTogetherButton(!listenTogetherButton) },
                 )
             }
-            val hideStatusBarTitle = stringResource(R.string.hide_status_bar_in_player)
-            row(hideStatusBarTitle, "status bar", "immersive", "fullscreen", "player") {
-                SettingsRow(
-                    icon = SfIcons.WebAssetOff,
-                    title = hideStatusBarTitle,
-                    subtitle = stringResource(R.string.hide_status_bar_in_player_subtitle),
-                    trailing = {
-                        IosSwitch(
-                            checked = hideStatusBarInPlayer,
-                            onCheckedChange = AppSettings::setHideStatusBarInPlayer,
-                        )
-                    },
-                    onClick = { AppSettings.setHideStatusBarInPlayer(!hideStatusBarInPlayer) },
-                )
-            }
             val showQueueHistoryTitle = stringResource(R.string.show_queue_history)
             row(showQueueHistoryTitle, "player", "queue", "history", "previously played") {
                 SettingsRow(
@@ -2413,7 +2450,7 @@ fun SettingsScreen(
             }
         }
 
-        if (shows(SettingsCategory.ABOUT) || section == null) SearchableSettingsGroup(search, header = "Software Updates") {
+        if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = "Software Updates") {
             row("Check for Updates", "update", "github", "upgrade", "version", "beta", "auto", "universal") {
                 val updateSubtitle = when {
                     checkingForUpdates -> "Checking GitHub Releases…"
@@ -2450,7 +2487,7 @@ fun SettingsScreen(
         }
 
         if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = stringResource(R.string.about)) {
-            row("Version", "beta", "storm", "0.04", version) {
+            row("Version", "beta", "storm", "0.05", version) {
                 SettingsRow(
                     icon = SfIcons.MusicNote,
                     title = "Version",
@@ -3430,7 +3467,13 @@ internal fun SettingsGroup(
             .fillMaxWidth()
             .padding(horizontal = GROUP_INSET)
             .clip(GroupShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = 360f,
+                ),
+            ),
     ) {
         content()
     }
@@ -3766,8 +3809,9 @@ internal fun DestructiveRow(
 }
 
 /**
- * Sliding pill selector, for the handful of settings with two or three states —
- * and the Search tab's source switcher. See [PillSegmentedControl].
+ * iOS 27 Glasmio Liquid Glass segmented control, with sliding refractive lens
+ * indicator, elastic press lift, velocity stretch, and full single-line fit
+ * for 4+ segment bars.
  */
 @Composable
 internal fun SegmentedControl(
@@ -3778,7 +3822,46 @@ internal fun SegmentedControl(
     enabled: Boolean = true,
     disabled: Set<Int> = emptySet(),
 ) {
-    PillSegmentedControl(options, selectedIndex, onSelect, modifier, enabled, disabled)
+    if (options.isEmpty()) return
+    val haptics = LocalHapticFeedback.current
+    val glassColors = LocalGlassColors.current
+    val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
+    val cellBackdrop = rememberCanvasBackdrop { drawRect(surfaceColor) }
+    val items = remember(options) { options.mapIndexed { index, label -> index to label } }
+    val compact = options.size >= 4
+    GlasmioSegmentedControl(
+        items = items,
+        selected = selectedIndex.takeIf { it in options.indices },
+        onSelected = { index ->
+            if (index != selectedIndex && index !in disabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelect(index)
+            }
+        },
+        modifier = modifier.fillMaxWidth(),
+        backdrop = cellBackdrop,
+        height = 38.dp,
+        enabled = enabled,
+        disabledIndices = disabled,
+        itemContent = { index, isSelected ->
+            val label = options.getOrElse(index) { "" }
+            val fontSize = if (compact) 11.5.sp else 13.sp
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = fontSize,
+                    lineHeight = (fontSize.value + 3f).sp,
+                    letterSpacing = if (compact) (-0.25).sp else 0.sp,
+                ),
+                color = if (isSelected) glassColors.content else glassColors.content.copy(alpha = 0.72f),
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp),
+            )
+        },
+    )
 }
 
 // ---- Pages ------------------------------------------------------------------
@@ -3793,7 +3876,6 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
     PLAYBACK(R.string.playback),
     CONTENT_PREFERENCES(R.string.content_preferences),
     APPEARANCE(R.string.appearance),
-    PERFORMANCE(R.string.performance),
     LOCAL_MUSIC(R.string.local_music),
     STORAGE(R.string.storage),
     YOUR_DATA(R.string.your_data),
@@ -3808,7 +3890,6 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
             PLAYBACK -> SfIcons.PlayCircle
             CONTENT_PREFERENCES -> SfIcons.Video
             APPEARANCE -> SfIcons.Appearance
-            PERFORMANCE -> SfIcons.Performance
             LOCAL_MUSIC -> SfIcons.LibraryMusic
             STORAGE -> SfIcons.Storage
             YOUR_DATA -> SfIcons.YourData

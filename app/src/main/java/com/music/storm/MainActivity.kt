@@ -388,6 +388,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.layout.onSizeChanged
 import com.music.storm.ui.player.LocalPlayerDock
 import com.music.storm.ui.player.PlayerDock
+import com.music.storm.ui.screens.AdvancedLiquidGlassScreen
+import com.music.storm.ui.screens.StormFontScreen
 import com.music.storm.ui.screens.DetailScreen
 import com.music.storm.ui.screens.sortedForDetail
 import com.music.storm.ui.screens.ExploreScreen
@@ -469,6 +471,24 @@ class MainActivity : AppCompatActivity() {
     private var introRequested = false
     private var introPlays = false
 
+    private fun applyImmersiveSystemBars(immersive: Boolean) {
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        if (immersive) {
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveSystemBars(true)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().handOffToLaunchIntro { introPlays }
         super.onCreate(savedInstanceState)
@@ -476,7 +496,33 @@ class MainActivity : AppCompatActivity() {
             android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
         )
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = androidx.activity.SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+        )
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        applyImmersiveSystemBars(true)
         introRequested = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN
         if (introRequested) LaunchGate.begin() else LaunchGate.skip()
         // Before the composition, so a cold launch from a widget's artwork has
@@ -3270,9 +3316,33 @@ private fun StormApp(
                         val initialSettings = (initial as? AppDestination.Route)?.entry?.route.isSettingsHierarchy()
                         val targetSettings = (target as? AppDestination.Route)?.entry?.route.isSettingsHierarchy()
                         val involvesSettings = initialSettings || targetSettings
-                        settingsBlurHolder[0] = involvesSettings
+                        settingsBlurHolder[0] = involvesSettings || (tabSwap && !reducePlayerMotion)
                         when {
-                            tabSwap || libraryShowAllSwap -> EnterTransition.None togetherWith ExitTransition.None
+                            libraryShowAllSwap -> EnterTransition.None togetherWith ExitTransition.None
+                            tabSwap && !reducePlayerMotion -> {
+                                val forward = ((target as? AppDestination.Tab)?.index ?: 0) >=
+                                    ((initial as? AppDestination.Tab)?.index ?: 0)
+                                if (forward) {
+                                    (slideInHorizontally(
+                                        animationSpec = tween(250, easing = FastOutSlowInEasing),
+                                        initialOffsetX = { (it * 0.18f).toInt() },
+                                    ) + fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                        (slideOutHorizontally(
+                                            animationSpec = tween(250, easing = FastOutSlowInEasing),
+                                            targetOffsetX = { -(it * 0.10f).toInt() },
+                                        ) + fadeOut(tween(190, easing = FastOutSlowInEasing)))
+                                } else {
+                                    (slideInHorizontally(
+                                        animationSpec = tween(250, easing = FastOutSlowInEasing),
+                                        initialOffsetX = { -(it * 0.18f).toInt() },
+                                    ) + fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                        (slideOutHorizontally(
+                                            animationSpec = tween(250, easing = FastOutSlowInEasing),
+                                            targetOffsetX = { (it * 0.10f).toInt() },
+                                        ) + fadeOut(tween(190, easing = FastOutSlowInEasing)))
+                                }
+                            }
+                            tabSwap -> EnterTransition.None togetherWith ExitTransition.None
                             involvesSettings && !reducePlayerMotion -> {
                                 val opening = when {
                                     !initialSettings && targetSettings -> true
@@ -3529,6 +3599,14 @@ private fun StormApp(
                                 onChosen = { navigator.pop() },
                                 contentPadding = listPadding,
                             )
+                        } else if (pageRoute == AppRoute.AdvancedLiquidGlass) {
+                            AdvancedLiquidGlassScreen(
+                                contentPadding = listPadding,
+                            )
+                        } else if (pageRoute == AppRoute.StormFonts) {
+                            StormFontScreen(
+                                contentPadding = listPadding,
+                            )
                         } else if (pageRoute is AppRoute.SettingsChoice) {
                             SettingsChoicePage(
                                 choice = pageRoute.choice,
@@ -3563,6 +3641,8 @@ private fun StormApp(
                                 onLyricsSources = { showLyricsSources = true },
                                 onTranslationLanguage = { showTranslationLanguage = true },
                                 onSources = { navigator.push(AppRoute.Sources) },
+                                onOpenAdvancedLiquidGlass = { navigator.push(AppRoute.AdvancedLiquidGlass) },
+                                onOpenStormFonts = { navigator.push(AppRoute.StormFonts) },
                                 onListenTogether = { navigator.push(AppRoute.ListenTogether) },
                                 onWearOs = { navigator.push(AppRoute.WearOs) },
                                 onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
@@ -4293,6 +4373,8 @@ private fun StormApp(
                         is AppRoute.SettingsSection -> stringResource(route.category.title)
                         is AppRoute.SettingsChoice -> stringResource(route.choice.title)
                         AppRoute.EqualizerPresets -> stringResource(R.string.equalizer_preset)
+                        AppRoute.AdvancedLiquidGlass -> "Advanced Liquid Glass"
+                        AppRoute.StormFonts -> "Storm Font"
                         AppRoute.Replay -> stringResource(R.string.replay)
                         null -> when {
                             detail != null && detailActiveShelf != null -> detailActiveShelf?.title.orEmpty()
@@ -6539,6 +6621,8 @@ private fun AppRoute?.isSettingsHierarchy(): Boolean = when (this) {
     AppRoute.WearOs,
     AppRoute.Equalizer,
     AppRoute.EqualizerPresets,
+    AppRoute.AdvancedLiquidGlass,
+    AppRoute.StormFonts,
     AppRoute.DriveBackup,
     AppRoute.DriveDevices,
     AppRoute.Discord,

@@ -164,6 +164,29 @@ data class AddonSettingOption(
 data class AddonQualityOption(
     val value: String,
     val label: String,
+) {
+    /**
+     * Whether this quality pick explicitly selects a lossy-only tier (such as
+     * `Low · 320 kbps`, `128`, `MP3`, `AAC`, `Normal`). Anything claiming
+     * lossless, hi-res, FLAC, spatial/Atmos, Auto/Best/Max, or left ambiguous
+     * is treated as potentially lossless so it stays gated on a lossless output.
+     */
+    val isExplicitlyLossy: Boolean
+        get() {
+            val text = "$value $label"
+            if (LOSSLESS_QUALITY_OPTION_HINT.containsMatchIn(text)) return false
+            return LOSSY_QUALITY_OPTION_HINT.containsMatchIn(text)
+        }
+}
+
+private val LOSSLESS_QUALITY_OPTION_HINT = Regex(
+    """lossless|hi[-_ ]?res|flac|alac|aiff|atmos|spatial|dolby|(?:16|24|32)[-_ ]?bit|(?<![a-z])(?:wav|pcm|cd|master|mqa)(?![a-z])""",
+    RegexOption.IGNORE_CASE,
+)
+
+private val LOSSY_QUALITY_OPTION_HINT = Regex(
+    """(?<![a-z])(?:mp3|aac|m4a|opus|ogg|vorbis|lossy|compressed|low|normal|standard|medium|med|lite|eco|saver)(?![a-z])|data[-_ ]?saver|(?<!\d)(?:64|96|128|160|192|256|320)(?!\d|\s*k?hz)(?:\s*kbps|\s*k(?![a-z]))?""",
+    RegexOption.IGNORE_CASE,
 )
 
 // ── Search ───────────────────────────────────────────────────────────────

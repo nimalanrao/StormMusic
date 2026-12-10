@@ -45,14 +45,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -393,6 +396,9 @@ private fun ArtworkPageBackButton(
     }
 }
 
+/** True when [ArtworkPageActions] itself is blur-fading the single circular account pill. */
+private val LocalTopBarActionsMorphing = staticCompositionLocalOf { false }
+
 /** One shared pill for every action at the right of a floating top bar. */
 @Composable
 private fun ArtworkPageActions(
@@ -400,8 +406,42 @@ private fun ArtworkPageActions(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val actionsBounds = remember { mutableStateOf<Rect?>(null) }
+    val morphWholePill = AccountAvatarAnchor.morphing && actionsBounds.value?.let { b ->
+        val anchor = AccountAvatarAnchor.bounds
+        val isSingleCircle = b.height > 0f && b.width <= b.height * 1.35f
+        isSingleCircle && anchor != null &&
+            kotlin.math.abs(b.center.x - anchor.center.x) < 72f &&
+            kotlin.math.abs(b.center.y - anchor.center.y) < 72f
+    } == true
+
     ActionsRow(
         modifier = modifier
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached && !AccountAvatarAnchor.morphing) {
+                    actionsBounds.value = coords.boundsInWindow()
+                }
+            }
+            .graphicsLayer {
+                if (morphWholePill) {
+                    val vis = (1f - AccountAvatarAnchor.morphProgress).coerceIn(0f, 1f)
+                    alpha = vis
+                    val s = androidx.compose.ui.util.lerp(0.68f, 1f, vis)
+                    scaleX = s
+                    scaleY = s
+                    val blurPx = (1f - vis) * 11.dp.toPx()
+                    renderEffect = if (vis > 0.01f && blurPx > 0.5f) {
+                        safeBlurRenderEffect(blurPx)
+                    } else {
+                        null
+                    }
+                } else {
+                    alpha = 1f
+                    scaleX = 1f
+                    scaleY = 1f
+                    renderEffect = null
+                }
+            }
             .then(artworkPageSurface(shape = CircleShape, hazeState = hazeState))
             // Keep the right edge fixed while a new action opens room to its
             // left. The surface itself therefore grows instead of jumping to
@@ -420,7 +460,10 @@ private fun ArtworkPageActions(
     ) {
         // Apple's pill is as tall as its back button, 44pt, where the actions'
         // own 48dp touch targets stood it 4dp taller than the circle beside it.
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides TOP_CONTROL_SIZE) {
+        CompositionLocalProvider(
+            LocalMinimumInteractiveComponentSize provides TOP_CONTROL_SIZE,
+            LocalTopBarActionsMorphing provides morphWholePill,
+        ) {
             content()
         }
     }
@@ -549,6 +592,7 @@ fun TopBarAccountButton(
 ) {
     val translation = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val handledByParent = LocalTopBarActionsMorphing.current
     // Wrapped in an IconButton so it keeps the touch target, the ripple and the
     // spacing every other action in this bar has.
     IconButton(
@@ -561,7 +605,7 @@ fun TopBarAccountButton(
             }
             .graphicsLayer {
                 translationY = translation.value
-                if (AccountAvatarAnchor.morphing) {
+                if (AccountAvatarAnchor.morphing && !handledByParent) {
                     val vis = (1f - AccountAvatarAnchor.morphProgress).coerceIn(0f, 1f)
                     alpha = vis
                     val s = androidx.compose.ui.util.lerp(0.68f, 1f, vis)

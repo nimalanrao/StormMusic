@@ -18,9 +18,21 @@ import androidx.compose.ui.text.font.FontFamily
 fun supportsLiquidGlassShaders(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
 const val DefaultGlassDiffusion: Float = 0.5f
+const val DefaultGlassChromaticAberration: Float = 1f
+const val DefaultGlassRefractionStrength: Float = 1f
+const val DefaultGlassBlurStrength: Float = 1f
 
 fun normalizeGlassDiffusion(value: Float): Float =
     value.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: DefaultGlassDiffusion
+
+fun normalizeGlassChromaticAberration(value: Float): Float =
+    value.takeIf { it.isFinite() }?.coerceIn(0f, 2f) ?: DefaultGlassChromaticAberration
+
+fun normalizeGlassRefractionStrength(value: Float): Float =
+    value.takeIf { it.isFinite() }?.coerceIn(0f, 1.8f) ?: DefaultGlassRefractionStrength
+
+fun normalizeGlassBlurStrength(value: Float): Float =
+    value.takeIf { it.isFinite() }?.coerceIn(0.25f, 1.8f) ?: DefaultGlassBlurStrength
 
 @Immutable
 data class GlassAppearance(
@@ -30,6 +42,12 @@ data class GlassAppearance(
     val adaptiveColorScheme: Boolean = false,
     /** Normalized Clear-to-Tinted diffusion amount in 0f..1f (0.5f = native default). */
     val glassDiffusion: Float = DefaultGlassDiffusion,
+    /** Chromatic aberration / dispersion multiplier in 0f..2f (1f = stock Glasmio). */
+    val chromaticAberration: Float = DefaultGlassChromaticAberration,
+    /** Lens refraction displacement multiplier in 0f..1.8f (1f = stock Glasmio). */
+    val refractionStrength: Float = DefaultGlassRefractionStrength,
+    /** Glass frost/blur radius multiplier in 0.25f..1.8f (1f = stock Glasmio). */
+    val blurStrength: Float = DefaultGlassBlurStrength,
 ) {
     val usesRefraction: Boolean
         get() = liquidGlassEnabled && !reduceTransparency && supportsLiquidGlassShaders()
@@ -39,6 +57,15 @@ data class GlassAppearance(
 
     val resolvedGlassDiffusion: Float
         get() = normalizeGlassDiffusion(glassDiffusion)
+
+    val resolvedChromaticAberration: Float
+        get() = normalizeGlassChromaticAberration(chromaticAberration)
+
+    val resolvedRefractionStrength: Float
+        get() = normalizeGlassRefractionStrength(refractionStrength)
+
+    val resolvedBlurStrength: Float
+        get() = normalizeGlassBlurStrength(blurStrength)
 }
 
 val LocalGlassAppearance = staticCompositionLocalOf { GlassAppearance() }

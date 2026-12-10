@@ -19,6 +19,14 @@ import com.music.storm.playback.AutoMixVisualFeed
 import com.music.storm.playback.EqLayout
 import com.music.storm.playback.EqualizerPreset
 import com.music.storm.ui.player.AutoMixArtworkPreferences
+import io.github.neoruaa.glasmio.core.DefaultGlassBlurStrength
+import io.github.neoruaa.glasmio.core.DefaultGlassChromaticAberration
+import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
+import io.github.neoruaa.glasmio.core.DefaultGlassRefractionStrength
+import io.github.neoruaa.glasmio.core.normalizeGlassBlurStrength
+import io.github.neoruaa.glasmio.core.normalizeGlassChromaticAberration
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
+import io.github.neoruaa.glasmio.core.normalizeGlassRefractionStrength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -461,9 +469,9 @@ object AppSettings {
 
     /**
      * The "Best Part" button on the player's artwork, which skips to the part of
-     * the song listeners replay most. On unless turned off.
+     * the song listeners replay most. Off by default.
      */
-    val showBestPart = MutableStateFlow(true)
+    val showBestPart = MutableStateFlow(false)
 
     /** Show the output / Listen Together pill under the player's transport. */
     val showListenTogetherButton = MutableStateFlow(false)
@@ -517,10 +525,10 @@ object AppSettings {
     val hideRecents = MutableStateFlow(false)
 
     /** Music videos come off the Home feed, along with any shelf left with nothing else on it. */
-    val hideHomeVideos = MutableStateFlow(false)
+    val hideHomeVideos = MutableStateFlow(true)
 
     /** Home's Top Picks for You shelf. */
-    val hideTopPicks = MutableStateFlow(false)
+    val hideTopPicks = MutableStateFlow(true)
 
     /** Home's Find Your Mood shelf. Explore's moods are a page the listener opened, so they stay. */
     val hideHomeMoods = MutableStateFlow(false)
@@ -563,6 +571,24 @@ object AppSettings {
      * Reduce dynamic blur overrides it.
      */
     val progressiveBlur = MutableStateFlow(true)
+
+    /** Clear-to-Tinted Liquid Glass optical diffusion (0f = Clear, 0.5f = Default, 1f = Tinted). */
+    val glassDiffusion = MutableStateFlow(DefaultGlassDiffusion)
+
+    /** Dynamically shifts glass surfaces between light and dark polarity from sampled backdrop luminance. */
+    val glassAdaptiveColor = MutableStateFlow(false)
+
+    /** Multiplier applied to Liquid Glass container tint opacity (0.3f..1.6f, default 1.0f). */
+    val glassTintStrength = MutableStateFlow(DEFAULT_GLASS_TINT_STRENGTH)
+
+    /** Chromatic aberration / dispersion multiplier (0f..2f, default 1f). */
+    val glassChromaticAberration = MutableStateFlow(DefaultGlassChromaticAberration)
+
+    /** Lens refraction displacement multiplier (0f..1.8f, default 1f). */
+    val glassRefractionStrength = MutableStateFlow(DefaultGlassRefractionStrength)
+
+    /** Glass frost/blur radius multiplier (0.25f..1.8f, default 1f). */
+    val glassBlurStrength = MutableStateFlow(DefaultGlassBlurStrength)
 
     /** Automatically checks GitHub Releases for newer builds on app launch. */
     val autoCheckUpdates = MutableStateFlow(true)
@@ -1125,7 +1151,7 @@ object AppSettings {
         shuffleEnabled.value = prefs.getBoolean(KEY_SHUFFLE_ENABLED, false)
         repeatMode.value = prefs.getInt(KEY_REPEAT_MODE, Player.REPEAT_MODE_OFF)
         showNerdStats.value = prefs.getBoolean(KEY_NERD_STATS, false)
-        showBestPart.value = prefs.getBoolean(KEY_BEST_PART, true)
+        showBestPart.value = prefs.getBoolean(KEY_BEST_PART, false)
         showListenTogetherButton.value = prefs.getBoolean(KEY_LISTEN_TOGETHER_BUTTON, false)
         reduceAnimation.value = prefs.getBoolean(KEY_REDUCE_ANIMATION, false)
         onboardingComplete.value = prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false)
@@ -1144,8 +1170,8 @@ object AppSettings {
         dontRepeatSuggestions.value = prefs.getBoolean(KEY_DONT_REPEAT_SUGGESTIONS, false)
         preferMusicOnly.value = prefs.getBoolean(KEY_PREFER_MUSIC_ONLY, false)
         hideRecents.value = prefs.getBoolean(KEY_HIDE_RECENTS, false)
-        hideHomeVideos.value = prefs.getBoolean(KEY_HIDE_HOME_VIDEOS, false)
-        hideTopPicks.value = prefs.getBoolean(KEY_HIDE_TOP_PICKS, false)
+        hideHomeVideos.value = prefs.getBoolean(KEY_HIDE_HOME_VIDEOS, true)
+        hideTopPicks.value = prefs.getBoolean(KEY_HIDE_TOP_PICKS, true)
         hideHomeMoods.value = prefs.getBoolean(KEY_HIDE_HOME_MOODS, false)
         squareVideoThumbnails.value = prefs.getBoolean(KEY_SQUARE_VIDEO_THUMBNAILS, false)
         VideoThumbnails.square = squareVideoThumbnails.value
@@ -1156,6 +1182,21 @@ object AppSettings {
         glassPerformance.value = prefs.getBoolean(KEY_GLASS_PERFORMANCE, false)
         glassUltraSmooth.value = prefs.getBoolean(KEY_GLASS_ULTRA_SMOOTH, false)
         progressiveBlur.value = prefs.getBoolean(KEY_PROGRESSIVE_BLUR, true)
+        glassDiffusion.value = normalizeGlassDiffusion(
+            prefs.getFloat(KEY_GLASS_DIFFUSION, DefaultGlassDiffusion),
+        )
+        glassAdaptiveColor.value = prefs.getBoolean(KEY_GLASS_ADAPTIVE_COLOR, false)
+        glassTintStrength.value = prefs.getFloat(KEY_GLASS_TINT_STRENGTH, DEFAULT_GLASS_TINT_STRENGTH)
+            .coerceIn(MIN_GLASS_TINT_STRENGTH, MAX_GLASS_TINT_STRENGTH)
+        glassChromaticAberration.value = normalizeGlassChromaticAberration(
+            prefs.getFloat(KEY_GLASS_CHROMATIC_ABERRATION, DefaultGlassChromaticAberration),
+        )
+        glassRefractionStrength.value = normalizeGlassRefractionStrength(
+            prefs.getFloat(KEY_GLASS_REFRACTION_STRENGTH, DefaultGlassRefractionStrength),
+        )
+        glassBlurStrength.value = normalizeGlassBlurStrength(
+            prefs.getFloat(KEY_GLASS_BLUR_STRENGTH, DefaultGlassBlurStrength),
+        )
         autoCheckUpdates.value = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
         preferUniversalUpdate.value = prefs.getBoolean(KEY_PREFER_UNIVERSAL_UPDATE, true)
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)
@@ -1705,6 +1746,58 @@ object AppSettings {
     fun setProgressiveBlur(value: Boolean) {
         progressiveBlur.value = value
         prefs.edit().putBoolean(KEY_PROGRESSIVE_BLUR, value).apply()
+    }
+
+    fun setGlassDiffusion(value: Float) {
+        val normalized = normalizeGlassDiffusion(value)
+        glassDiffusion.value = normalized
+        prefs.edit().putFloat(KEY_GLASS_DIFFUSION, normalized).apply()
+    }
+
+    fun setGlassAdaptiveColor(value: Boolean) {
+        glassAdaptiveColor.value = value
+        prefs.edit().putBoolean(KEY_GLASS_ADAPTIVE_COLOR, value).apply()
+    }
+
+    fun setGlassTintStrength(value: Float) {
+        val clamped = value.takeIf { it.isFinite() }
+            ?.coerceIn(MIN_GLASS_TINT_STRENGTH, MAX_GLASS_TINT_STRENGTH)
+            ?: DEFAULT_GLASS_TINT_STRENGTH
+        glassTintStrength.value = clamped
+        prefs.edit().putFloat(KEY_GLASS_TINT_STRENGTH, clamped).apply()
+    }
+
+    fun setGlassChromaticAberration(value: Float) {
+        val normalized = normalizeGlassChromaticAberration(value)
+        glassChromaticAberration.value = normalized
+        prefs.edit().putFloat(KEY_GLASS_CHROMATIC_ABERRATION, normalized).apply()
+    }
+
+    fun setGlassRefractionStrength(value: Float) {
+        val normalized = normalizeGlassRefractionStrength(value)
+        glassRefractionStrength.value = normalized
+        prefs.edit().putFloat(KEY_GLASS_REFRACTION_STRENGTH, normalized).apply()
+    }
+
+    fun setGlassBlurStrength(value: Float) {
+        val normalized = normalizeGlassBlurStrength(value)
+        glassBlurStrength.value = normalized
+        prefs.edit().putFloat(KEY_GLASS_BLUR_STRENGTH, normalized).apply()
+    }
+
+    fun resetAdvancedLiquidGlass() {
+        setLiquidGlass(true)
+        setGlassDiffusion(DefaultGlassDiffusion)
+        setGlassAdaptiveColor(false)
+        setGlassTintStrength(DEFAULT_GLASS_TINT_STRENGTH)
+        setGlassChromaticAberration(DefaultGlassChromaticAberration)
+        setGlassRefractionStrength(DefaultGlassRefractionStrength)
+        setGlassBlurStrength(DefaultGlassBlurStrength)
+        setGlassPerformance(false)
+        setGlassUltraSmooth(false)
+        setProgressiveBlur(true)
+        setReduceDynamicBlur(false)
+        setDisableBlendEffects(false)
     }
 
     fun setAutoCheckUpdates(value: Boolean) {
@@ -2477,6 +2570,16 @@ object AppSettings {
     const val MIN_UPGRADE_LENGTH_SLACK_SECONDS = 0
     const val MAX_UPGRADE_LENGTH_SLACK_SECONDS = 10
 
+    const val DEFAULT_GLASS_TINT_STRENGTH = 1.0f
+    const val MIN_GLASS_TINT_STRENGTH = 0.3f
+    const val MAX_GLASS_TINT_STRENGTH = 1.6f
+    const val MIN_GLASS_CHROMATIC_ABERRATION = 0f
+    const val MAX_GLASS_CHROMATIC_ABERRATION = 2f
+    const val MIN_GLASS_REFRACTION_STRENGTH = 0f
+    const val MAX_GLASS_REFRACTION_STRENGTH = 1.8f
+    const val MIN_GLASS_BLUR_STRENGTH = 0.25f
+    const val MAX_GLASS_BLUR_STRENGTH = 1.8f
+
     private const val DEFAULT_PERFORMANCE_REFRESH_RATE = 120
 
     private fun normalizePerformanceRefreshRate(value: Int): Int =
@@ -2555,6 +2658,12 @@ object AppSettings {
     private const val KEY_GLASS_PERFORMANCE = "glass_performance"
     private const val KEY_GLASS_ULTRA_SMOOTH = "glass_ultra_smooth"
     private const val KEY_PROGRESSIVE_BLUR = "progressive_blur"
+    private const val KEY_GLASS_DIFFUSION = "glass_diffusion"
+    private const val KEY_GLASS_ADAPTIVE_COLOR = "glass_adaptive_color"
+    private const val KEY_GLASS_TINT_STRENGTH = "glass_tint_strength"
+    private const val KEY_GLASS_CHROMATIC_ABERRATION = "glass_chromatic_aberration"
+    private const val KEY_GLASS_REFRACTION_STRENGTH = "glass_refraction_strength"
+    private const val KEY_GLASS_BLUR_STRENGTH = "glass_blur_strength"
     private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     private const val KEY_PREFER_UNIVERSAL_UPDATE = "prefer_universal_update"
     private const val KEY_LYRICS_BLUR = "lyrics_blur"

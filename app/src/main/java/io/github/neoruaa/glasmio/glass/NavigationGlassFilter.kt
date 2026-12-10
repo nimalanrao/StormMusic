@@ -10,11 +10,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import io.github.neoruaa.glasmio.core.DefaultGlassBlurStrength
+import io.github.neoruaa.glasmio.core.DefaultGlassChromaticAberration
 import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
+import io.github.neoruaa.glasmio.core.DefaultGlassRefractionStrength
+import io.github.neoruaa.glasmio.core.normalizeGlassBlurStrength
+import io.github.neoruaa.glasmio.core.normalizeGlassChromaticAberration
 import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
+import io.github.neoruaa.glasmio.core.normalizeGlassRefractionStrength
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
-import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
-import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScopeImpl
 import io.github.neoruaa.glasmio.glass.render.asAndroidRuntimeShader
 import io.github.neoruaa.glasmio.glass.render.cachedResource
@@ -115,9 +119,17 @@ internal fun BackdropEffectScope.nativeNavigationGlassFilter(
     completion: NativeGlassCompletion? = null,
     darkFraction: Float = if (isDark) 1f else 0f,
     glassDiffusion: Float = DefaultGlassDiffusion,
+    chromaticAberration: Float = DefaultGlassChromaticAberration,
+    refractionStrength: Float = DefaultGlassRefractionStrength,
+    blurStrength: Float = DefaultGlassBlurStrength,
 ) {
     val diffusion = normalizeGlassDiffusion(glassDiffusion)
-    val baseRadius = blurRadius.takeIf { it.isFinite() && it > 0f } ?: 0f
+    val blurScale = normalizeGlassBlurStrength(blurStrength)
+    val refractionScale = normalizeGlassRefractionStrength(refractionStrength)
+    val chromaticScale = if (refractionEnabled) {
+        (normalizeGlassChromaticAberration(chromaticAberration) - 1f).coerceAtLeast(0f) * 0.35f
+    } else 0f
+    val baseRadius = (blurRadius.takeIf { it.isFinite() && it > 0f } ?: 0f) * blurScale
     val radius = if (clear) clearGlassDiffusionBlurRadius(baseRadius, diffusion) else baseRadius
     if (!isRuntimeShaderSupported()) {
         if (!clear) vibrancy()
@@ -125,23 +137,24 @@ internal fun BackdropEffectScope.nativeNavigationGlassFilter(
         return
     }
     val source = renderEffect?.asAndroidRenderEffect()
-    val fillRadius = if (clear) clearGlassDiffusionFillRadius(density, diffusion)
+    val fillRadius = if (clear) clearGlassDiffusionFillRadius(density, diffusion) * blurScale
     else if (radius <= 0f) 0f else radius * (8f / 5f)
     val fillOpacity = fillFraction.coerceIn(0f, 1f)
     val fillWeights = if (clear) clearGlassDiffusionFillWeights(fillOpacity, diffusion)
     else regularGlassDiffusionFillWeights(darkFraction.coerceIn(0f, 1f), fillOpacity, diffusion)
-    val outerOpacity = if (clear || !refractionEnabled) 0f else .6f * outerOpacityMultiplier.coerceIn(0f, 1f)
+    val outerOpacity = if (clear || !refractionEnabled || refractionScale <= 0f) 0f else .6f * outerOpacityMultiplier.coerceIn(0f, 1f)
     val maximumLod = nativeNavigationGlassLod(max(radius, fillRadius))
     if (sourceSize == null) {
         // The outermost compute tap reaches four previous-level texels, with a
         // half-texel bilinear footprint. Keep the complete recursively sampled source.
         val mipSupport = navigationGlassMipSupport(maximumLod)
-        padding = max(padding, mipSupport + if (outerOpacity > 0f) profile.outerAmount * density else 0f)
+        padding = max(padding, mipSupport + if (outerOpacity > 0f) profile.outerAmount * refractionScale * density else 0f)
     }
     val texture = sourceSize ?: Size(size.width + padding * 2f, size.height + padding * 2f)
     val pyramid = cachedResource("Glasmio.NativeMip.Pyramid") { NativeGlassMipPyramid(this) }
     if (useAtlas && nativeAtlasNavigationFilter(pyramid, source, texture, maximumLod, profile,
-            fillWeights, radius, fillRadius, outerOpacity, refractionEnabled, sourceOrigin, field, completion)) return
+            fillWeights, radius, fillRadius, outerOpacity, refractionEnabled, refractionScale, chromaticScale,
+            sourceOrigin, field, completion)) return
     val levels = pyramid.levels(source, IntSize(ceil(texture.width).toInt(), ceil(texture.height).toInt()),
         maximumLod, NativeGlassMipKernel.Compute13Tap)
     val fieldFunctions = field?.shaderFunctions ?: NativeDefaultFieldShader
@@ -164,9 +177,9 @@ internal fun BackdropEffectScope.nativeNavigationGlassFilter(
     }
     fun displacement(shader: android.graphics.RuntimeShader, outer: Boolean) {
         val height = (if (outer) profile.outerHeight else profile.innerHeight) * density
-        shader.setFloatUniform("inverseHeight", if (refractionEnabled && height > 0f) 1f / height else 0f)
+        shader.setFloatUniform("inverseHeight", if (refractionEnabled && refractionScale > 0f && height > 0f) 1f / height else 0f)
         shader.setFloatUniform("signedAmount", if (refractionEnabled)
-            (if (outer) profile.outerAmount else -profile.innerAmount) * density else 0f)
+            (if (outer) profile.outerAmount else -profile.innerAmount) * refractionScale * density else 0f)
     }
     fun main(outer: Boolean): RenderEffect {
         val prefix = if (outer) "outer" else "inner"
@@ -286,6 +299,8 @@ private fun BackdropEffectScope.nativeAtlasNavigationFilter(
     fillRadius: Float,
     outerOpacity: Float,
     refractionEnabled: Boolean,
+    refractionScale: Float,
+    chromaticScale: Float,
     sourceOrigin: Offset?,
     field: NativeGlassFilterField?,
     completion: NativeGlassCompletion?,
@@ -406,13 +421,14 @@ private fun BackdropEffectScope.nativeAtlasNavigationFilter(
         stageAShader.setFloatUniform("nativeAtlasRadii", radius, fillRadius)
         stageAShader.setFloatUniform("nativeAtlasBlurParameters", profile.mainBlurDistance0, profile.mainBlurAlpha0, profile.mainBlurAlpha1)
         stageAShader.setFloatUniform("nativeAtlasLensParameters",
-            if (refractionEnabled && profile.innerHeight > 0f) 1f / (profile.innerHeight * density) else 0f,
-            if (refractionEnabled) -profile.innerAmount * density else 0f,
-            if (refractionEnabled && profile.outerHeight > 0f) 1f / (profile.outerHeight * density) else 0f,
-            if (refractionEnabled) profile.outerAmount * density else 0f)
+            if (refractionEnabled && refractionScale > 0f && profile.innerHeight > 0f) 1f / (profile.innerHeight * density) else 0f,
+            if (refractionEnabled) -profile.innerAmount * refractionScale * density else 0f,
+            if (refractionEnabled && refractionScale > 0f && profile.outerHeight > 0f) 1f / (profile.outerHeight * density) else 0f,
+            if (refractionEnabled) profile.outerAmount * refractionScale * density else 0f)
         stageAShader.setFloatUniform("nativeAtlasFillWeights", fillWeights.darken,
             fillWeights.lighten, fillWeights.normal)
         stageAShader.setFloatUniform("nativeAtlasOuterOpacity", outerOpacity)
+        stageAShader.setFloatUniform("nativeAtlasChromatic", chromaticScale)
         stageAShader.setFloatUniform("nativeOpticalOrigin", opticalOrigin.x, opticalOrigin.y)
         stageAShader.setFloatUniform("nativeOpticalSize", opticalSize.width.toFloat(), opticalSize.height.toFloat())
         val stage = NativeGlassTwoRateOpticalStage(
@@ -494,13 +510,14 @@ private fun BackdropEffectScope.nativeAtlasNavigationFilter(
     shader.setFloatUniform("nativeAtlasRadii", radius, fillRadius)
     shader.setFloatUniform("nativeAtlasBlurParameters", profile.mainBlurDistance0, profile.mainBlurAlpha0, profile.mainBlurAlpha1)
     shader.setFloatUniform("nativeAtlasLensParameters",
-        if (refractionEnabled && profile.innerHeight > 0f) 1f / (profile.innerHeight * density) else 0f,
-        if (refractionEnabled) -profile.innerAmount * density else 0f,
-        if (refractionEnabled && profile.outerHeight > 0f) 1f / (profile.outerHeight * density) else 0f,
-        if (refractionEnabled) profile.outerAmount * density else 0f)
+        if (refractionEnabled && refractionScale > 0f && profile.innerHeight > 0f) 1f / (profile.innerHeight * density) else 0f,
+        if (refractionEnabled) -profile.innerAmount * refractionScale * density else 0f,
+        if (refractionEnabled && refractionScale > 0f && profile.outerHeight > 0f) 1f / (profile.outerHeight * density) else 0f,
+        if (refractionEnabled) profile.outerAmount * refractionScale * density else 0f)
     shader.setFloatUniform("nativeAtlasFillWeights", fillWeights.darken,
         fillWeights.lighten, fillWeights.normal)
     shader.setFloatUniform("nativeAtlasOuterOpacity", outerOpacity)
+    shader.setFloatUniform("nativeAtlasChromatic", chromaticScale)
     storage.materializeNativeGlassAtlas(atlas)
     if (completion != null) configureNativeGlassCompletion(shader, completion, storage, origin)
     else if (shareOptics) shader.setFloatUniform("nativeOutputScale", -1f)
@@ -581,6 +598,7 @@ uniform float3 nativeAtlasBlurParameters;
 uniform float4 nativeAtlasLensParameters;
 uniform float3 nativeAtlasFillWeights;
 uniform float nativeAtlasOuterOpacity;
+uniform float nativeAtlasChromatic;
 float3 nativeAtlasFlush(float3 color) {
     return float3(abs(color.r) < .000001 ? 0.0 : color.r,
         abs(color.g) < .000001 ? 0.0 : color.g, abs(color.b) < .000001 ? 0.0 : color.b);
@@ -619,7 +637,15 @@ float4 nativeAtlasFiltered(float2 coordinate, float3 field) {
             address = float3(ray == 1 ? coordinate - offset : coordinate + offset, fillLod);
         }
         float4 sampleValue = nativeAtlasSample(address.xy, address.z);
-        if (ray == 0) inner = sampleValue;
+        if (ray == 0) {
+            inner = sampleValue;
+            if (nativeAtlasChromatic > 0.001) {
+                float2 disp = address.xy - coordinate;
+                float4 rSample = nativeAtlasSample(address.xy + disp * nativeAtlasChromatic, address.z);
+                float4 bSample = nativeAtlasSample(address.xy - disp * nativeAtlasChromatic, address.z);
+                inner = float4(rSample.r, sampleValue.g, bSample.b, sampleValue.a);
+            }
+        }
         else if (ray == 1) fillPair = sampleValue;
         else if (ray == 2) fillPair = (fillPair + sampleValue) * .5;
         else outer = sampleValue;

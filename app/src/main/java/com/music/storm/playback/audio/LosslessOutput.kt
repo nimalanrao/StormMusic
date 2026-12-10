@@ -60,8 +60,12 @@ object LosslessOutput {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    /** Test seam so plain-JVM tests can exercise both gated and unlocked states. */
+    @Volatile
+    internal var forcedForTest: Boolean? = null
+
     /** The answer every gate reads. False until [init] has looked. */
-    val capable: Boolean get() = _state.value.capable
+    val capable: Boolean get() = forcedForTest ?: _state.value.capable
 
     private var audioManager: AudioManager? = null
     private var tracker: BluetoothAudioTracker? = null

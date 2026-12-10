@@ -6,6 +6,8 @@ import io.github.neoruaa.glasmio.icons.*
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -68,6 +70,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -322,15 +325,20 @@ fun GlasmioSlider(
     }
     var dragging by remember(valueRange, enabled) { mutableStateOf(false) }
     val displayedValue = if (dragging) dragValue else currentValue
+    val targetFraction = (displayedValue - valueRange.start) / (valueRange.endInclusive - valueRange.start)
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+        label = "glasmioSliderFraction",
+    )
+    val displayedFraction = if (dragging) targetFraction else animatedFraction
     val updateValue by rememberUpdatedState<(Float) -> Unit> { next ->
         val target = next.coerceIn(valueRange)
         val previous = if (dragging) dragValue else currentValue
         if (dragging) dragValue = target
         if (target != previous) currentOnValueChange(target)
     }
-    val progress = {
-        (displayedValue - valueRange.start) / (valueRange.endInclusive - valueRange.start)
-    }
+    val progress = { displayedFraction }
 
     BoxWithConstraints(
         modifier
@@ -551,6 +559,7 @@ fun <T> GlasmioSegmentedControl(
     positionAnimation: Animatable<Float, AnimationVector1D>? = null,
     height: Dp = 32.dp,
     enabled: Boolean = true,
+    disabledIndices: Set<Int> = emptySet(),
     deferSelection: Boolean = false,
     itemContent: (@Composable BoxScope.(value: T, selected: Boolean) -> Unit)? = null,
 ) {
@@ -562,6 +571,7 @@ fun <T> GlasmioSegmentedControl(
     val selectedIndex = if (selected == null) -1 else items.indexOfFirst { it.first == selected }
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val currentEnabled by rememberUpdatedState(enabled)
+    val currentDisabledIndices by rememberUpdatedState(disabledIndices)
     val currentDeferSelection by rememberUpdatedState(deferSelection)
     val currentItems by rememberUpdatedState(items)
     val currentOnSelected by rememberUpdatedState(onSelected)
@@ -603,8 +613,9 @@ fun <T> GlasmioSegmentedControl(
                 onDragStarted = {},
                 onDragStopped = {
                     val target = targetValue.fastRoundToInt().fastCoerceIn(0, currentItems.lastIndex)
-                    if (currentEnabled) currentOnSelected(currentItems[target].first)
-                    val restingIndex = if (currentEnabled && !currentDeferSelection) target else currentSelectedIndex
+                    val targetAllowed = currentEnabled && target !in currentDisabledIndices
+                    if (targetAllowed) currentOnSelected(currentItems[target].first)
+                    val restingIndex = if (targetAllowed && !currentDeferSelection) target else currentSelectedIndex
                     if (restingIndex >= 0) animateToValue(restingIndex.toFloat())
                 },
                 onDragCancelled = {
@@ -625,9 +636,9 @@ fun <T> GlasmioSegmentedControl(
         LaunchedEffect(selectedIndex, enabled, animation) {
             if (selectedIndex >= 0) animation.animateToValue(selectedIndex.toFloat(), animatePress = false)
         }
-        val onUserSelected: (T) -> Unit = remember(animation) {
-            { value ->
-                if (currentEnabled) {
+        val onUserSelected: (Int, T) -> Unit = remember(animation) {
+            { index, value ->
+                if (currentEnabled && index !in currentDisabledIndices) {
                     animation.press()
                     currentOnSelected(value)
                     animation.release()
@@ -700,6 +711,7 @@ fun <T> GlasmioSegmentedControl(
                 selectedIndex = selectedIndex,
                 onSelected = onUserSelected,
                 enabled = enabled,
+                disabledIndices = disabledIndices,
                 itemContent = itemContent,
             )
         }
@@ -720,6 +732,7 @@ fun <T> GlasmioSegmentedControl(
                 selectedIndex = selectedIndex,
                 onSelected = onUserSelected,
                 enabled = false,
+                disabledIndices = disabledIndices,
                 itemContent = itemContent,
                 interactive = false,
             )
@@ -766,26 +779,30 @@ fun <T> GlasmioSegmentedControl(
 private fun <T> androidx.compose.foundation.layout.RowScope.SegmentedTabContent(
     items: List<Pair<T, String>>,
     selectedIndex: Int,
-    onSelected: (T) -> Unit,
+    onSelected: (Int, T) -> Unit,
     enabled: Boolean,
+    disabledIndices: Set<Int>,
     itemContent: (@Composable BoxScope.(value: T, selected: Boolean) -> Unit)?,
     interactive: Boolean = true,
 ) {
     val colors = LocalGlassColors.current
     items.forEachIndexed { index, (key, label) ->
         val isSelected = index == selectedIndex
+        val isDisabled = index in disabledIndices
+        val itemEnabled = enabled && !isDisabled
         Box(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .alpha(if (isDisabled) 0.38f else 1f)
                 .clip(Capsule())
                 .then(if (interactive) Modifier.selectable(
                     selected = isSelected,
-                    enabled = enabled,
+                    enabled = itemEnabled,
                     interactionSource = null,
                     indication = null,
                     role = Role.Tab,
-                    onClick = { if (enabled) onSelected(key) },
+                    onClick = { if (itemEnabled) onSelected(index, key) },
                 ) else Modifier)
                 .then(if (itemContent != null) Modifier.semantics { contentDescription = label } else Modifier),
             contentAlignment = Alignment.Center,
@@ -796,6 +813,8 @@ private fun <T> androidx.compose.foundation.layout.RowScope.SegmentedTabContent(
                 color = colors.content,
                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             ) else CompositionLocalProvider(
                 LocalContentColor provides colors.content,
                 LocalGlassContentColor provides colors.content,

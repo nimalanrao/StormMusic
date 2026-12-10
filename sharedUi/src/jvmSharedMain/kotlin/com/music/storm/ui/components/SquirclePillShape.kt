@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.cos
 import kotlin.math.pow
@@ -98,3 +99,108 @@ const val SQUIRCLE_PILL_EXPONENT = 2.1f
 
 /** Segments in each quarter of an end: past what any pill's edge shows as facets. */
 private const val QUARTER_STEPS = 32
+
+/**
+ * Continuous-curvature squircle rectangle matching Glasmio / iOS
+ * `ContinuousRoundedRectangle` for `:sharedUi` (where `com.kyant.capsule` is not on the classpath).
+ *
+ * Each corner eases off the straight edge at `1.28 * r` with cubic Bezier control
+ * points at `0.28 * d` from the vertex, keeping the same visual diagonal corner
+ * depth as a standard `r` radius while eliminating the circular curvature jump.
+ */
+class SquircleShape(
+    topStart: CornerSize,
+    topEnd: CornerSize,
+    bottomEnd: CornerSize,
+    bottomStart: CornerSize,
+) : CornerBasedShape(topStart, topEnd, bottomEnd, bottomStart) {
+
+    constructor(cornerRadius: Dp) : this(
+        CornerSize(cornerRadius),
+        CornerSize(cornerRadius),
+        CornerSize(cornerRadius),
+        CornerSize(cornerRadius),
+    )
+
+    override fun copy(
+        topStart: CornerSize,
+        topEnd: CornerSize,
+        bottomEnd: CornerSize,
+        bottomStart: CornerSize,
+    ): CornerBasedShape = SquircleShape(topStart, topEnd, bottomEnd, bottomStart)
+
+    override fun createOutline(
+        size: Size,
+        topStart: Float,
+        topEnd: Float,
+        bottomEnd: Float,
+        bottomStart: Float,
+        layoutDirection: LayoutDirection,
+    ): Outline {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return Outline.Rectangle(size.toRect())
+        val tl = if (layoutDirection == LayoutDirection.Ltr) topStart else topEnd
+        val tr = if (layoutDirection == LayoutDirection.Ltr) topEnd else topStart
+        val br = if (layoutDirection == LayoutDirection.Ltr) bottomEnd else bottomStart
+        val bl = if (layoutDirection == LayoutDirection.Ltr) bottomStart else bottomEnd
+        if (tl <= 0f && tr <= 0f && br <= 0f && bl <= 0f) {
+            return Outline.Rectangle(size.toRect())
+        }
+        val maxSpan = minOf(w, h) / 2f
+        val dTL = (tl * SQUIRCLE_SMOOTH_SPAN).coerceIn(0f, maxSpan)
+        val dTR = (tr * SQUIRCLE_SMOOTH_SPAN).coerceIn(0f, maxSpan)
+        val dBR = (br * SQUIRCLE_SMOOTH_SPAN).coerceIn(0f, maxSpan)
+        val dBL = (bl * SQUIRCLE_SMOOTH_SPAN).coerceIn(0f, maxSpan)
+
+        val cTL = dTL * SQUIRCLE_HANDLE_RATIO
+        val cTR = dTR * SQUIRCLE_HANDLE_RATIO
+        val cBR = dBR * SQUIRCLE_HANDLE_RATIO
+        val cBL = dBL * SQUIRCLE_HANDLE_RATIO
+
+        val path = Path().apply {
+            moveTo(dTL, 0f)
+            lineTo(w - dTR, 0f)
+            if (dTR > 0f) {
+                cubicTo(w - cTR, 0f, w, cTR, w, dTR)
+            }
+            lineTo(w, h - dBR)
+            if (dBR > 0f) {
+                cubicTo(w, h - cBR, w - cBR, h, w - dBR, h)
+            }
+            lineTo(dBL, h)
+            if (dBL > 0f) {
+                cubicTo(cBL, h, 0f, h - cBL, 0f, h - dBL)
+            }
+            lineTo(0f, dTL)
+            if (dTL > 0f) {
+                cubicTo(0f, cTL, cTL, 0f, dTL, 0f)
+            }
+            close()
+        }
+        return Outline.Generic(path)
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SquircleShape) return false
+        return topStart == other.topStart &&
+            topEnd == other.topEnd &&
+            bottomEnd == other.bottomEnd &&
+            bottomStart == other.bottomStart
+    }
+
+    override fun hashCode(): Int {
+        var result = topStart.hashCode()
+        result = 31 * result + topEnd.hashCode()
+        result = 31 * result + bottomEnd.hashCode()
+        result = 31 * result + bottomStart.hashCode()
+        return result
+    }
+
+    override fun toString(): String =
+        "SquircleShape(topStart=$topStart, topEnd=$topEnd, bottomEnd=$bottomEnd, bottomStart=$bottomStart)"
+}
+
+private const val SQUIRCLE_SMOOTH_SPAN = 1.28f
+private const val SQUIRCLE_HANDLE_RATIO = 0.28f

@@ -663,6 +663,7 @@ private fun BlurFadePlayPauseIcon(
     }
     AnimatedContent(
         targetState = isPlaying,
+        contentAlignment = Alignment.Center,
         transitionSpec = {
             if (reduceMotion) {
                 (fadeIn(tween(1)) togetherWith fadeOut(tween(1))).using(SizeTransform(clip = false))
@@ -678,12 +679,15 @@ private fun BlurFadePlayPauseIcon(
         },
         label = "glasmioMiniPlayPause",
     ) { playing ->
+        // Icons.Rounded.PlayArrow has generous internal viewport padding around its
+        // triangle, so size it larger than Pause to read with equal visual weight.
+        val iconSize = if (playing) 22.dp else 31.dp
         Icon(
             imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             contentDescription = stringResource(if (playing) R.string.pause else R.string.play),
             tint = tint,
             modifier = Modifier
-                .size(21.dp)
+                .size(iconSize)
                 .graphicsLayer {
                     val progress = swapAnim.value.coerceIn(0f, 1f)
                     val blurFrac = (1f - progress).coerceIn(0f, 1f)

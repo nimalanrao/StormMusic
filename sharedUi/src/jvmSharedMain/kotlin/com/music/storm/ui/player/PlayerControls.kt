@@ -102,16 +102,26 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.vectorResource
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.util.lerp
+import com.music.storm.ui.components.MenuAnchor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -1113,13 +1123,75 @@ internal fun GlassDiscPair(
 ) {
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val autoMixHold = rememberAutoMixFrostHold()
-    Box(modifier) {
-        Box(
-            Modifier
-                .matchParentSize()
-                .clip(DiscPairShape)
-                .glassFrost(hazeState, flat = reduceDynamicBlur || overlayOpen() || autoMixHold()),
-        )
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pairCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val flat = reduceDynamicBlur || overlayOpen() || autoMixHold()
+    val morphingAny = MenuAnchor.morphingBounds != null
+
+    Box(modifier.onPlaced { pairCoords[0] = it }) {
+        if (!morphingAny) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clip(DiscPairShape)
+                    .glassFrost(hazeState, flat = flat),
+            )
+        } else {
+            // Leading disc (Star, when two discs exist) stays untouched while the ⋯ menu opens.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clip(LeadingDiscShape)
+                    .glassFrost(hazeState, flat = flat),
+            )
+            // Trailing disc (⋯, or sole disc for a guest) blur-fades in lockstep with [Modifier.menuAnchor].
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        val coords = pairCoords[0]?.takeIf { it.isAttached }
+                        val active = if (coords != null) {
+                            val b = coords.boundsInWindow()
+                            val d = b.height
+                            val trailing = if (isRtl) {
+                                Rect(b.left, b.top, b.left + d, b.bottom)
+                            } else {
+                                Rect(b.right - d, b.top, b.right, b.bottom)
+                            }
+                            MenuAnchor.matchesMorphAnchor(trailing)
+                        } else {
+                            false
+                        }
+                        if (active) {
+                            val vis = (1f - MenuAnchor.morphProgress).coerceIn(0f, 1f)
+                            alpha = vis
+                            val scale = lerp(0.68f, 1f, vis)
+                            val pivotX = if (size.width > 0f && size.height > 0f) {
+                                if (isRtl) (size.height * 0.5f) / size.width
+                                else (size.width - size.height * 0.5f) / size.width
+                            } else {
+                                0.5f
+                            }
+                            transformOrigin = TransformOrigin(pivotX, 0.5f)
+                            scaleX = scale
+                            scaleY = scale
+                            val blurPx = (1f - vis) * 11.dp.toPx()
+                            renderEffect = if (vis > 0.01f && blurPx > 0.5f) {
+                                BlurEffect(blurPx, blurPx, TileMode.Decal)
+                            } else {
+                                null
+                            }
+                        } else {
+                            alpha = 1f
+                            scaleX = 1f
+                            scaleY = 1f
+                            renderEffect = null
+                        }
+                    }
+                    .clip(TrailingDiscShape)
+                    .glassFrost(hazeState, flat = flat),
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
@@ -1132,6 +1204,28 @@ private val DiscPairShape = GenericShape { size, _ ->
     val d = size.height
     addOval(Rect(0f, 0f, d, d))
     if (size.width >= d * 1.5f) addOval(Rect(size.width - d, 0f, size.width, d))
+}
+
+/** Only the leading (Star) disc when two discs are present. */
+private val LeadingDiscShape = GenericShape { size, layoutDirection ->
+    val d = size.height
+    if (size.width >= d * 1.5f) {
+        if (layoutDirection == LayoutDirection.Rtl) {
+            addOval(Rect(size.width - d, 0f, size.width, d))
+        } else {
+            addOval(Rect(0f, 0f, d, d))
+        }
+    }
+}
+
+/** Only the trailing (⋯) disc — or the sole disc when only one is present. */
+private val TrailingDiscShape = GenericShape { size, layoutDirection ->
+    val d = size.height
+    if (layoutDirection == LayoutDirection.Rtl && size.width >= d * 1.5f) {
+        addOval(Rect(0f, 0f, d, d))
+    } else {
+        addOval(Rect(size.width - d, 0f, size.width, d))
+    }
 }
 
 /**

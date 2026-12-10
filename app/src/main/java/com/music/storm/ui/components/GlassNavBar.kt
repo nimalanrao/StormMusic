@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.capsule.ContinuousRoundedRectangle
 import com.music.storm.R
 import com.music.storm.data.model.Song
 import com.music.storm.data.settings.AppSettings
@@ -378,8 +379,18 @@ private fun GlassNowPlaying(
         letterSpacing = ACCESSORY_ARTIST_TRACKING,
     )
     val clampedProgress = expandProgress.coerceIn(0f, 1f)
-    val glyphSlot = lerp(32.dp, 40.dp, clampedProgress)
-    val glyphSize = lerp(24.dp, EXPANDED_GLYPH_SIZE, clampedProgress)
+    val glyphSlot = lerp(36.dp, 40.dp, clampedProgress)
+    // PlayArrow carries large internal padding in its 24dp viewport; size the box
+    // for Play and scale gently back to Pause's optical weight when playing.
+    val glyphSize = lerp(31.dp, EXPANDED_PLAY_GLYPH_SIZE, clampedProgress)
+    val playPauseScale by animateFloatAsState(
+        targetValue = if (isPlaying) 0.80f else 1.0f,
+        animationSpec = if (reduceAnimation) snap() else spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "glassMiniPlayScale",
+    )
     val spinnerSize = lerp(18.dp, 20.dp, clampedProgress)
     val density = LocalDensity.current
     val artCornerPx = with(density) { ACCESSORY_ART_CORNER.toPx() }
@@ -480,7 +491,7 @@ private fun GlassNowPlaying(
                     // the player flies to: only one is composed at rest.
                     .playerDockArt(dock, ACCESSORY_ART_CORNER)
                     .miniArtworkMorphSource(artCornerPx)
-                    .clip(RoundedCornerShape(ACCESSORY_ART_CORNER))
+                    .clip(ContinuousRoundedRectangle(ACCESSORY_ART_CORNER))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 MiniPlayerArtwork(song, autoMixArtwork)
@@ -558,7 +569,12 @@ private fun GlassNowPlaying(
                         pausePainter = rememberVectorPainter(Icons.Rounded.Pause),
                         contentDescription = stringResource(if (isPlaying) R.string.pause else R.string.play),
                         tint = contentColor,
-                        modifier = Modifier.size(glyphSize),
+                        modifier = Modifier
+                            .size(glyphSize)
+                            .graphicsLayer {
+                                scaleX = playPauseScale
+                                scaleY = playPauseScale
+                            },
                     )
                 }
             }
@@ -651,5 +667,5 @@ private val ACCESSORY_ARTIST_TRACKING = 0.35.sp
 private val ACCESSORY_ART_SIZE = 30.4.dp
 private val ACCESSORY_ART_CORNER = 5.7.dp
 
-/** The expanded play glyph: its triangle about Apple's 15pt tall. */
-private val EXPANDED_GLYPH_SIZE = 29.dp
+/** The expanded play glyph box, sized so the PlayArrow triangle reads bold and balanced. */
+private val EXPANDED_PLAY_GLYPH_SIZE = 36.dp

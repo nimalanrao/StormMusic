@@ -70,10 +70,26 @@ class AddonSource(
     private val live: SourceConfig get() = SourceRegistry.config(config.id) ?: config
 
     /**
-     * Output-device gating is disabled so lossless addons can play and download
-     * on any audio output, including built-in speakers.
+     * Whether this addon is shut out right now because it serves lossless audio
+     * and no lossless-capable output (wired/IEM, USB DAC, HDMI, dock, or
+     * LDAC/LHDC/aptX Lossless/SSC UHQ) is connected. Logged once per shut-out
+     * stretch rather than once per query.
      */
-    private fun shutOut(what: String): Boolean = false
+    private fun shutOut(what: String): Boolean {
+        if (!live.awaitsLosslessOutput) {
+            loggedShutOut = false
+            return false
+        }
+        if (!loggedShutOut) {
+            loggedShutOut = true
+            TrackLog.d(TAG, "${config.displayName}: skipped $what — requires a lossless output")
+        }
+        return true
+    }
+
+    /** Whether [shutOut] has already logged for the current disconnected stretch. */
+    @Volatile
+    private var loggedShutOut: Boolean = false
 
     /**
      * [shutOut], then the manifest's current answer, then [shutOut] again — so
@@ -164,6 +180,9 @@ class AddonSource(
         client.manifest().fold(
             onSuccess = { manifest ->
                 recordPolicy(manifest)
+                if (shutOut("a health check")) {
+                    return@fold SourceHealth.Rejected(NEEDS_LOSSLESS_OUTPUT)
+                }
                 // An addon that asks for auth is still not usable if this device
                 // can't be verified. Said here, in the auth service's words,
                 // because otherwise the row reads healthy while every search

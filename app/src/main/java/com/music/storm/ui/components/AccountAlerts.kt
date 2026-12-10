@@ -2,7 +2,13 @@ package com.music.storm.ui.components
 
 import com.music.storm.R
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -27,12 +33,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -42,7 +52,11 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,7 +65,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.storm.data.settings.AppSettings
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.exp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
@@ -101,7 +118,11 @@ fun ListenBrainzTokenAlert(
         AlertRule()
         AlertAction(label = stringResource(R.string.save), emphasised = true, onClick = onSave)
         AlertRule()
-        AlertAction(label = stringResource(R.string.cancel), emphasised = false, onClick = onDismiss)
+        AlertAction(
+            label = stringResource(R.string.cancel),
+            emphasised = false,
+            onClick = rememberAnimatedAlertAction(onDismiss),
+        )
     }
 }
 
@@ -169,7 +190,7 @@ fun LastfmLoginAlert(
         AlertAction(
             label = stringResource(R.string.cancel),
             emphasised = false,
-            onClick = onDismiss,
+            onClick = rememberAnimatedAlertAction(onDismiss),
             enabled = !loading,
         )
     }
@@ -235,7 +256,7 @@ fun DiscordTokenAlert(
         AlertAction(
             label = stringResource(R.string.cancel),
             emphasised = false,
-            onClick = onDismiss,
+            onClick = rememberAnimatedAlertAction(onDismiss),
             enabled = !loading,
         )
     }
@@ -303,7 +324,11 @@ fun TextValueAlert(
             AlertAction(label = stringResource(R.string.remove), emphasised = false, onClick = onRemove)
         }
         AlertRule()
-        AlertAction(label = stringResource(R.string.cancel), emphasised = false, onClick = onDismiss)
+        AlertAction(
+            label = stringResource(R.string.cancel),
+            emphasised = false,
+            onClick = rememberAnimatedAlertAction(onDismiss),
+        )
     }
 }
 
@@ -347,7 +372,11 @@ fun ServerEditorAlert(
     onRemove: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    AlertScaffold(hazeState = hazeState, onDismiss = { if (!testing) onDismiss() }) {
+    AlertScaffold(
+        hazeState = hazeState,
+        onDismiss = { if (!testing) onDismiss() },
+        dismissEnabled = !testing,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -420,7 +449,7 @@ fun ServerEditorAlert(
         AlertAction(
             label = stringResource(R.string.cancel),
             emphasised = false,
-            onClick = onDismiss,
+            onClick = rememberAnimatedAlertAction(onDismiss),
             enabled = !testing,
         )
     }
@@ -696,7 +725,11 @@ fun ConfirmationAlert(
         AlertRule()
         AlertAction(label = confirmLabel, emphasised = true, onClick = onConfirm)
         AlertRule()
-        AlertAction(label = stringResource(R.string.cancel), emphasised = false, onClick = onDismiss)
+        AlertAction(
+            label = stringResource(R.string.cancel),
+            emphasised = false,
+            onClick = rememberAnimatedAlertAction(onDismiss),
+        )
     }
 }
 
@@ -768,7 +801,11 @@ private fun InfoAlertFrame(
             )
         }
         AlertRule()
-        AlertAction(label = stringResource(android.R.string.ok), emphasised = true, onClick = onDismiss)
+        AlertAction(
+            label = stringResource(android.R.string.ok),
+            emphasised = true,
+            onClick = rememberAnimatedAlertAction(onDismiss),
+        )
     }
 }
 
@@ -816,17 +853,24 @@ fun <T> ChoiceAlert(
                 )
             }
         }
+        val dismissThen = LocalAlertDismiss.current
         options.forEach { option ->
             AlertRule()
             ChoiceRow(
                 label = label(option),
                 detail = detail(option),
                 checked = option == selected,
-                onClick = { onSelect(option) },
+                onClick = {
+                    if (dismissThen != null) dismissThen { onSelect(option) } else onSelect(option)
+                },
             )
         }
         AlertRule()
-        AlertAction(label = stringResource(R.string.cancel), emphasised = false, onClick = onDismiss)
+        AlertAction(
+            label = stringResource(R.string.cancel),
+            emphasised = false,
+            onClick = rememberAnimatedAlertAction(onDismiss),
+        )
     }
 }
 
@@ -881,7 +925,41 @@ private fun ChoiceRow(
     }
 }
 
-/** The scrim + frosted card frame shared by every UIAlertController-style dialog. */
+private val LocalAlertDismiss = staticCompositionLocalOf<((() -> Unit) -> Unit)?> { null }
+
+@Composable
+private fun rememberAnimatedAlertAction(action: () -> Unit): () -> Unit {
+    val dismissThen = LocalAlertDismiss.current
+    val latestAction by rememberUpdatedState(action)
+    return remember(dismissThen) {
+        {
+            if (dismissThen != null) dismissThen { latestAction() } else latestAction()
+        }
+    }
+}
+
+/**
+ * UIKit's UIAlertControllerVisualStyleAlert critically-damped timing curve
+ * (matching Glasmio's [IosAlertMotion]).
+ */
+internal const val ALERT_OPEN_DURATION_MS = 404
+internal const val ALERT_CLOSE_DURATION_MS = 200
+internal const val ALERT_INITIAL_SCALE = 1.10f
+private const val ALERT_ANGULAR_FREQUENCY = 22.854984466344746
+private val ALERT_SCRIM_COLOR = Color.Black.copy(alpha = 0.34f)
+
+internal val AlertOpenEasing = Easing { fraction ->
+    when {
+        fraction <= 0f -> 0f
+        fraction >= 1f -> 1f
+        else -> {
+            val position = ALERT_ANGULAR_FREQUENCY * (ALERT_OPEN_DURATION_MS / 1000.0) * fraction
+            (1.0 - (1.0 + position) * exp(-position)).toFloat()
+        }
+    }
+}
+
+/** The scrim + Liquid Glass card frame shared by every UIAlertController-style dialog. */
 @OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 internal fun AlertScaffold(
@@ -893,42 +971,177 @@ internal fun AlertScaffold(
      * surface the reduced-blur setting uses; see [InfoAlert]'s `inOwnWindow`.
      */
     frosted: Boolean = true,
+    dismissEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val shape = ALERT_SHAPE
+    val scope = rememberCoroutineScope()
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val latestDismissEnabled by rememberUpdatedState(dismissEnabled)
+
+    val scale = remember { Animatable(if (reduceAnimation) 1f else ALERT_INITIAL_SCALE) }
+    val opacity = remember { Animatable(0f) }
+    val dimming = remember { Animatable(0f) }
+    val blurProgress = remember { Animatable(if (reduceAnimation) 0f else 1f) }
+    var dismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (reduceAnimation) {
+            scale.snapTo(1f)
+            blurProgress.snapTo(0f)
+            coroutineScope {
+                launch { opacity.animateTo(1f, tween(110)) }
+                launch { dimming.animateTo(1f, tween(110)) }
+            }
+        } else {
+            val openSpec = tween<Float>(ALERT_OPEN_DURATION_MS, easing = AlertOpenEasing)
+            coroutineScope {
+                launch { scale.animateTo(1f, openSpec) }
+                launch { opacity.animateTo(1f, tween(290, easing = AlertOpenEasing)) }
+                launch { dimming.animateTo(1f, tween(340, easing = AlertOpenEasing)) }
+                launch { blurProgress.animateTo(0f, tween(340, easing = AlertOpenEasing)) }
+            }
+        }
+    }
+
+    val requestDismissWith: (() -> Unit) -> Unit = remember(scope, reduceAnimation) {
+        { after ->
+            if (!dismissing && latestDismissEnabled) {
+                dismissing = true
+                scope.launch {
+                    if (reduceAnimation) {
+                        coroutineScope {
+                            launch { opacity.animateTo(0f, tween(90)) }
+                            launch { dimming.animateTo(0f, tween(90)) }
+                        }
+                    } else {
+                        val closeSpec = tween<Float>(ALERT_CLOSE_DURATION_MS, easing = FastOutSlowInEasing)
+                        coroutineScope {
+                            launch { scale.animateTo(0.92f, closeSpec) }
+                            launch { opacity.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) }
+                            launch { dimming.animateTo(0f, closeSpec) }
+                            launch { blurProgress.animateTo(0.72f, tween(180, easing = FastOutSlowInEasing)) }
+                        }
+                    }
+                    after()
+                    // Safety net: if the caller intentionally kept the alert mounted
+                    // (e.g. a busy operation blocked dismissal), restore visibility.
+                    delay(120L)
+                    dismissing = false
+                    coroutineScope {
+                        launch { scale.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+                        launch { opacity.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+                        launch { dimming.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+                        launch { blurProgress.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (frosted) {
+        BackHandler(enabled = !dismissing && dismissEnabled) { requestDismissWith { latestOnDismiss() } }
+    }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SCRIM_COLOR)
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-                onClick = onDismiss,
-            ),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .width(ALERT_WIDTH)
-                .clip(shape)
-                .then(
-                    if (reduceDynamicBlur || !frosted) {
-                        Modifier.background(MaterialTheme.colorScheme.surface)
-                    } else {
-                        Modifier.optimizedHazeEffect(
-                            state = hazeState,
-                            style = HazeMaterials.regular(MaterialTheme.colorScheme.surface),
-                        )
-                    },
-                )
+                .fillMaxSize()
+                .graphicsLayer { alpha = dimming.value }
+                .background(ALERT_SCRIM_COLOR)
                 .clickable(
+                    enabled = !dismissing,
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
-                    onClick = {},
+                    onClick = { requestDismissWith { latestOnDismiss() } },
                 ),
-            content = content,
         )
+        Box(
+            modifier = Modifier.graphicsLayer {
+                val s = scale.value
+                scaleX = s
+                scaleY = s
+                alpha = opacity.value
+                val blurPx = if (!reduceAnimation && !reduceDynamicBlur) {
+                    blurProgress.value * 14.dp.toPx()
+                } else {
+                    0f
+                }
+                renderEffect = if (blurPx > 0.5f) safeBlurRenderEffect(blurPx) else null
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(ALERT_WIDTH)
+                    .shadow(
+                        elevation = 28.dp,
+                        shape = shape,
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.62f else 0.24f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.80f else 0.34f),
+                    )
+                    .clip(shape)
+                    .then(
+                        if (reduceDynamicBlur || !frosted) {
+                            Modifier.background(MaterialTheme.colorScheme.surface)
+                        } else {
+                            Modifier.optimizedHazeEffect(
+                                state = hazeState,
+                                style = HazeMaterials.regular(MaterialTheme.colorScheme.surface),
+                            )
+                        },
+                    )
+                    .background(
+                        Brush.verticalGradient(
+                            colors = if (isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.11f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.14f),
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.36f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.04f),
+                                )
+                            },
+                        ),
+                    )
+                    .border(
+                        width = 0.75.dp,
+                        brush = Brush.verticalGradient(
+                            colors = if (isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.30f),
+                                    Color.White.copy(alpha = 0.09f),
+                                    Color.Black.copy(alpha = 0.26f),
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.85f),
+                                    Color.White.copy(alpha = 0.32f),
+                                    Color.Black.copy(alpha = 0.10f),
+                                )
+                            },
+                        ),
+                        shape = shape,
+                    )
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onClick = {},
+                    ),
+            ) {
+                CompositionLocalProvider(LocalAlertDismiss provides requestDismissWith) {
+                    content()
+                }
+            }
+        }
     }
 }

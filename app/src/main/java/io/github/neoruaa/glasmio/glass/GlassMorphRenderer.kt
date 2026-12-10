@@ -247,7 +247,7 @@ class GlassMorphRenderer(
         if (!appearance.usesBackdrop) return null
         if (sourceUsesNativeFilter) return null
         val color = sourceColorEffect.takeUnless { sourceUsesNativeMaterial }
-        val blur = with(density) { blurRadius.toPx() } * renderScale
+        val blur = with(density) { blurRadius.toPx() } * renderScale * appearance.resolvedBlurStrength
         return (if (blur > 0f) {
             if (color != null) RenderEffect.createBlurEffect(blur, blur, color, Shader.TileMode.CLAMP)
             else RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
@@ -589,6 +589,9 @@ class GlassMorphRenderer(
                     outerOpacityMultiplier = if (sourceFilterProgress != null && sourceFilterMaterial == NavigationGlassMaterial.Clear)
                         sourceFilterProgress else 1f,
                     glassDiffusion = appearance.resolvedGlassDiffusion,
+                    chromaticAberration = appearance.resolvedChromaticAberration,
+                    refractionStrength = appearance.resolvedRefractionStrength,
+                    blurStrength = appearance.resolvedBlurStrength,
                 )
             }
             nativeFilterScope.renderEffect?.asAndroidRenderEffect()
@@ -684,13 +687,14 @@ class GlassMorphRenderer(
                 (sourceOffset.x + bounds.right * sampleScale.x) * renderScale + 1f,
                 (sourceOffset.y + bounds.bottom * sampleScale.y) * renderScale + 1f,
             )
+            val refractionScale = appearance.resolvedRefractionStrength
             shader.setFloatUniform("height", lensHeight * renderScale)
-            shader.setFloatUniform("amount", -lensAmount * renderScale)
+            shader.setFloatUniform("amount", -lensAmount * refractionScale * renderScale)
             shader.setFloatUniform("outerHeight", if (customOptics) 0f else geometry.outerHeight * scope.density * renderScale)
-            shader.setFloatUniform("outerAmount", if (customOptics) 0f else geometry.outerAmount * scope.density * renderScale)
+            shader.setFloatUniform("outerAmount", if (customOptics) 0f else geometry.outerAmount * refractionScale * scope.density * renderScale)
             shader.setFloatUniform("refractionOpacity", .6f)
             shader.setFloatUniform("refractionEdgeWidth", scope.density * renderScale)
-            shader.setFloatUniform("chromatic", if (customOptics) 1f else 0f)
+            shader.setFloatUniform("chromatic", if (customOptics && appearance.resolvedChromaticAberration > 0.01f) 1f else 0f)
             RenderEffect.createRuntimeShaderEffect(shader, "content")
         } else null
         val liftProgress = shadowLiftProgress.coerceIn(0f, 1f)

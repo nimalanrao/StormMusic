@@ -112,6 +112,7 @@ import com.music.storm.ui.components.rememberBlurredBackdrop
 import com.music.storm.ui.components.ShelfRow
 import com.music.storm.ui.components.SectionHeaderSkeleton
 import com.music.storm.ui.components.ShimmerBox
+import com.music.storm.ui.components.SquircleShape
 import com.music.storm.ui.components.contextClick
 import com.music.storm.ui.components.longPressMenuClickable
 import com.music.storm.ui.components.thumbnailBorder
@@ -142,7 +143,7 @@ private const val TOP_PICK_FRACTION = 0.60f
 /** Held back on a tablet, so a card doesn't blow up into a poster. */
 private val TOP_PICK_MAX_WIDTH = 280.dp
 
-private val TopPickShape = RoundedCornerShape(12.dp)
+private val TopPickShape = SquircleShape(12.dp)
 
 private fun topPickWidth(available: Dp): Dp = minOf(available * TOP_PICK_FRACTION, TOP_PICK_MAX_WIDTH)
 

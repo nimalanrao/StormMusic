@@ -483,18 +483,11 @@ fun <T : Any> IosMenuPopover(
     val glasmioBackdrop = LocalBlurBackdrop.current
     val baseGlassColors = LocalGlassColors.current
     val baseGlassAppearance = LocalGlassAppearance.current
-    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
-    val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
+    val glassTintStrength by AppSettings.glassTintStrength.collectAsStateWithLifecycle()
     val effectiveDark = forceDark || (MaterialTheme.colorScheme.background.luminance() < 0.5f)
-    // 1:1 Glasmio Liquid Menu glass appearance, honoring Storm's glass optimization settings.
-    val glassAppearance = remember(baseGlassAppearance, glassPerformance, glassUltraSmooth) {
-        baseGlassAppearance.copy(
-            liquidGlassEnabled = baseGlassAppearance.liquidGlassEnabled && !glassPerformance && !glassUltraSmooth,
-            reduceTransparency = baseGlassAppearance.reduceTransparency,
-            glassDiffusion = if (glassUltraSmooth) 0.22f else 0.5f,
-        )
-    }
-    val glassColors = remember(baseGlassColors, effectiveDark, glassUltraSmooth) {
+    // 1:1 Glasmio Liquid Menu glass appearance, inheriting Storm's glass tuning settings.
+    val glassAppearance = baseGlassAppearance
+    val glassColors = remember(baseGlassColors, effectiveDark, glassTintStrength) {
         val base = if (effectiveDark == baseGlassColors.isDark) {
             baseGlassColors
         } else {
@@ -503,12 +496,13 @@ fun <T : Any> IosMenuPopover(
                 accent = if (effectiveDark) Color.White else Color.Black,
             )
         }
+        val baseAlpha = if (effectiveDark) 0.54f else 0.64f
+        val scaledAlpha = (baseAlpha * glassTintStrength.coerceIn(
+            AppSettings.MIN_GLASS_TINT_STRENGTH,
+            AppSettings.MAX_GLASS_TINT_STRENGTH,
+        )).coerceIn(0.08f, 0.92f)
         base.copy(
-            container = if (effectiveDark) {
-                Color(0xFF1C1C1E).copy(alpha = if (glassUltraSmooth) 0.24f else 0.54f)
-            } else {
-                Color(0xFFF8F8FA).copy(alpha = if (glassUltraSmooth) 0.32f else 0.64f)
-            },
+            container = (if (effectiveDark) Color(0xFF1C1C1E) else Color(0xFFF8F8FA)).copy(alpha = scaledAlpha),
         )
     }
 

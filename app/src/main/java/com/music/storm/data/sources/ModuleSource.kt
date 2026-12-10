@@ -45,11 +45,32 @@ class ModuleSource(
      */
     private val manager = ModuleManager()
 
+    /** The stored config as it is now. */
+    private val live: SourceConfig get() = SourceRegistry.config(config.id) ?: config
+
+    @Volatile
+    private var loggedShutOut: Boolean = false
+
+    private fun shutOut(what: String): Boolean {
+        if (!live.awaitsLosslessOutput) {
+            loggedShutOut = false
+            return false
+        }
+        if (!loggedShutOut) {
+            loggedShutOut = true
+            TrackLog.d(TAG, "${config.displayName}: skipped $what — requires a lossless output")
+        }
+        return true
+    }
+
     // ── Health ────────────────────────────────────────────────────────────
 
     override suspend fun health(): SourceHealth = withContext(Dispatchers.IO) {
         if (config.baseUrl.isBlank()) {
             return@withContext SourceHealth.Rejected("A module index URL is required")
+        }
+        if (shutOut("a health check")) {
+            return@withContext SourceHealth.Rejected(NEEDS_LOSSLESS_OUTPUT)
         }
         try {
             val modules = manager.fetchIndex(config.baseUrl).getOrThrow()
@@ -106,6 +127,7 @@ class ModuleSource(
     ): List<Song> =
         withContext(Dispatchers.IO) {
             if (query.isBlank()) return@withContext emptyList()
+            if (shutOut("a search")) return@withContext emptyList()
             val indexUrl = config.baseUrl
             val baseUrl = indexUrl.substringBeforeLast("/")
 
@@ -219,6 +241,7 @@ class ModuleSource(
 
     override suspend fun stream(trackId: String, request: StreamRequest): SourceStream? =
         withContext(Dispatchers.IO) {
+            if (shutOut("a stream")) return@withContext null
             // trackId is "<moduleId>::<upstreamId>"
             val cut = trackId.indexOf(MOD_SEPARATOR)
             if (cut < 0) {
@@ -552,6 +575,9 @@ class ModuleSource(
 
         /** Below this, a capped connection is better served by the module's own small tier. */
         const val LOW_CEILING_KBPS = 128
+
+        private const val NEEDS_LOSSLESS_OUTPUT =
+            "This source only works with a lossless output — use a lossless supported device"
 
         private val AUDIO_EXTENSIONS =
             setOf("flac", "alac", "wav", "aiff", "mp3", "m4a", "aac", "ogg", "opus", "webm")
