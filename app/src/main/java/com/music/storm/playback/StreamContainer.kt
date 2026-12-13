@@ -79,6 +79,12 @@ object StreamContainer {
         return "$base$separator$REOPEN_PARAMETER=$transport$fragment"
     }
 
+    /** Whether [uri] is already the typed retry created by [markedForManifestReopen]. */
+    fun hasManifestReopenMarker(uri: String): Boolean =
+        uri.substringBefore('#').substringAfter('?', "").splitToSequence('&').any { parameter ->
+            parameter == "$REOPEN_PARAMETER=dash" || parameter == "$REOPEN_PARAMETER=hls"
+        }
+
     /**
      * The mime type Media3 needs to be told for [url], or null when it points
      * at ordinary audio and needs no telling.
@@ -141,6 +147,19 @@ object StreamContainer {
 
     /** Whether [url] is an index of the audio rather than the audio. */
     fun isManifest(url: String) = manifestMimeOf(url) != null
+
+    /** DASH/HLS objects are indexes; their first bytes are not an audio header. */
+    fun needsProgressiveHeaderWarmup(url: String): Boolean = manifestMimeOf(url) == null
+
+    /**
+     * A progressive source needs a meaningful file prefix before its buffered
+     * position can be trusted. A manifest source has already parsed its index
+     * and buffered decoded media at the requested position, so requiring a
+     * file-sized byte count incorrectly rejects short DASH segments and cache
+     * hits.
+     */
+    fun hasProvenAudioBytes(url: String, bytes: Long, minimum: Long): Boolean =
+        !isManifest(url) && bytes >= minimum
 
     /**
      * What each track was last actually served, keyed by media id.
