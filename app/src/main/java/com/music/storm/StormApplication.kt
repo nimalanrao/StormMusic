@@ -309,18 +309,22 @@ class StormApplication : Application(), SingletonImageLoader.Factory, Configurat
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.20)
+                    .maxSizePercent(context, 0.28)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(100L * 1024 * 1024)
+                    .maxSizeBytes(128L * 1024 * 1024)
                     .build()
             }
-            // Covers arriving with a hard cut read as the list flickering as
-            // it scrolls; a short fade reads as them developing.
-            .crossfade(200)
+            // Cap concurrent image decodes & network fetches so switching to
+            // Explore/Radio/Library/Search doesn't burst-decode 20+ images at
+            // once and starve the UI/RenderThread.
+            .fetcherCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(5))
+            .decoderCoroutineContext(kotlinx.coroutines.Dispatchers.Default.limitedParallelism(2))
+            // Short crossfade so covers arrive smoothly without jarring pop-in.
+            .crossfade(160)
             .allowHardware(!emulatedGpu)
             .build()
 

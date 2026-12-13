@@ -95,6 +95,11 @@ import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.glass.render.sampleBackdropLuminance
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
+import com.music.storm.ui.components.convxglass.GlassComponent
+import com.music.storm.ui.components.convxglass.LocalConvxGlassConfig
+import com.music.storm.ui.components.convxglass.convxLiquidGlass
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.neoruaa.glasmio.glass.InteractiveHighlight
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -744,8 +749,24 @@ fun <T> GlasmioNavigationBar(
             pressProgress = { pressProgressState.value },
             layerBlock = pressLayerBlock,
         )
+        val convxConfig = LocalConvxGlassConfig.current
+        val convxPillShape = remember { RoundedCornerShape(percent = 50) }
         val navigationGlassModifier = if (sharesContactSurface) Modifier.graphicsLayer(pressLayerBlock)
-        else if (morphing) morphingNavigationGlass else remember(
+        else if (convxConfig.isEnabledFor(GlassComponent.NAV_BAR)) {
+            Modifier
+                .graphicsLayer(pressLayerBlock)
+                .convxLiquidGlass(
+                    config = convxConfig,
+                    shape = convxPillShape,
+                    highlightAlpha = 0.3f,
+                    outerShadow = false,
+                )
+        } else if (!convxConfig.navBarEnabled) {
+            Modifier
+                .graphicsLayer(pressLayerBlock)
+                .clip(convxPillShape)
+                .background(containerColor.copy(alpha = 0.94f))
+        } else if (morphing) morphingNavigationGlass else remember(
             backdrop,
             containerColor,
             isLight,

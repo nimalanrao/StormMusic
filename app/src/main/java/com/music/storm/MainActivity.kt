@@ -21,6 +21,12 @@ import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.music.storm.ui.components.LocalNavAnimatedVisibilityScope
+import com.music.storm.ui.components.LocalSharedTransitionScope
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -3311,7 +3317,10 @@ private fun StormApp(
         ) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 val settingsBlurHolder = remember { BooleanArray(1) }
-                AnimatedContent(
+                @OptIn(ExperimentalSharedTransitionApi::class)
+                SharedTransitionLayout(Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+                        AnimatedContent(
                     // Whatever is on top of the back stack — see [AppNavigator].
                     targetState = when {
                         visibleEntry != null -> AppDestination.Route(visibleEntry)
@@ -3333,7 +3342,8 @@ private fun StormApp(
                         val initialSettings = (initial as? AppDestination.Route)?.entry?.route.isSettingsHierarchy()
                         val targetSettings = (target as? AppDestination.Route)?.entry?.route.isSettingsHierarchy()
                         val involvesSettings = initialSettings || targetSettings
-                        settingsBlurHolder[0] = involvesSettings || (tabSwap && !reducePlayerMotion)
+                        // Never run full-screen RenderEffect blur during bottom-tab swaps — it caused frame drops on Explore/Radio/Library/Search.
+                        settingsBlurHolder[0] = involvesSettings
                         when {
                             libraryShowAllSwap -> EnterTransition.None togetherWith ExitTransition.None
                             tabSwap && !reducePlayerMotion -> {
@@ -4160,6 +4170,28 @@ private fun StormApp(
                                         onSelect = { index -> onSearchSourceChange(SearchSource.entries[index]) },
                                     )
                                 },
+                                filterSwitcher = {
+                                    val filterLabels = remember {
+                                        SearchFilter.entries.map { it.label }
+                                    }
+                                    val scrollState = rememberScrollState()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(scrollState),
+                                    ) {
+                                        SegmentedControl(
+                                            options = filterLabels,
+                                            selectedIndex = filter.ordinal,
+                                            onSelect = { idx ->
+                                                viewModel.onFilterChange(
+                                                    SearchFilter.entries[idx],
+                                                )
+                                            },
+                                            modifier = Modifier.width(460.dp),
+                                        )
+                                    }
+                                },
                                 searchingLibrary = searchSource == SearchSource.LIBRARY,
                                 libraryResults = libraryResults,
                                 searchingAddons = searchSource == SearchSource.ADDONS,
@@ -4288,7 +4320,10 @@ private fun StormApp(
                                 renderEffect = if (applyBlur) safeBlurRenderEffect(pageBlurProgress * 14.dp.toPx()) else null
                             },
                     ) {
-                        CompositionLocalProvider(LocalPlayingBarsMotion provides barsMotion) {
+                        CompositionLocalProvider(
+                            LocalPlayingBarsMotion provides barsMotion,
+                            LocalNavAnimatedVisibilityScope provides this@AnimatedContent,
+                        ) {
                             if (destination is AppDestination.Tab) {
                                 pageContent()
                             } else {
@@ -4296,6 +4331,8 @@ private fun StormApp(
                                 pageStates.SaveableStateProvider(key, pageContent)
                             }
                         }
+                    }
+                }
                     }
                 }
 
@@ -5420,8 +5457,22 @@ private fun StormApp(
                             )
                         },
                         previewContent = { style ->
-                            CompositionLocalProvider(LocalPlayerDock provides activeDock) {
-                                nowPlaying(playerSong, style)
+                            // Mirror cached GPU snapshot if available instead of double-rendering a full
+                            // second live player tree, saving GPU & CPU resources.
+                            val mirrored = PlayerSnapshotCache.get(style, playerSong.videoId)
+                            if (mirrored != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = mirrored,
+                                    contentDescription = style.name,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black),
+                                )
+                            } else {
+                                CompositionLocalProvider(LocalPlayerDock provides activeDock) {
+                                    nowPlaying(playerSong, style)
+                                }
                             }
                         },
                     )

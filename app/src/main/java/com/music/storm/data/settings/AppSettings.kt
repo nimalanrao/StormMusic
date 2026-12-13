@@ -668,6 +668,14 @@ object AppSettings {
     val convxGlassSidePanelSurfaceOpacity = MutableStateFlow(0.75f)
     val convxGlassSidePanelTextColor = MutableStateFlow(0)
     val topBarBlurStyle = MutableStateFlow(TopBarBlurStyle.HAZE_PROGRESSIVE)
+    /** How far down the top progressive blur bleeds (0.15f..1.5f, default 0.45f). */
+    val progressiveBlurDepth = MutableStateFlow(0.45f)
+
+    /** Master toggle for custom per-format audio decoder priority list under Playback. */
+    val customAudioDecodersEnabled = MutableStateFlow(false)
+
+    /** Concurrent source threads for downloads & stream lookups (1, 2, or 3). */
+    val sourceThreads = MutableStateFlow(2)
 
     // Developer Options
     val showFpsCounter = MutableStateFlow(false)
@@ -1325,6 +1333,9 @@ object AppSettings {
         topBarBlurStyle.value = runCatching {
             TopBarBlurStyle.valueOf(prefs.getString(KEY_TOP_BAR_BLUR_STYLE, TopBarBlurStyle.HAZE_PROGRESSIVE.name) ?: TopBarBlurStyle.HAZE_PROGRESSIVE.name)
         }.getOrDefault(TopBarBlurStyle.HAZE_PROGRESSIVE)
+        progressiveBlurDepth.value = prefs.getFloat(KEY_PROGRESSIVE_BLUR_DEPTH, 0.45f).coerceIn(0.15f, 1.5f)
+        customAudioDecodersEnabled.value = prefs.getBoolean(KEY_CUSTOM_AUDIO_DECODERS_ENABLED, false)
+        sourceThreads.value = prefs.getInt(KEY_SOURCE_THREADS, 2).coerceIn(1, 3)
         showFpsCounter.value = prefs.getBoolean(KEY_SHOW_FPS_COUNTER, false)
         bypassSourcesOutputRestriction.value = prefs.getBoolean(KEY_BYPASS_SOURCES_OUTPUT, false)
         bypassStreamingOnlyRestriction.value = prefs.getBoolean(KEY_BYPASS_STREAMING_ONLY, false)
@@ -1957,6 +1968,24 @@ object AppSettings {
         setConvxGlassSidePanelSurfaceOpacity(0.75f)
         setConvxGlassSidePanelTextColor(0)
         setTopBarBlurStyle(TopBarBlurStyle.HAZE_PROGRESSIVE)
+        setProgressiveBlurDepth(0.45f)
+    }
+
+    fun setProgressiveBlurDepth(value: Float) {
+        val c = value.coerceIn(0.15f, 1.5f)
+        progressiveBlurDepth.value = c
+        prefs.edit().putFloat(KEY_PROGRESSIVE_BLUR_DEPTH, c).apply()
+    }
+
+    fun setCustomAudioDecodersEnabled(value: Boolean) {
+        customAudioDecodersEnabled.value = value
+        prefs.edit().putBoolean(KEY_CUSTOM_AUDIO_DECODERS_ENABLED, value).apply()
+    }
+
+    fun setSourceThreads(value: Int) {
+        val c = value.coerceIn(1, 3)
+        sourceThreads.value = c
+        prefs.edit().putInt(KEY_SOURCE_THREADS, c).apply()
     }
 
     fun setConvxGlassVibrancy(value: Float) {
@@ -3109,6 +3138,9 @@ object AppSettings {
     private const val KEY_CONVX_GLASS_SIDE_PANEL_OPACITY = "convx_glass_side_panel_opacity"
     private const val KEY_CONVX_GLASS_SIDE_PANEL_TEXT_COLOR = "convx_glass_side_panel_text_color"
     private const val KEY_TOP_BAR_BLUR_STYLE = "top_bar_blur_style"
+    private const val KEY_PROGRESSIVE_BLUR_DEPTH = "progressive_blur_depth"
+    private const val KEY_CUSTOM_AUDIO_DECODERS_ENABLED = "custom_audio_decoders_enabled"
+    private const val KEY_SOURCE_THREADS = "source_threads"
     private const val KEY_SHOW_FPS_COUNTER = "show_fps_counter"
     private const val KEY_BYPASS_SOURCES_OUTPUT = "bypass_sources_output_restriction"
     private const val KEY_BYPASS_STREAMING_ONLY = "bypass_streaming_only_restriction"

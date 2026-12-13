@@ -2,8 +2,10 @@ package com.music.storm.ui.components
 
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -82,14 +84,18 @@ fun TopFadeBlur(
     pageColor: Color,
     modifier: Modifier = Modifier,
 ) {
+    // Lightweight basic Haze progressive blur (NOT the heavy Liquid Glass AGSL refraction engine)
+    // with user-customizable bleed depth so top titles stay crisp and readable.
+    val blurDepth by AppSettings.progressiveBlurDepth.collectAsStateWithLifecycle()
+    val clampedDepth = blurDepth.coerceIn(0.15f, 1.5f)
+    val statusOnly = androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val bleedHeight = statusOnly + (52.dp + FADE_RUN) * clampedDepth
+    val effectiveBlurRadius = (BLUR_MAX * clampedDepth.coerceAtLeast(0.45f)).coerceAtMost(28.dp)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(topBarHeight() + FADE_RUN)
-            // The strip is a third-resolution copy of the page, softer than the
-            // page itself even where the blur has run out, so ending it outright
-            // left a line across whatever text it ended on. Its last stretch
-            // fades out instead, handing over to the page underneath.
+            .height(bleedHeight)
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
@@ -98,7 +104,7 @@ fun TopFadeBlur(
             .hazeEffect(state = hazeState) {
                 backgroundColor = pageColor
                 tints = emptyList()
-                blurRadius = BLUR_MAX
+                blurRadius = effectiveBlurRadius
                 noiseFactor = 0f
                 inputScale = HazeInputScale.Fixed(0.33f)
                 progressive = HazeProgressive.verticalGradient(

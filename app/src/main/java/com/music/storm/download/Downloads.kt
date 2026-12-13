@@ -446,7 +446,7 @@ object Downloads {
             _active.update { it + (song.videoId to DownloadState.Queued) }
             DownloadSession.queued(song, from)
         }
-        val slots = Semaphore(BATCH_WORKERS)
+        val slots = Semaphore(AppSettings.sourceThreads.value.coerceIn(1, 3))
         try {
             coroutineScope {
                 claimed.forEach { song ->

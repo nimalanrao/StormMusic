@@ -5,6 +5,7 @@ import androidx.compose.ui.layout.ContentScale
 import com.music.storm.data.model.toSong
 import com.music.storm.ui.components.SwipeToQueueBox
 import com.music.storm.ui.components.contextClick
+import com.music.storm.ui.components.sharedArtworkCard
 import androidx.compose.ui.unit.Dp
 import com.music.storm.sharedui.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -169,6 +170,11 @@ fun SearchScreen(
      * about the results, and the switcher would just push them down.
      */
     sourceSwitcher: (@Composable () -> Unit)? = null,
+    /**
+     * Optional platform Liquid Glass segmented slider for the YouTube search
+     * category filters (`All | Songs | Videos | Albums | Artists | Playlists`).
+     */
+    filterSwitcher: (@Composable () -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -249,13 +255,19 @@ fun SearchScreen(
             // The same selector as the sources above it and a folder's tabs, so
             // the app has one look for "pick one of these".
             if (results != null && !suggesting && !searchingLibrary && !searchingAddons) {
-                PillSegmentedControl(
-                    options = SearchFilter.entries.map { it.label },
-                    selectedIndex = filter.ordinal,
-                    onSelect = { onFilterChange(SearchFilter.entries[it]) },
-                    liquidGlassSlider = true,
-                    modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 6.dp),
-                )
+                if (filterSwitcher != null) {
+                    Box(Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 6.dp)) {
+                        filterSwitcher()
+                    }
+                } else {
+                    PillSegmentedControl(
+                        options = SearchFilter.entries.map { it.label },
+                        selectedIndex = filter.ordinal,
+                        onSelect = { onFilterChange(SearchFilter.entries[it]) },
+                        liquidGlassSlider = true,
+                        modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 6.dp),
+                    )
+                }
             }
         }
 
@@ -963,7 +975,11 @@ private fun RecentSearchEntityRow(
                 .padding(start = PAGE_GUTTER, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(52.dp)) {
+            Box(
+                Modifier
+                    .sharedArtworkCard(if (entity.entityType != EntityType.TRACK) entity.id else null)
+                    .size(52.dp),
+            ) {
                 AsyncImage(
                     model = entity.artworkUrl,
                     contentDescription = null,
@@ -1032,6 +1048,7 @@ private fun BrowseRow(item: BrowseItem, onClick: () -> Unit, onLongPress: (() ->
             model = item.thumbnailUrl.artworkAt(ROW_ART_PX),
             contentDescription = null,
             modifier = Modifier
+                .sharedArtworkCard(item.browseId)
                 .size(52.dp)
                 .clip(
                     if (item.type == BrowseType.ARTIST) CircleShape

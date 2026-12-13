@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.music.storm.R
+import com.music.storm.data.listentogether.DirectIpParty
 import com.music.storm.data.listentogether.JamInviteLink
 import com.music.storm.data.listentogether.ListenTogether
 import com.music.storm.data.listentogether.PartyActivity
@@ -147,9 +148,13 @@ fun ListenTogetherScreen(
     val scope = rememberCoroutineScope()
 
     val state by ListenTogether.state.collectAsStateWithLifecycle()
+    val directIp by DirectIpParty.info.collectAsStateWithLifecycle()
     val customServer by ListenTogether.customServerUrl.collectAsStateWithLifecycle()
     val connectionState by ListenTogether.serverConnectionState.collectAsStateWithLifecycle()
     val activity by ListenTogether.activity.collectAsStateWithLifecycle()
+
+    var directIpInput by remember { mutableStateOf("") }
+    var directIpBusy by remember { mutableStateOf(false) }
 
     var codeInput by remember(inviteCode) { mutableStateOf(inviteCode.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
@@ -537,6 +542,137 @@ fun ListenTogetherScreen(
             }
         }
 
+        SettingsGroup(
+            header = "Direct IP-to-IP (Peer-to-Peer)",
+            footer = "Connect directly between devices over IP without a relay server or account sign-in (default port ${DirectIpParty.DEFAULT_PORT}).",
+        ) {
+            if (directIp.active) {
+                SettingsRow(
+                    icon = SfIcons.ContentCopy,
+                    title = if (directIp.role == DirectIpParty.Role.HOST) {
+                        "Hosting at ${directIp.address}"
+                    } else {
+                        "Connected to ${directIp.address}"
+                    },
+                    subtitle = "Tap to copy IP:Port · ${state.members.size} connected",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(directIp.address))
+                        Toast.makeText(context, "Copied ${directIp.address}", Toast.LENGTH_SHORT).show()
+                    },
+                )
+                RowDivider()
+                SettingsRow(
+                    icon = SfIcons.Logout,
+                    title = if (directIp.role == DirectIpParty.Role.HOST) {
+                        "Stop Hosting Direct IP Session"
+                    } else {
+                        "Disconnect Direct IP Session"
+                    },
+                    subtitle = "Closes the direct peer-to-peer socket immediately",
+                    onClick = { DirectIpParty.stop() },
+                )
+            } else {
+                val localIp = remember { DirectIpParty.detectLocalIpv4() }
+                SettingsRow(
+                    icon = SfIcons.Dns,
+                    title = "Host Direct IP Session",
+                    subtitle = "Open direct socket on $localIp:${DirectIpParty.DEFAULT_PORT}",
+                    enabled = !state.inParty && !directIpBusy,
+                    trailing = if (directIpBusy) ({ Spinner() }) else null,
+                    onClick = {
+                        directIpBusy = true
+                        failure = null
+                        scope.launch {
+                            DirectIpParty.startHost(
+                                displayName = nickname.ifBlank { "Host" },
+                            ).onSuccess { addr ->
+                                clipboard.setText(AnnotatedString(addr))
+                                Toast.makeText(context, "Hosting on $addr (copied)", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                failure = err.message
+                            }
+                            directIpBusy = false
+                        }
+                    },
+                )
+                RowDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ROW_INSET, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicTextField(
+                        value = directIpInput,
+                        onValueChange = { directIpInput = it },
+                        singleLine = true,
+                        enabled = !state.inParty && !directIpBusy,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (!state.inParty && !directIpBusy && directIpInput.isNotBlank()) {
+                                    directIpBusy = true
+                                    failure = null
+                                    scope.launch {
+                                        DirectIpParty.joinHost(
+                                            rawAddress = directIpInput,
+                                            displayName = nickname.ifBlank { "Peer" },
+                                        ).onFailure { err -> failure = err.message }
+                                        directIpBusy = false
+                                    }
+                                }
+                            },
+                        ),
+                        decorationBox = { inner ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                if (directIpInput.isEmpty()) {
+                                    Text(
+                                        text = "Host IP:Port (e.g. 192.168.1.42:${DirectIpParty.DEFAULT_PORT})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        enabled = !state.inParty && !directIpBusy && directIpInput.isNotBlank(),
+                        onClick = {
+                            directIpBusy = true
+                            failure = null
+                            scope.launch {
+                                DirectIpParty.joinHost(
+                                    rawAddress = directIpInput,
+                                    displayName = nickname.ifBlank { "Peer" },
+                                ).onFailure { err -> failure = err.message }
+                                directIpBusy = false
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = "Join",
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+
         // Last, and empty by default. Nobody setting up a party needs to think
         // about an address — there is one built in — so this is where somebody
         // running their own server comes looking, rather than the first thing
@@ -580,7 +716,17 @@ fun ListenTogetherScreen(
             )
         }
 
-        Spacer(Modifier.height(32.dp))
+        Text(
+            text = "Warning: Direct IP-to-IP connects with no relay or encryption protection and exposes your IP address directly. Do not use it unless you fully trust the person you are listening with.",
+            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+            color = Color(0xFFFF3B30),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = GROUP_INSET + 8.dp, vertical = 14.dp),
+        )
+
+        Spacer(Modifier.height(24.dp))
     }
 }
 

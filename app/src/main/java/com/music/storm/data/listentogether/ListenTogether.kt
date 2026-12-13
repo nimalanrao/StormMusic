@@ -1072,9 +1072,17 @@ object ListenTogether {
         }
     }
 
+    internal fun applyDirectIpState(next: State) {
+        _state.value = next
+    }
+
     /** Give up this device's slot. The party carries on without it. */
     suspend fun leaveParty() = switchMutex.withLock {
         withContext(Dispatchers.IO) {
+            if (DirectIpParty.isActive) {
+                DirectIpParty.stop()
+                return@withContext
+            }
             val code = _state.value.code
             val held = token
             val currentServer = activePartyServerBase ?: resolveHttpBase(effectiveIdleServerBase())
@@ -1159,6 +1167,10 @@ object ListenTogether {
     }
 
     private fun send(frame: JsonObject) {
+        if (DirectIpParty.isActive) {
+            DirectIpParty.sendControl(frame)
+            return
+        }
         val live = session ?: return
         scope.launch {
             runCatching { live.send(Frame.Text(frame.toString())) }
@@ -1205,7 +1217,11 @@ object ListenTogether {
         val playback = _state.value.playback
         val track = playback.track ?: return null
         if (!playback.isPlaying) return playback.positionMs
-        val serverNow = clock.serverNowMs() ?: return playback.effectivePositionMs
+        val serverNow = if (DirectIpParty.isActive) {
+            DirectIpParty.estimatedHostNowMs()
+        } else {
+            clock.serverNowMs()
+        } ?: return playback.effectivePositionMs
         val elapsed = (serverNow - playback.anchorMs).coerceAtLeast(0)
         val position = playback.positionMs + elapsed
         val duration = track.durationMs
@@ -1220,7 +1236,11 @@ object ListenTogether {
     fun msUntilStart(): Long {
         val playback = _state.value.playback
         if (!playback.isPlaying) return 0
-        val serverNow = clock.serverNowMs() ?: return 0
+        val serverNow = if (DirectIpParty.isActive) {
+            DirectIpParty.estimatedHostNowMs()
+        } else {
+            clock.serverNowMs()
+        } ?: return 0
         return (playback.anchorMs - serverNow).coerceAtLeast(0)
     }
 

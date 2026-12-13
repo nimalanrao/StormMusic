@@ -11,10 +11,15 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -23,6 +28,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -331,7 +337,8 @@ fun SettingsScreen(
     val showFpsCounter by AppSettings.showFpsCounter.collectAsStateWithLifecycle()
     val bypassSourcesOutput by AppSettings.bypassSourcesOutputRestriction.collectAsStateWithLifecycle()
     val bypassStreamingOnly by AppSettings.bypassStreamingOnlyRestriction.collectAsStateWithLifecycle()
-    val stormDiscordDismissed by AppSettings.stormDiscordBannerDismissed.collectAsStateWithLifecycle()
+    val customAudioDecodersEnabled by AppSettings.customAudioDecodersEnabled.collectAsStateWithLifecycle()
+    var showChangelogDialog by remember { mutableStateOf(false) }
     val translationLanguage by AppSettings.translationLanguage.collectAsStateWithLifecycle()
     val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
     val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
@@ -545,17 +552,64 @@ fun SettingsScreen(
             .padding(contentPadding),
     ) {
         SettingsPageTitle(stringResource(section?.title ?: R.string.settings))
-        if (section == null && searchQuery.isBlank() && !stormDiscordDismissed) {
-            StormDiscordBanner(
-                onJoin = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/6PyEWuxvX")),
-                        )
-                    }
-                },
-                onDismiss = { AppSettings.setStormDiscordBannerDismissed(true) },
-            )
+        if (section == null && searchQuery.isBlank()) {
+            SettingsGroup {
+                SettingsRow(
+                    iconContent = {
+                        Box(
+                            modifier = Modifier
+                                .size(ICON_SIZE)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xFF5865F2)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_discord_logo),
+                                contentDescription = "Storm Discord",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    },
+                    title = "Join Storm Discord",
+                    subtitle = "Sneak peeks, beta updates, polls & community",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/6PyEWuxvX")),
+                            )
+                        }
+                    },
+                )
+                RowDivider()
+                SettingsRow(
+                    iconContent = {
+                        Box(
+                            modifier = Modifier
+                                .size(ICON_SIZE)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xFF24292F)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_github_logo),
+                                contentDescription = "GitHub Repository",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    },
+                    title = "GitHub Repository",
+                    subtitle = "github.com/nimalanrao/StormMusic",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/nimalanrao/StormMusic")),
+                            )
+                        }
+                    },
+                )
+            }
         }
         if (section == null) {
             SearchField(
@@ -1140,62 +1194,98 @@ fun SettingsScreen(
                 AudioDecoders.Format.MP3.key to mp3DecodersEnabled,
                 AudioDecoders.Format.VORBIS.key to vorbisDecodersEnabled,
             )
-            AudioDecoders.Format.entries.forEach { format ->
-                val entries = AudioDecoders.displayEntries(format, decoderSavedOrders.getValue(format.key))
-                if (entries.isEmpty()) return@forEach
-                val enabled = AudioDecoders.displayEnabled(format, decoderSavedEnabledSets.getValue(format.key))
-                SearchableSettingsGroup(
-                    search,
-                    header = if (format == AudioDecoders.Format.FLAC) stringResource(R.string.audio_decoders) else null,
-                ) {
-                    val keywords = mutableListOf("decoder", "codec", "rust", "symphonia", format.key)
-                    if (format == AudioDecoders.Format.FLAC) keywords += "samsung"
-                    row(format.label, *keywords.toTypedArray()) {
-                        DecoderFormatHeader(label = format.label)
-                        ReorderableDecoderList(
-                            format = format,
-                            entries = entries,
-                            enabled = enabled,
-                            onReorder = { AppSettings.setDecoderOrderFor(format.key, it.map(AudioDecoders.Entry::name)) },
-                            onToggle = { entry ->
-                                val next = if (entry.name in enabled) {
-                                    if (enabled.size <= 1) return@ReorderableDecoderList
-                                    enabled - entry.name
-                                } else {
-                                    enabled + entry.name
+            SearchableSettingsGroup(
+                search,
+                header = stringResource(R.string.audio_decoders),
+                footer = if (!customAudioDecodersEnabled) {
+                    "Enable to pick and reorder per-format audio decoders, including Rust Symphonia in-process codecs."
+                } else {
+                    null
+                },
+            ) {
+                row("New Audio Decoder", "decoder", "codec", "rust", "symphonia", "flac", "aac", "opus", "mp3") {
+                    SettingsRow(
+                        icon = SfIcons.GraphicEq,
+                        title = "New Audio Decoder",
+                        subtitle = if (customAudioDecodersEnabled) {
+                            "Custom per-format decoder priority active"
+                        } else {
+                            "Using system default decoder order"
+                        },
+                        trailing = {
+                            IosSwitch(
+                                checked = customAudioDecodersEnabled,
+                                onCheckedChange = AppSettings::setCustomAudioDecodersEnabled,
+                            )
+                        },
+                        onClick = { AppSettings.setCustomAudioDecodersEnabled(!customAudioDecodersEnabled) },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = customAudioDecodersEnabled,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 320f),
+                ) + fadeIn(tween(220)),
+                exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    AudioDecoders.Format.entries.forEach { format ->
+                        val entries = AudioDecoders.displayEntries(format, decoderSavedOrders.getValue(format.key))
+                        if (entries.isEmpty()) return@forEach
+                        val enabled = AudioDecoders.displayEnabled(format, decoderSavedEnabledSets.getValue(format.key))
+                        SearchableSettingsGroup(search) {
+                            val keywords = mutableListOf("decoder", "codec", "rust", "symphonia", format.key)
+                            if (format == AudioDecoders.Format.FLAC) keywords += "samsung"
+                            row(format.label, *keywords.toTypedArray()) {
+                                DecoderFormatHeader(label = format.label)
+                                ReorderableDecoderList(
+                                    format = format,
+                                    entries = entries,
+                                    enabled = enabled,
+                                    onReorder = { AppSettings.setDecoderOrderFor(format.key, it.map(AudioDecoders.Entry::name)) },
+                                    onToggle = { entry ->
+                                        val next = if (entry.name in enabled) {
+                                            if (enabled.size <= 1) return@ReorderableDecoderList
+                                            enabled - entry.name
+                                        } else {
+                                            enabled + entry.name
+                                        }
+                                        AppSettings.setDecoderOrderFor(format.key, entries.map { it.name })
+                                        AppSettings.setDecodersEnabledFor(format.key, next)
+                                    },
+                                )
+                            }
+                            if (format == AudioDecoders.Format.FLAC &&
+                                outputPcmMode == OutputPcmMode.FLOAT_32 &&
+                                entries.any { it.kind == AudioDecoders.Kind.SAMSUNG && it.name in enabled }
+                            ) {
+                                row(format.label, "decoder", "samsung", "float", divided = false) {
+                                    Text(
+                                        text = stringResource(R.string.flac_decoder_samsung_float_warning),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = ROW_INSET, vertical = 9.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                                AppSettings.setDecoderOrderFor(format.key, entries.map { it.name })
-                                AppSettings.setDecodersEnabledFor(format.key, next)
-                            },
-                        )
+                            }
+                        }
                     }
-                    if (format == AudioDecoders.Format.FLAC &&
-                        outputPcmMode == OutputPcmMode.FLOAT_32 &&
-                        entries.any { it.kind == AudioDecoders.Kind.SAMSUNG && it.name in enabled }
+                    SearchableSettingsGroup(
+                        search,
+                        footer = stringResource(R.string.flac_decoder_list_order),
                     ) {
-                        row(format.label, "decoder", "samsung", "float", divided = false) {
-                            Text(
-                                text = stringResource(R.string.flac_decoder_samsung_float_warning),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = ROW_INSET, vertical = 9.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        row(stringResource(R.string.reset_to_default), "decoder", "reset", "default", divided = false) {
+                            SettingsRow(
+                                title = stringResource(R.string.reset_to_default),
+                                onClick = AppSettings::resetAudioDecoderSettings,
+                                trailing = {},
                             )
                         }
                     }
-                }
-            }
-            SearchableSettingsGroup(
-                search,
-                footer = stringResource(R.string.flac_decoder_list_order),
-            ) {
-                row(stringResource(R.string.reset_to_default), "decoder", "reset", "default", divided = false) {
-                    SettingsRow(
-                        title = stringResource(R.string.reset_to_default),
-                        onClick = AppSettings::resetAudioDecoderSettings,
-                        trailing = {},
-                    )
                 }
             }
         }
@@ -1325,14 +1415,17 @@ fun SettingsScreen(
                         )
                         val cardShape = ContinuousRoundedRectangle(22.dp)
                         if (capturedSnapshot != null) {
+                            val snapshotRatio = (capturedSnapshot.width.toFloat() / capturedSnapshot.height.toFloat())
+                                .coerceIn(0.4f, 0.75f)
                             androidx.compose.foundation.Image(
                                 bitmap = capturedSnapshot,
                                 contentDescription = playerTheme.localizedLabel(),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                 modifier = Modifier
-                                    .width(156.dp)
-                                    .height(276.dp)
+                                    .height(296.dp)
+                                    .aspectRatio(snapshotRatio)
                                     .clip(cardShape)
+                                    .background(Color.Black)
                                     .border(1.dp, Color.White.copy(alpha = 0.18f), cardShape),
                             )
                         } else when (playerTheme) {
@@ -1834,21 +1927,11 @@ fun SettingsScreen(
                     SettingsRow(
                         icon = SfIcons.Tune,
                         title = advancedLiquidGlassTitle,
-                        subtitle = "Live preview, diffusion, tint and optics",
+                        subtitle = "Live preview, presets, tint, optics & progressive blur",
                         value = glassDiffusionLabel(glassDiffusion),
                         enabled = liquidGlassSupported,
                         onClick = onOpenAdvancedLiquidGlass,
                     )
-                }
-                if (liquidGlass && liquidGlassSupported) {
-                    val progressiveBlurTitle = stringResource(R.string.progressive_blur)
-                    row(progressiveBlurTitle, "blur", "status bar", "top", divided = false) {
-                        SettingsSubRow(
-                            title = progressiveBlurTitle,
-                            checked = progressiveBlur,
-                            onCheckedChange = AppSettings::setProgressiveBlur,
-                        )
-                    }
                 }
             }
 
@@ -2588,7 +2671,7 @@ fun SettingsScreen(
                     else -> "Current version: $displayVersion · Tap to check GitHub"
                 }
                 SettingsRow(
-                    icon = SfIcons.AutoAwesome,
+                    icon = SfIcons.Download,
                     title = "Check for Updates",
                     subtitle = updateSubtitle,
                     badge = availableUpdate?.let { "v${it.version}" },
@@ -2623,6 +2706,14 @@ fun SettingsScreen(
                     value = displayVersion,
                 )
             }
+            row("Changelogs", "changelog", "whats new", "release notes", "0.06", "updates") {
+                SettingsRow(
+                    icon = Icons.AutoMirrored.Rounded.Notes,
+                    title = "What's New & Changelogs",
+                    subtitle = "Storm $displayVersion release notes",
+                    onClick = { showChangelogDialog = true },
+                )
+            }
             row("Storm Discord", "discord", "community", "sneak peeks", "support", "chat") {
                 SettingsRow(
                     iconContent = {
@@ -2652,6 +2743,38 @@ fun SettingsScreen(
                     },
                 )
             }
+            row("GitHub Repository", "github", "source", "repo", "stormmusic", "open source") {
+                SettingsRow(
+                    iconContent = {
+                        Box(
+                            modifier = Modifier
+                                .size(ICON_SIZE)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xFF24292F)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_github_logo),
+                                contentDescription = "GitHub Repository",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    },
+                    title = "GitHub Repository",
+                    subtitle = "github.com/nimalanrao/StormMusic",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/nimalanrao/StormMusic")),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = "Credits") {
             row("nimalanrao", "github", "credits", "developer") {
                 CreditProfileRow(
                     name = "nimalanrao",
@@ -2666,7 +2789,52 @@ fun SettingsScreen(
                     },
                 )
             }
-            row("ighqs", "github", "credits", "developer") {
+            row("Mochy Music", "mochy", "styles", "poster", "github", "credits") {
+                CreditProfileRow(
+                    name = "Mochy Music",
+                    handle = "github.com/realidkroo/Mochy-Music",
+                    avatarUrl = "https://github.com/realidkroo.png",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realidkroo/Mochy-Music")),
+                            )
+                        }
+                    },
+                )
+            }
+            row("BitChord", "bitchord", "base", "decoders", "github", "credits") {
+                CreditProfileRow(
+                    name = "BitChord",
+                    handle = "github.com/kushagrasinghx/BitChord",
+                    avatarUrl = "https://github.com/kushagrasinghx.png",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kushagrasinghx/BitChord")),
+                            )
+                        }
+                    },
+                )
+            }
+            row("Glasmio", "glasmio", "liquid glass", "slider", "github", "credits") {
+                CreditProfileRow(
+                    name = "Glasmio",
+                    handle = "github.com/neoruaa/Glasmio",
+                    avatarUrl = "https://github.com/neoruaa.png",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/neoruaa/Glasmio")),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = "Contributors & Special Thanks") {
+            row("ighqs", "github", "contributors", "thanks") {
                 CreditProfileRow(
                     name = "ighqs",
                     handle = "github.com/ighqs",
@@ -2680,7 +2848,7 @@ fun SettingsScreen(
                     },
                 )
             }
-            row("Mochy Music", "Roo", "realidkroo", "github", "credits", "poster") {
+            row("Mochy Music", "Roo", "realidkroo", "github", "contributors", "thanks") {
                 CreditProfileRow(
                     name = "Mochy Music · Roo",
                     handle = "github.com/realidkroo/Mochy-Music",
@@ -2694,7 +2862,7 @@ fun SettingsScreen(
                     },
                 )
             }
-            row("Mochy Music", "key", "realkeichi", "github", "credits") {
+            row("Mochy Music", "key", "realkeichi", "github", "contributors", "thanks") {
                 CreditProfileRow(
                     name = "Mochy Music · key",
                     handle = "github.com/realkeichi",
@@ -2728,6 +2896,13 @@ fun SettingsScreen(
                     .padding(top = 24.dp, bottom = 8.dp),
             )
         }
+    }
+
+    if (showChangelogDialog) {
+        StormChangelogDialog(
+            versionLabel = version,
+            onDismiss = { showChangelogDialog = false },
+        )
     }
 
     // Everything in the Cached songs folder goes with it, so say so first.
@@ -4277,72 +4452,97 @@ internal fun <T> ChoiceGroup(
 }
 
 @Composable
-private fun StormDiscordBanner(
-    onJoin: () -> Unit,
+private fun StormChangelogDialog(
+    versionLabel: String,
     onDismiss: () -> Unit,
 ) {
-    val cardShape = ContinuousRoundedRectangle(18.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = GROUP_INSET, end = GROUP_INSET, bottom = 12.dp)
-            .clip(cardShape)
-            .background(
-                androidx.compose.ui.graphics.Brush.linearGradient(
-                    colors = listOf(Color(0xFF5865F2), Color(0xFF404EED)),
-                ),
-            )
-            .clickable(onClick = onJoin)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_discord_logo),
-                    contentDescription = "Storm Discord",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Join Storm Discord",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Get sneak peeks, beta updates, feature polls, and hang out with the community.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.88f),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.22f))
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Dismiss",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
+    val entries = remember {
+        listOf(
+            "Liquid Glass Engine & Customization" to listOf(
+                "Unified 1-layer Convx Liquid Glass engine across both Mini Player and Bottom Navigation Bar + Search circle.",
+                "Glasmio Liquid Glass sliders, Liquid / Blur / Transparent / Crystal presets, and iOS 3-tab Color Picker (Grid, Spectrum, Sliders).",
+                "Isolated Refraction Test with normal album covers that never collapses the real bottom bar.",
+                "Progressive Blur moved into Liquid Glass with customizable bleed depth slider.",
+                "Clean SF-style monochrome iOS icons across every Liquid Glass option.",
+            ),
+            "Player Styles, Previews & Transitions" to listOf(
+                "Mochy Styles selector with 1:1 animations, accidental-tap guard until animation settles, and zero-overhead snapshot mirroring.",
+                "Fixed Appearance player theme preview cutoff with exact aspect-ratio fit mirroring.",
+                "Smooth small-to-big shared-element album cover transitions across Home, Search, Library, Radio, and Detail screens.",
+                "Removed Turntable theme to focus on Default, Classic Pod, and Poster.",
+            ),
+            "Performance & Navigation" to listOf(
+                "Eliminated tab-switching frame drops by removing full-screen tab blur and bounding Coil 3 concurrent image decodes.",
+                "Smoother Home scrolling, 3-dot menus, and Video Canvas playback with zero FPS drops.",
+                "Glasmio Liquid Glass segmented filter slider in Search (All, Songs, Videos, Albums, Artists, Playlists).",
+            ),
+            "Audio Decoders, Sources & Listen Together" to listOf(
+                "Per-format Audio Decoders (incl. Rust Symphonia in-process codecs) with master morph toggle, Liquid Glass switches, and spring drag-reorder.",
+                "Source Threads (1–3 concurrent downloads/streams) and spring drag-reorder in Sources, plus Serein Music featured source.",
+                "Listen Together Direct IP-to-IP mode (peer-to-peer with no relay protection) with security warning.",
+                "Developer Options: real-time FPS counter, Bypass Sources Output Restriction, and Bypass Streaming-Only Restriction.",
+                "Storm Fonts hosted directly on GitHub with smooth crossfade transitions and strict .ttf/.otf file picking.",
+            ),
+        )
     }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = "What's New",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Storm $versionLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                entries.forEach { (sectionTitle, bullets) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = sectionTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        bullets.forEach { line ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "•",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+    )
 }

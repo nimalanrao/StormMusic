@@ -7636,9 +7636,17 @@ class PlaybackService : MediaLibraryService() {
                     requiresSecureDecoder,
                     requiresTunnelingDecoder,
                 )
-                AudioDecoders.formatFor(mimeType)?.let { format ->
-                    AudioDecoders.orderForPlayback(format, candidates) { it.name }
-                } ?: candidates
+                if (AppSettings.customAudioDecodersEnabled.value) {
+                    AudioDecoders.formatFor(mimeType)?.let { format ->
+                        AudioDecoders.orderForPlayback(format, candidates) { it.name }
+                    } ?: candidates
+                } else if (mimeType == MimeTypes.AUDIO_FLAC) {
+                    AudioOutputPolicy.preferInprocFlacDecoder(
+                        candidates.filterNot { AudioOutputPolicy.isUnsafeFloatFlacDecoder(it.name) },
+                    ) { it.name }
+                } else {
+                    candidates
+                }
             }
         }
 

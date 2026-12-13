@@ -2,6 +2,7 @@ package com.music.storm.ui.screens
 
 import com.music.storm.ui.components.trackArtSize
 import com.music.storm.ui.components.contextClick
+import com.music.storm.ui.components.sharedArtworkCard
 import com.music.storm.ui.AppUi
 import com.music.storm.sharedui.resources.*
 import org.jetbrains.compose.resources.painterResource
@@ -1020,6 +1021,7 @@ internal fun ShelfCard(
             else -> {
                 Box(
                     modifier = Modifier
+                        .sharedArtworkCard(item.browseId)
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .clip(SquircleShape(12.dp))

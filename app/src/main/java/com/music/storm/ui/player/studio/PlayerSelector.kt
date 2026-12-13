@@ -138,7 +138,17 @@ fun PlayerSelectorOverlay(
     }
     if (!shown) return
     val active = studio.stage == StudioStage.SELECTOR
-    if (active) BackHandler { studio.back() }
+    // Only allow tapping cards / Edit / Set / Back once the open & swipe animations
+    // are completely DONE, preventing accidental taps while the menu is still animating.
+    val interactiveReady by remember(studio) {
+        derivedStateOf {
+            studio.stage == StudioStage.SELECTOR &&
+                studio.selector.value >= 0.985f &&
+                !studio.selector.settling &&
+                !studio.page.settling
+        }
+    }
+    if (active) BackHandler { if (interactiveReady) studio.back() }
 
     val density = LocalDensity.current
     val statusTop = WindowInsets.statusBarsIgnoringVisibility
@@ -215,6 +225,7 @@ fun PlayerSelectorOverlay(
                             val velocity = tracker.calculateVelocity()
                             when (mode) {
                                 0 -> if (released) {
+                                    if (!interactiveReady) return@awaitEachGesture
                                     if (caught) {
                                         studio.page.animateTo(studio.page.value.roundToInt().coerceIn(0, lastColumn).toFloat())
                                         return@awaitEachGesture
@@ -358,7 +369,7 @@ fun PlayerSelectorOverlay(
                         .size(30.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.12f))
-                        .clickable(enabled = active) { studio.back() },
+                        .clickable(enabled = interactiveReady) { studio.back() },
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ChevronLeft,
@@ -437,13 +448,13 @@ fun PlayerSelectorOverlay(
                 ) {
                     StudioPillButton(
                         label = "Edit",
-                        enabled = active,
+                        enabled = interactiveReady,
                         onClick = { onEdit(focused) },
                         modifier = Modifier.weight(1f),
                     )
                     StudioPillButton(
                         label = "Set",
-                        enabled = active,
+                        enabled = interactiveReady,
                         onClick = { currentOnSet(focused, 0f) },
                         modifier = Modifier.weight(1f),
                     )

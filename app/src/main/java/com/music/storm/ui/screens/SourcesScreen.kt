@@ -12,9 +12,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.music.storm.playback.audio.LosslessOutput
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.music.storm.ui.haptics.Haptic
+import com.music.storm.ui.haptics.rememberHaptics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -139,6 +147,7 @@ fun SourcesScreen(
     val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
     val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
     val upgradeLengthSlackSeconds by AppSettings.upgradeLengthSlackSeconds.collectAsStateWithLifecycle()
+    val sourceThreads by AppSettings.sourceThreads.collectAsStateWithLifecycle()
     val webdavUrl by AppSettings.webdavUrl.collectAsStateWithLifecycle()
     val webdavUsername by AppSettings.webdavUsername.collectAsStateWithLifecycle()
     val webdavPassword by AppSettings.webdavPassword.collectAsStateWithLifecycle()
@@ -325,6 +334,49 @@ fun SourcesScreen(
             AddSourceRow(
                 onClick = { onEditSource(SourceConfig(kind = SourceKind.ADDON)) },
             )
+        }
+
+        SettingsGroup(
+            header = "Source Threads",
+            footer = "Choose how many concurrent downloads and source streams Storm runs at once (1 to 3 threads).",
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ROW_INSET, vertical = 12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = SfIcons.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(ICON_SIZE),
+                    )
+                    Spacer(Modifier.width(ICON_GAP))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Concurrent Threads",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = if (sourceThreads == 1) "1 thread (lightest battery & network)"
+                            else "$sourceThreads concurrent downloads & streams",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                SegmentedControl(
+                    options = listOf("1 Thread", "2 Threads", "3 Threads"),
+                    selectedIndex = (sourceThreads - 1).coerceIn(0, 2),
+                    onSelect = { idx -> AppSettings.setSourceThreads(idx + 1) },
+                )
+            }
         }
 
         // A personal library rather than a catalogue in the order above: it
@@ -516,6 +568,7 @@ private fun ReorderableAddons(
         return
     }
 
+    val haptics = rememberHaptics()
     var liveOrder by remember(addons) { mutableStateOf(addons) }
     var dragged by remember { mutableStateOf<String?>(null) }
 
@@ -525,12 +578,6 @@ private fun ReorderableAddons(
     /** Which slot of [liveOrder] it began on. */
     var startIndex by remember { mutableIntStateOf(0) }
 
-    // Each row's height — the row plus its trailing hairline, measured off the
-    // wrapper holding both — by addon id. Per row rather than one shared pitch,
-    // because a row's status line wraps to as many lines as its message needs,
-    // so an addon with an error stands taller than its neighbours. Frozen for
-    // the duration of a gesture so a relayout mid-drag cannot move the
-    // boundaries the drag is being measured against underneath it.
     val heights = remember { mutableStateMapOf<String, Float>() }
     var lockedHeights by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
 
@@ -538,38 +585,64 @@ private fun ReorderableAddons(
     var slotShift by remember { mutableFloatStateOf(0f) }
 
     liveOrder.forEachIndexed { index, config ->
-        // Keyed on the config's id so this composable — gesture and all —
-        // follows that addon from slot to slot. Matched by position instead,
-        // the first swap would change the key under the finger, restart the
-        // `pointerInput` coroutine mid-gesture, and stall the drag one swap
-        // after it started.
         key(config.id) {
             val isDragging = config.id == dragged
+            var previousIndex by remember { mutableIntStateOf(index) }
+            val siblingOffset = remember { Animatable(0f) }
+            LaunchedEffect(index) {
+                val delta = previousIndex - index
+                previousIndex = index
+                val h = lockedHeights[config.id] ?: heights[config.id] ?: 0f
+                if (!isDragging && delta != 0 && h > 0f) {
+                    siblingOffset.snapTo(delta * h)
+                    siblingOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.82f,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )
+                }
+            }
+            val dragScale by animateFloatAsState(
+                targetValue = if (isDragging) 1.02f else 1f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                label = "sourceDragScale",
+            )
+            val dragBg by animateColorAsState(
+                targetValue = if (isDragging) {
+                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f)
+                } else {
+                    Color.Transparent
+                },
+                label = "sourceDragBg",
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .zIndex(if (isDragging) 1f else 0f)
+                    .zIndex(if (isDragging) 2f else 0f)
                     .onSizeChanged { heights[config.id] = it.height.toFloat() }
                     .graphicsLayer {
-                        // Read in the draw phase, so a drag moves the row
-                        // without recomposing the list at all. The row sits
-                        // wherever the finger has carried it from where it was
-                        // picked up, less whatever the swaps have already moved
-                        // its slot — so a swap relocates the slot and shortens
-                        // this by exactly as much, and the row does not budge.
-                        translationY = if (isDragging) totalDrag - slotShift else 0f
-                    },
+                        translationY = if (isDragging) totalDrag - slotShift else siblingOffset.value
+                        scaleX = dragScale
+                        scaleY = dragScale
+                        shadowElevation = if (isDragging) 14.dp.toPx() else 0f
+                        shape = RoundedCornerShape(14.dp)
+                        clip = isDragging
+                    }
+                    .background(dragBg),
             ) {
                 row(index + 1, config) {
                     Icon(
                         imageVector = SfIcons.DragHandle,
                         contentDescription = stringResource(R.string.drag_to_reorder),
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                        tint = if (isDragging) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+                        },
                         modifier = Modifier
-                            .size(20.dp)
-                            // A constant key on purpose: the row is pinned by
-                            // [key] above, so nothing about a reorder should
-                            // restart this coroutine.
+                            .size(22.dp)
                             .pointerInput(Unit) {
                                 detectDragGestures(
                                     onDragStart = {
@@ -578,6 +651,7 @@ private fun ReorderableAddons(
                                         slotShift = 0f
                                         startIndex = liveOrder.indexOfFirst { it.id == config.id }
                                         lockedHeights = heights.toMap()
+                                        haptics.play(Haptic.Tap)
                                     },
                                     onDrag = { change, delta ->
                                         change.consume()
@@ -585,27 +659,12 @@ private fun ReorderableAddons(
                                         var at = liveOrder.indexOfFirst { it.id == config.id }
                                         if (at < 0 || lockedHeights.isEmpty()) return@detectDragGestures
 
-                                        // Held past either end the row stops
-                                        // there under the finger, rather than
-                                        // running off the list and having to be
-                                        // dragged all the way back. The ends are
-                                        // the rows above and below the slot it
-                                        // started in, taken from the current
-                                        // order with the swaps undone.
                                         val others = liveOrder.filterNot { it.id == config.id }
                                         totalDrag = (totalDrag + delta.y).coerceIn(
                                             -others.take(startIndex).sumOf { height(it.id).toDouble() }.toFloat(),
                                             others.drop(startIndex).sumOf { height(it.id).toDouble() }.toFloat(),
                                         )
 
-                                        // A loop, not an `if`: one pointer event
-                                        // can cover several rows when the finger
-                                        // is quick, and settling one row per
-                                        // event would leave the list trailing.
-                                        // A swap with a neighbour moves the slot
-                                        // by that neighbour's height, so the
-                                        // threshold is a share of the row being
-                                        // passed, whatever height either row is.
                                         while (true) {
                                             val offset = totalDrag - slotShift
                                             val below = liveOrder.getOrNull(at + 1)?.let { height(it.id) }
@@ -615,11 +674,13 @@ private fun ReorderableAddons(
                                                     .apply { add(at + 1, removeAt(at)) }
                                                 slotShift += below
                                                 at++
+                                                haptics.play(Haptic.Tick)
                                             } else if (above != null && above > 0f && offset < -above * SWAP_THRESHOLD) {
                                                 liveOrder = liveOrder.toMutableList()
                                                     .apply { add(at - 1, removeAt(at)) }
                                                 slotShift -= above
                                                 at--
+                                                haptics.play(Haptic.Tick)
                                             } else {
                                                 break
                                             }
@@ -641,10 +702,6 @@ private fun ReorderableAddons(
                             },
                     )
                 }
-                // After the row, not before it, so every wrapper is exactly one
-                // row plus one hairline — the height the drag measures it by.
-                // With the divider leading, the first wrapper was short by a
-                // rule.
                 RowDivider()
             }
         }
