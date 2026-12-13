@@ -1161,6 +1161,8 @@ fun NowPlayingScreen(
     val canvasCover = remember(canvas?.url) { mutableFloatStateOf(if (promotedCanvas?.incomingReady == true) 1f else 0f) }
     // What the main player stands on — see [PlayerTheme].
     val playerTheme by PlayerSettings.playerTheme.collectAsStateWithLifecycle()
+    var albumCoverExpanded by remember(song.videoId) { mutableStateOf(false) }
+    var albumCoverTapBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     // Both meshes follow a playing clip's colours. The blurred still cover has
     // nothing to re-tint, and each read is a GPU readback.
     val tintsOffClip = true
@@ -2913,7 +2915,7 @@ fun NowPlayingScreen(
                             // full-screen Spotify Canvas, though: that is the whole
                             // screen, and keeps playing under them, blurred live.
                             pausedForTransition = lyricsOpen || queueOpen || queueDragging ||
-                                collapseStarted || dockMoving || (overlayOpen.value && !fullscreen) ||
+                                collapseStarted || dockMoving || overlayOpen.value ||
                                 (standby && pair?.started != true) || (!standby && freezeOutgoingCanvas),
                             // Spotify's 9:16 Canvas is the phone background, so it
                             // covers every edge. Other providers retain the contained
@@ -4117,7 +4119,11 @@ fun NowPlayingScreen(
                                 // still the artwork as far as a finger is concerned, and
                                 // a band that breathed with the shrink would hand it
                                 // back and forth on every play and pause.
-                                .onGloballyPositioned { dismissBandTop = it.boundsInRoot().top }
+                                .onGloballyPositioned {
+                                    val rect = it.boundsInRoot()
+                                    dismissBandTop = rect.top
+                                    albumCoverTapBounds = rect
+                                }
                                 .graphicsLayer {
                                     // The paused shrink and the swipe nudge only make
                                     // sense on the full sleeve.
@@ -4126,18 +4132,19 @@ fun NowPlayingScreen(
                                     scaleY = idle
                                     translationX = swipeSettle.value * (1f - p())
                                 }
-                                // Collapsed, the sleeve is the way back: tapping the
-                                // thumbnail puts the queue or the lyrics away again.
-                                .then(
+                                // Collapsed, tapping the thumbnail puts queue/lyrics away.
+                                // Full sleeve: tapping expands artwork directly from cover bounds.
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
                                     if (queueOpen || lyricsOpen) {
-                                        Modifier.clickable {
-                                            queueOpen = false
-                                            closeLyrics()
-                                        }
+                                        queueOpen = false
+                                        closeLyrics()
                                     } else {
-                                        Modifier
-                                    },
-                                ),
+                                        albumCoverExpanded = true
+                                    }
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             // Measured stats stay on the sleeve's bottom centre. They
@@ -4800,6 +4807,85 @@ fun NowPlayingScreen(
         }
         }
         }
+        if (albumCoverExpanded) {
+            ExpandedAlbumCoverOverlay(
+                artworkUrl = song.thumbnailUrl?.artworkAt(ART_PX),
+                sourceBounds = albumCoverTapBounds,
+                onDismiss = { albumCoverExpanded = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedAlbumCoverOverlay(
+    artworkUrl: String?,
+    sourceBounds: androidx.compose.ui.geometry.Rect?,
+    onDismiss: () -> Unit,
+) {
+    val progress = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+
+    LaunchedEffect(Unit) {
+        progress.animateTo(
+            1f,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+        )
+    }
+
+    LaunchedEffect(closing) {
+        if (closing) {
+            progress.animateTo(
+                0f,
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 440f),
+            )
+            onDismiss()
+        }
+    }
+
+    PlayerBackHandler(enabled = !closing) { closing = true }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { if (!closing) closing = true },
+    ) {
+        val fullW = with(density) { maxWidth.toPx() }
+        val fullH = with(density) { maxHeight.toPx() }
+        val targetSide = minOf(fullW, fullH) * 0.94f
+        val targetLeft = (fullW - targetSide) * 0.5f
+        val targetTop = (fullH - targetSide) * 0.5f
+        val src = sourceBounds ?: androidx.compose.ui.geometry.Rect(
+            targetLeft, targetTop, targetLeft + targetSide, targetTop + targetSide,
+        )
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = progress.value * 0.92f }
+                .background(Color.Black),
+        )
+
+        val p = progress.value.coerceIn(0f, 1f)
+        val curW = src.width + (targetSide - src.width) * p
+        val curH = src.height + (targetSide - src.height) * p
+        val curX = src.left + (targetLeft - src.left) * p
+        val curY = src.top + (targetTop - src.top) * p
+        val cornerDp = (14f + (6f - 14f) * p).dp
+
+        AsyncImage(
+            model = artworkUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .offset { IntOffset(curX.roundToInt(), curY.roundToInt()) }
+                .size(with(density) { curW.toDp() }, with(density) { curH.toDp() })
+                .clip(RoundedCornerShape(cornerDp)),
+        )
     }
 }
 

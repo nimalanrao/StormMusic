@@ -72,6 +72,19 @@ enum class OutputPcmMode(val label: String) {
     FLOAT_32("32-bit float"),
 }
 
+/** 1:1 Convx Liquid Glass rendering style. */
+enum class ConvxGlassStyle {
+    LIQUID,
+    BLUR,
+    TRANSPARENT,
+}
+
+/** Top bar blur mode ported 1:1 from Convx. */
+enum class TopBarBlurStyle {
+    HAZE_PROGRESSIVE,
+    SINGLE_PASS,
+}
+
 /**
  * Which exclusive output, if any, a track is sent to unchanged. Declared in
  * the order the settings picker lists them; persisted by name, so the order
@@ -311,6 +324,43 @@ object AppSettings {
 
     /** Requested PCM representation at the Android AudioTrack boundary. */
     val outputPcmMode = MutableStateFlow(OutputPcmMode.PCM_16)
+
+    /**
+     * Decoder priority per format (`flac`, `aac`, `opus`, `mp3`, `vorbis`), as codec
+     * names top-first — see [com.music.storm.playback.AudioDecoders]. Empty until
+     * the listener reorders, which is how the player knows to keep its built-in default.
+     */
+    val flacDecoderOrder = MutableStateFlow<List<String>>(emptyList())
+    val aacDecoderOrder = MutableStateFlow<List<String>>(emptyList())
+    val opusDecoderOrder = MutableStateFlow<List<String>>(emptyList())
+    val mp3DecoderOrder = MutableStateFlow<List<String>>(emptyList())
+    val vorbisDecoderOrder = MutableStateFlow<List<String>>(emptyList())
+
+    /**
+     * Decoders the player may use, per format, as codec names. Null until the
+     * listener ticks one off, which is how the player knows to keep its built-in set.
+     */
+    val flacDecodersEnabled = MutableStateFlow<Set<String>?>(null)
+    val aacDecodersEnabled = MutableStateFlow<Set<String>?>(null)
+    val opusDecodersEnabled = MutableStateFlow<Set<String>?>(null)
+    val mp3DecodersEnabled = MutableStateFlow<Set<String>?>(null)
+    val vorbisDecodersEnabled = MutableStateFlow<Set<String>?>(null)
+
+    fun decoderOrderFor(formatKey: String): List<String> = when (formatKey) {
+        "aac" -> aacDecoderOrder.value
+        "opus" -> opusDecoderOrder.value
+        "mp3" -> mp3DecoderOrder.value
+        "vorbis" -> vorbisDecoderOrder.value
+        else -> flacDecoderOrder.value
+    }
+
+    fun decodersEnabledFor(formatKey: String): Set<String>? = when (formatKey) {
+        "aac" -> aacDecodersEnabled.value
+        "opus" -> opusDecodersEnabled.value
+        "mp3" -> mp3DecodersEnabled.value
+        "vorbis" -> vorbisDecodersEnabled.value
+        else -> flacDecodersEnabled.value
+    }
 
     /** Prefer an attached USB audio output over the system's normal route. */
     val preferUsbDac = MutableStateFlow(false)
@@ -589,6 +639,43 @@ object AppSettings {
 
     /** Glass frost/blur radius multiplier (0.25f..1.8f, default 1f). */
     val glassBlurStrength = MutableStateFlow(DefaultGlassBlurStrength)
+
+    // 1:1 Convx Liquid Glass engine customization settings
+    val convxGlassVibrancy = MutableStateFlow(2.0f)
+    val convxGlassBlurRadius = MutableStateFlow(3f)
+    val convxMenuBackdropResolution = MutableStateFlow(1.0f)
+    val convxGlassLensHeight = MutableStateFlow(0.60f)
+    val convxGlassLensAmount = MutableStateFlow(0.69f)
+    val convxGlassChromaticAberration = MutableStateFlow(false)
+    val convxGlassDepthEffect = MutableStateFlow(false)
+    val convxGlassSurfaceTintColor = MutableStateFlow(0)
+    val convxGlassSurfaceOpacity = MutableStateFlow(0.5f)
+    val convxGlassStyle = MutableStateFlow(ConvxGlassStyle.LIQUID)
+    val convxGlassPuckColor = MutableStateFlow(0)
+    val convxGlassPuckOpacity = MutableStateFlow(0.8f)
+    val convxGlassHighlightColor = MutableStateFlow(0)
+    val convxGlassHighlightOpacity = MutableStateFlow(0.33f)
+    val convxGlassAdaptiveContrast = MutableStateFlow(true)
+    val convxGlassTextColor = MutableStateFlow(0)
+    val convxGlassMiniPlayerEnabled = MutableStateFlow(true)
+    val convxGlassNavBarEnabled = MutableStateFlow(true)
+    val convxGlassSidePanelEnabled = MutableStateFlow(true)
+    val convxGlassSidePanelVibrancy = MutableStateFlow(1.2f)
+    val convxGlassSidePanelBlurRadius = MutableStateFlow(2f)
+    val convxGlassSidePanelLensHeight = MutableStateFlow(0.4f)
+    val convxGlassSidePanelLensAmount = MutableStateFlow(0.6f)
+    val convxGlassSidePanelColor = MutableStateFlow(0)
+    val convxGlassSidePanelSurfaceOpacity = MutableStateFlow(0.75f)
+    val convxGlassSidePanelTextColor = MutableStateFlow(0)
+    val topBarBlurStyle = MutableStateFlow(TopBarBlurStyle.HAZE_PROGRESSIVE)
+
+    // Developer Options
+    val showFpsCounter = MutableStateFlow(false)
+    val bypassSourcesOutputRestriction = MutableStateFlow(false)
+    val bypassStreamingOnlyRestriction = MutableStateFlow(false)
+
+    // Settings top Discord community banner
+    val stormDiscordBannerDismissed = MutableStateFlow(false)
 
     /** Automatically checks GitHub Releases for newer builds on app launch. */
     val autoCheckUpdates = MutableStateFlow(true)
@@ -1119,6 +1206,16 @@ object AppSettings {
             )
         }.getOrDefault(OutputPcmMode.PCM_16)
         preferUsbDac.value = prefs.getBoolean(KEY_PREFER_USB_DAC, false)
+        flacDecoderOrder.value = readDecoderOrder(KEY_FLAC_DECODER_ORDER)
+        flacDecodersEnabled.value = readDecodersEnabled(KEY_FLAC_DECODERS_ENABLED)
+        aacDecoderOrder.value = readDecoderOrder(KEY_AAC_DECODER_ORDER)
+        aacDecodersEnabled.value = readDecodersEnabled(KEY_AAC_DECODERS_ENABLED)
+        opusDecoderOrder.value = readDecoderOrder(KEY_OPUS_DECODER_ORDER)
+        opusDecodersEnabled.value = readDecodersEnabled(KEY_OPUS_DECODERS_ENABLED)
+        mp3DecoderOrder.value = readDecoderOrder(KEY_MP3_DECODER_ORDER)
+        mp3DecodersEnabled.value = readDecodersEnabled(KEY_MP3_DECODERS_ENABLED)
+        vorbisDecoderOrder.value = readDecoderOrder(KEY_VORBIS_DECODER_ORDER)
+        vorbisDecodersEnabled.value = readDecodersEnabled(KEY_VORBIS_DECODERS_ENABLED)
         bitPerfectMode.value = runCatching {
             BitPerfectMode.valueOf(prefs.getString(KEY_BIT_PERFECT_MODE, null) ?: BitPerfectMode.OFF.name)
         }.getOrDefault(BitPerfectMode.OFF)
@@ -1197,6 +1294,41 @@ object AppSettings {
         glassBlurStrength.value = normalizeGlassBlurStrength(
             prefs.getFloat(KEY_GLASS_BLUR_STRENGTH, DefaultGlassBlurStrength),
         )
+        convxGlassVibrancy.value = prefs.getFloat(KEY_CONVX_GLASS_VIBRANCY, 2.0f).coerceIn(0f, 2f)
+        convxGlassBlurRadius.value = prefs.getFloat(KEY_CONVX_GLASS_BLUR_RADIUS, 3f).coerceIn(0f, 100f)
+        convxMenuBackdropResolution.value = prefs.getFloat(KEY_CONVX_MENU_BACKDROP_RES, 1.0f).coerceIn(0.3f, 1.0f)
+        convxGlassLensHeight.value = prefs.getFloat(KEY_CONVX_GLASS_LENS_HEIGHT, 0.60f).coerceIn(0f, 2f)
+        convxGlassLensAmount.value = prefs.getFloat(KEY_CONVX_GLASS_LENS_AMOUNT, 0.69f).coerceIn(0f, 2f)
+        convxGlassChromaticAberration.value = prefs.getBoolean(KEY_CONVX_GLASS_CHROMATIC_ABERRATION, false)
+        convxGlassDepthEffect.value = prefs.getBoolean(KEY_CONVX_GLASS_DEPTH_EFFECT, false)
+        convxGlassSurfaceTintColor.value = prefs.getInt(KEY_CONVX_GLASS_SURFACE_TINT_COLOR, 0)
+        convxGlassSurfaceOpacity.value = prefs.getFloat(KEY_CONVX_GLASS_SURFACE_OPACITY, 0.5f).coerceIn(0f, 1f)
+        convxGlassStyle.value = runCatching {
+            ConvxGlassStyle.valueOf(prefs.getString(KEY_CONVX_GLASS_STYLE, ConvxGlassStyle.LIQUID.name) ?: ConvxGlassStyle.LIQUID.name)
+        }.getOrDefault(ConvxGlassStyle.LIQUID)
+        convxGlassPuckColor.value = prefs.getInt(KEY_CONVX_GLASS_PUCK_COLOR, 0)
+        convxGlassPuckOpacity.value = prefs.getFloat(KEY_CONVX_GLASS_PUCK_OPACITY, 0.8f).coerceIn(0f, 1f)
+        convxGlassHighlightColor.value = prefs.getInt(KEY_CONVX_GLASS_HIGHLIGHT_COLOR, 0)
+        convxGlassHighlightOpacity.value = prefs.getFloat(KEY_CONVX_GLASS_HIGHLIGHT_OPACITY, 0.33f).coerceIn(0f, 1f)
+        convxGlassAdaptiveContrast.value = prefs.getBoolean(KEY_CONVX_GLASS_ADAPTIVE_CONTRAST, true)
+        convxGlassTextColor.value = prefs.getInt(KEY_CONVX_GLASS_TEXT_COLOR, 0)
+        convxGlassMiniPlayerEnabled.value = prefs.getBoolean(KEY_CONVX_GLASS_MINI_PLAYER, true)
+        convxGlassNavBarEnabled.value = prefs.getBoolean(KEY_CONVX_GLASS_NAV_BAR, true)
+        convxGlassSidePanelEnabled.value = prefs.getBoolean(KEY_CONVX_GLASS_SIDE_PANEL, true)
+        convxGlassSidePanelVibrancy.value = prefs.getFloat(KEY_CONVX_GLASS_SIDE_PANEL_VIBRANCY, 1.2f).coerceIn(0f, 2f)
+        convxGlassSidePanelBlurRadius.value = prefs.getFloat(KEY_CONVX_GLASS_SIDE_PANEL_BLUR, 2f).coerceIn(0f, 100f)
+        convxGlassSidePanelLensHeight.value = prefs.getFloat(KEY_CONVX_GLASS_SIDE_PANEL_LENS_HEIGHT, 0.4f).coerceIn(0f, 2f)
+        convxGlassSidePanelLensAmount.value = prefs.getFloat(KEY_CONVX_GLASS_SIDE_PANEL_LENS_AMOUNT, 0.6f).coerceIn(0f, 2f)
+        convxGlassSidePanelColor.value = prefs.getInt(KEY_CONVX_GLASS_SIDE_PANEL_COLOR, 0)
+        convxGlassSidePanelSurfaceOpacity.value = prefs.getFloat(KEY_CONVX_GLASS_SIDE_PANEL_OPACITY, 0.75f).coerceIn(0f, 1f)
+        convxGlassSidePanelTextColor.value = prefs.getInt(KEY_CONVX_GLASS_SIDE_PANEL_TEXT_COLOR, 0)
+        topBarBlurStyle.value = runCatching {
+            TopBarBlurStyle.valueOf(prefs.getString(KEY_TOP_BAR_BLUR_STYLE, TopBarBlurStyle.HAZE_PROGRESSIVE.name) ?: TopBarBlurStyle.HAZE_PROGRESSIVE.name)
+        }.getOrDefault(TopBarBlurStyle.HAZE_PROGRESSIVE)
+        showFpsCounter.value = prefs.getBoolean(KEY_SHOW_FPS_COUNTER, false)
+        bypassSourcesOutputRestriction.value = prefs.getBoolean(KEY_BYPASS_SOURCES_OUTPUT, false)
+        bypassStreamingOnlyRestriction.value = prefs.getBoolean(KEY_BYPASS_STREAMING_ONLY, false)
+        stormDiscordBannerDismissed.value = prefs.getBoolean(KEY_STORM_DISCORD_BANNER_DISMISSED, false)
         autoCheckUpdates.value = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
         preferUniversalUpdate.value = prefs.getBoolean(KEY_PREFER_UNIVERSAL_UPDATE, true)
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)
@@ -1798,6 +1930,201 @@ object AppSettings {
         setProgressiveBlur(true)
         setReduceDynamicBlur(false)
         setDisableBlendEffects(false)
+        setConvxGlassVibrancy(2.0f)
+        setConvxGlassBlurRadius(3f)
+        setConvxMenuBackdropResolution(1.0f)
+        setConvxGlassLensHeight(0.60f)
+        setConvxGlassLensAmount(0.69f)
+        setConvxGlassChromaticAberration(false)
+        setConvxGlassDepthEffect(false)
+        setConvxGlassSurfaceTintColor(0)
+        setConvxGlassSurfaceOpacity(0.5f)
+        setConvxGlassStyle(ConvxGlassStyle.LIQUID)
+        setConvxGlassPuckColor(0)
+        setConvxGlassPuckOpacity(0.8f)
+        setConvxGlassHighlightColor(0)
+        setConvxGlassHighlightOpacity(0.33f)
+        setConvxGlassAdaptiveContrast(true)
+        setConvxGlassTextColor(0)
+        setConvxGlassMiniPlayerEnabled(true)
+        setConvxGlassNavBarEnabled(true)
+        setConvxGlassSidePanelEnabled(true)
+        setConvxGlassSidePanelVibrancy(1.2f)
+        setConvxGlassSidePanelBlurRadius(2f)
+        setConvxGlassSidePanelLensHeight(0.4f)
+        setConvxGlassSidePanelLensAmount(0.6f)
+        setConvxGlassSidePanelColor(0)
+        setConvxGlassSidePanelSurfaceOpacity(0.75f)
+        setConvxGlassSidePanelTextColor(0)
+        setTopBarBlurStyle(TopBarBlurStyle.HAZE_PROGRESSIVE)
+    }
+
+    fun setConvxGlassVibrancy(value: Float) {
+        val c = value.coerceIn(0f, 2f)
+        convxGlassVibrancy.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_VIBRANCY, c).apply()
+    }
+
+    fun setConvxGlassBlurRadius(value: Float) {
+        val c = value.coerceIn(0f, 100f)
+        convxGlassBlurRadius.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_BLUR_RADIUS, c).apply()
+    }
+
+    fun setConvxMenuBackdropResolution(value: Float) {
+        val c = value.coerceIn(0.3f, 1.0f)
+        convxMenuBackdropResolution.value = c
+        prefs.edit().putFloat(KEY_CONVX_MENU_BACKDROP_RES, c).apply()
+    }
+
+    fun setConvxGlassLensHeight(value: Float) {
+        val c = value.coerceIn(0f, 2f)
+        convxGlassLensHeight.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_LENS_HEIGHT, c).apply()
+    }
+
+    fun setConvxGlassLensAmount(value: Float) {
+        val c = value.coerceIn(0f, 2f)
+        convxGlassLensAmount.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_LENS_AMOUNT, c).apply()
+    }
+
+    fun setConvxGlassChromaticAberration(value: Boolean) {
+        convxGlassChromaticAberration.value = value
+        prefs.edit().putBoolean(KEY_CONVX_GLASS_CHROMATIC_ABERRATION, value).apply()
+    }
+
+    fun setConvxGlassDepthEffect(value: Boolean) {
+        convxGlassDepthEffect.value = value
+        prefs.edit().putBoolean(KEY_CONVX_GLASS_DEPTH_EFFECT, value).apply()
+    }
+
+    fun setConvxGlassSurfaceTintColor(value: Int) {
+        convxGlassSurfaceTintColor.value = value
+        prefs.edit().putInt(KEY_CONVX_GLASS_SURFACE_TINT_COLOR, value).apply()
+    }
+
+    fun setConvxGlassSurfaceOpacity(value: Float) {
+        val c = value.coerceIn(0f, 1f)
+        convxGlassSurfaceOpacity.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_SURFACE_OPACITY, c).apply()
+    }
+
+    fun setConvxGlassStyle(value: ConvxGlassStyle) {
+        convxGlassStyle.value = value
+        prefs.edit().putString(KEY_CONVX_GLASS_STYLE, value.name).apply()
+    }
+
+    fun setConvxGlassPuckColor(value: Int) {
+        convxGlassPuckColor.value = value
+        prefs.edit().putInt(KEY_CONVX_GLASS_PUCK_COLOR, value).apply()
+    }
+
+    fun setConvxGlassPuckOpacity(value: Float) {
+        val c = value.coerceIn(0f, 1f)
+        convxGlassPuckOpacity.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_PUCK_OPACITY, c).apply()
+    }
+
+    fun setConvxGlassHighlightColor(value: Int) {
+        convxGlassHighlightColor.value = value
+        prefs.edit().putInt(KEY_CONVX_GLASS_HIGHLIGHT_COLOR, value).apply()
+    }
+
+    fun setConvxGlassHighlightOpacity(value: Float) {
+        val c = value.coerceIn(0f, 1f)
+        convxGlassHighlightOpacity.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_HIGHLIGHT_OPACITY, c).apply()
+    }
+
+    fun setConvxGlassAdaptiveContrast(value: Boolean) {
+        convxGlassAdaptiveContrast.value = value
+        prefs.edit().putBoolean(KEY_CONVX_GLASS_ADAPTIVE_CONTRAST, value).apply()
+    }
+
+    fun setConvxGlassTextColor(value: Int) {
+        convxGlassTextColor.value = value
+        prefs.edit().putInt(KEY_CONVX_GLASS_TEXT_COLOR, value).apply()
+    }
+
+    fun setConvxGlassMiniPlayerEnabled(value: Boolean) {
+        convxGlassMiniPlayerEnabled.value = value
+        prefs.edit().putBoolean(KEY_CONVX_GLASS_MINI_PLAYER, value).apply()
+    }
+
+    fun setConvxGlassNavBarEnabled(value: Boolean) {
+        convxGlassNavBarEnabled.value = value
+        prefs.edit().putBoolean(KEY_CONVX_GLASS_NAV_BAR, value).apply()
+    }
+
+    fun setConvxGlassSidePanelEnabled(value: Boolean) {
+        convxGlassSidePanelEnabled.value = value
+        prefs.edit().putBoolean(KEY_CONVX_GLASS_SIDE_PANEL, value).apply()
+    }
+
+    fun setConvxGlassSidePanelVibrancy(value: Float) {
+        val c = value.coerceIn(0f, 2f)
+        convxGlassSidePanelVibrancy.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_SIDE_PANEL_VIBRANCY, c).apply()
+    }
+
+    fun setConvxGlassSidePanelBlurRadius(value: Float) {
+        val c = value.coerceIn(0f, 100f)
+        convxGlassSidePanelBlurRadius.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_SIDE_PANEL_BLUR, c).apply()
+    }
+
+    fun setConvxGlassSidePanelLensHeight(value: Float) {
+        val c = value.coerceIn(0f, 2f)
+        convxGlassSidePanelLensHeight.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_SIDE_PANEL_LENS_HEIGHT, c).apply()
+    }
+
+    fun setConvxGlassSidePanelLensAmount(value: Float) {
+        val c = value.coerceIn(0f, 2f)
+        convxGlassSidePanelLensAmount.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_SIDE_PANEL_LENS_AMOUNT, c).apply()
+    }
+
+    fun setConvxGlassSidePanelColor(value: Int) {
+        convxGlassSidePanelColor.value = value
+        prefs.edit().putInt(KEY_CONVX_GLASS_SIDE_PANEL_COLOR, value).apply()
+    }
+
+    fun setConvxGlassSidePanelSurfaceOpacity(value: Float) {
+        val c = value.coerceIn(0f, 1f)
+        convxGlassSidePanelSurfaceOpacity.value = c
+        prefs.edit().putFloat(KEY_CONVX_GLASS_SIDE_PANEL_OPACITY, c).apply()
+    }
+
+    fun setConvxGlassSidePanelTextColor(value: Int) {
+        convxGlassSidePanelTextColor.value = value
+        prefs.edit().putInt(KEY_CONVX_GLASS_SIDE_PANEL_TEXT_COLOR, value).apply()
+    }
+
+    fun setTopBarBlurStyle(value: TopBarBlurStyle) {
+        topBarBlurStyle.value = value
+        prefs.edit().putString(KEY_TOP_BAR_BLUR_STYLE, value.name).apply()
+    }
+
+    fun setShowFpsCounter(value: Boolean) {
+        showFpsCounter.value = value
+        prefs.edit().putBoolean(KEY_SHOW_FPS_COUNTER, value).apply()
+    }
+
+    fun setBypassSourcesOutputRestriction(value: Boolean) {
+        bypassSourcesOutputRestriction.value = value
+        prefs.edit().putBoolean(KEY_BYPASS_SOURCES_OUTPUT, value).apply()
+    }
+
+    fun setBypassStreamingOnlyRestriction(value: Boolean) {
+        bypassStreamingOnlyRestriction.value = value
+        prefs.edit().putBoolean(KEY_BYPASS_STREAMING_ONLY, value).apply()
+    }
+
+    fun setStormDiscordBannerDismissed(value: Boolean) {
+        stormDiscordBannerDismissed.value = value
+        prefs.edit().putBoolean(KEY_STORM_DISCORD_BANNER_DISMISSED, value).apply()
     }
 
     fun setAutoCheckUpdates(value: Boolean) {
@@ -2126,6 +2453,87 @@ object AppSettings {
     fun setPreferUsbDac(value: Boolean) {
         preferUsbDac.value = value
         prefs.edit().putBoolean(KEY_PREFER_USB_DAC, value).apply()
+    }
+
+    fun setFlacDecoderOrder(value: List<String>) = setDecoderOrder(KEY_FLAC_DECODER_ORDER, flacDecoderOrder, value)
+    fun setAacDecoderOrder(value: List<String>) = setDecoderOrder(KEY_AAC_DECODER_ORDER, aacDecoderOrder, value)
+    fun setOpusDecoderOrder(value: List<String>) = setDecoderOrder(KEY_OPUS_DECODER_ORDER, opusDecoderOrder, value)
+    fun setMp3DecoderOrder(value: List<String>) = setDecoderOrder(KEY_MP3_DECODER_ORDER, mp3DecoderOrder, value)
+    fun setVorbisDecoderOrder(value: List<String>) = setDecoderOrder(KEY_VORBIS_DECODER_ORDER, vorbisDecoderOrder, value)
+
+    private fun setDecoderOrder(key: String, flow: MutableStateFlow<List<String>>, value: List<String>) {
+        flow.value = value
+        prefs.edit().putString(key, value.joinToString(",")).apply()
+    }
+
+    private fun readDecoderOrder(key: String): List<String> =
+        prefs.getString(key, null)
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+
+    fun setFlacDecodersEnabled(value: Set<String>) = setDecodersEnabled(KEY_FLAC_DECODERS_ENABLED, flacDecodersEnabled, value)
+    fun setAacDecodersEnabled(value: Set<String>) = setDecodersEnabled(KEY_AAC_DECODERS_ENABLED, aacDecodersEnabled, value)
+    fun setOpusDecodersEnabled(value: Set<String>) = setDecodersEnabled(KEY_OPUS_DECODERS_ENABLED, opusDecodersEnabled, value)
+    fun setMp3DecodersEnabled(value: Set<String>) = setDecodersEnabled(KEY_MP3_DECODERS_ENABLED, mp3DecodersEnabled, value)
+    fun setVorbisDecodersEnabled(value: Set<String>) = setDecodersEnabled(KEY_VORBIS_DECODERS_ENABLED, vorbisDecodersEnabled, value)
+
+    private fun setDecodersEnabled(key: String, flow: MutableStateFlow<Set<String>?>, value: Set<String>) {
+        flow.value = value
+        prefs.edit().putString(key, value.joinToString(",")).apply()
+    }
+
+    private fun readDecodersEnabled(key: String): Set<String>? =
+        prefs.getString(key, null)
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+
+    fun setDecoderOrderFor(formatKey: String, value: List<String>) = when (formatKey) {
+        "aac" -> setAacDecoderOrder(value)
+        "opus" -> setOpusDecoderOrder(value)
+        "mp3" -> setMp3DecoderOrder(value)
+        "vorbis" -> setVorbisDecoderOrder(value)
+        else -> setFlacDecoderOrder(value)
+    }
+
+    fun setDecodersEnabledFor(formatKey: String, value: Set<String>) = when (formatKey) {
+        "aac" -> setAacDecodersEnabled(value)
+        "opus" -> setOpusDecodersEnabled(value)
+        "mp3" -> setMp3DecodersEnabled(value)
+        "vorbis" -> setVorbisDecodersEnabled(value)
+        else -> setFlacDecodersEnabled(value)
+    }
+
+    fun resetFlacDecoderSettings() {
+        resetAudioDecoderSettings()
+    }
+
+    fun resetAudioDecoderSettings() {
+        flacDecoderOrder.value = emptyList()
+        flacDecodersEnabled.value = null
+        aacDecoderOrder.value = emptyList()
+        aacDecodersEnabled.value = null
+        opusDecoderOrder.value = emptyList()
+        opusDecodersEnabled.value = null
+        mp3DecoderOrder.value = emptyList()
+        mp3DecodersEnabled.value = null
+        vorbisDecoderOrder.value = emptyList()
+        vorbisDecodersEnabled.value = null
+        prefs.edit()
+            .remove(KEY_FLAC_DECODER_ORDER)
+            .remove(KEY_FLAC_DECODERS_ENABLED)
+            .remove(KEY_AAC_DECODER_ORDER)
+            .remove(KEY_AAC_DECODERS_ENABLED)
+            .remove(KEY_OPUS_DECODER_ORDER)
+            .remove(KEY_OPUS_DECODERS_ENABLED)
+            .remove(KEY_MP3_DECODER_ORDER)
+            .remove(KEY_MP3_DECODERS_ENABLED)
+            .remove(KEY_VORBIS_DECODER_ORDER)
+            .remove(KEY_VORBIS_DECODERS_ENABLED)
+            .apply()
     }
 
     fun setBitPerfectMode(value: BitPerfectMode) {
@@ -2605,6 +3013,16 @@ object AppSettings {
     private const val KEY_AUTOMIX_PERFORMANCE_MODE = "automix_performance_mode"
     private const val KEY_SKIP_SILENCE = "skip_silence"
     private const val KEY_OUTPUT_PCM_MODE = "output_pcm_mode"
+    private const val KEY_FLAC_DECODER_ORDER = "flac_decoder_order"
+    private const val KEY_FLAC_DECODERS_ENABLED = "flac_decoders_enabled"
+    private const val KEY_AAC_DECODER_ORDER = "aac_decoder_order"
+    private const val KEY_AAC_DECODERS_ENABLED = "aac_decoders_enabled"
+    private const val KEY_OPUS_DECODER_ORDER = "opus_decoder_order"
+    private const val KEY_OPUS_DECODERS_ENABLED = "opus_decoders_enabled"
+    private const val KEY_MP3_DECODER_ORDER = "mp3_decoder_order"
+    private const val KEY_MP3_DECODERS_ENABLED = "mp3_decoders_enabled"
+    private const val KEY_VORBIS_DECODER_ORDER = "vorbis_decoder_order"
+    private const val KEY_VORBIS_DECODERS_ENABLED = "vorbis_decoders_enabled"
     private const val KEY_PREFER_USB_DAC = "prefer_usb_dac"
     private const val KEY_BIT_PERFECT_MODE = "bit_perfect_mode"
     private const val KEY_USB_ALLOW_FIXED_VOLUME = "usb_allow_fixed_volume"
@@ -2664,6 +3082,37 @@ object AppSettings {
     private const val KEY_GLASS_CHROMATIC_ABERRATION = "glass_chromatic_aberration"
     private const val KEY_GLASS_REFRACTION_STRENGTH = "glass_refraction_strength"
     private const val KEY_GLASS_BLUR_STRENGTH = "glass_blur_strength"
+    private const val KEY_CONVX_GLASS_VIBRANCY = "convx_glass_vibrancy"
+    private const val KEY_CONVX_GLASS_BLUR_RADIUS = "convx_glass_blur_radius"
+    private const val KEY_CONVX_MENU_BACKDROP_RES = "convx_menu_backdrop_res"
+    private const val KEY_CONVX_GLASS_LENS_HEIGHT = "convx_glass_lens_height"
+    private const val KEY_CONVX_GLASS_LENS_AMOUNT = "convx_glass_lens_amount"
+    private const val KEY_CONVX_GLASS_CHROMATIC_ABERRATION = "convx_glass_chromatic_aberration"
+    private const val KEY_CONVX_GLASS_DEPTH_EFFECT = "convx_glass_depth_effect"
+    private const val KEY_CONVX_GLASS_SURFACE_TINT_COLOR = "convx_glass_surface_tint_color"
+    private const val KEY_CONVX_GLASS_SURFACE_OPACITY = "convx_glass_surface_opacity"
+    private const val KEY_CONVX_GLASS_STYLE = "convx_glass_style"
+    private const val KEY_CONVX_GLASS_PUCK_COLOR = "convx_glass_puck_color"
+    private const val KEY_CONVX_GLASS_PUCK_OPACITY = "convx_glass_puck_opacity"
+    private const val KEY_CONVX_GLASS_HIGHLIGHT_COLOR = "convx_glass_highlight_color"
+    private const val KEY_CONVX_GLASS_HIGHLIGHT_OPACITY = "convx_glass_highlight_opacity"
+    private const val KEY_CONVX_GLASS_ADAPTIVE_CONTRAST = "convx_glass_adaptive_contrast"
+    private const val KEY_CONVX_GLASS_TEXT_COLOR = "convx_glass_text_color"
+    private const val KEY_CONVX_GLASS_MINI_PLAYER = "convx_glass_mini_player"
+    private const val KEY_CONVX_GLASS_NAV_BAR = "convx_glass_nav_bar"
+    private const val KEY_CONVX_GLASS_SIDE_PANEL = "convx_glass_side_panel"
+    private const val KEY_CONVX_GLASS_SIDE_PANEL_VIBRANCY = "convx_glass_side_panel_vibrancy"
+    private const val KEY_CONVX_GLASS_SIDE_PANEL_BLUR = "convx_glass_side_panel_blur"
+    private const val KEY_CONVX_GLASS_SIDE_PANEL_LENS_HEIGHT = "convx_glass_side_panel_lens_height"
+    private const val KEY_CONVX_GLASS_SIDE_PANEL_LENS_AMOUNT = "convx_glass_side_panel_lens_amount"
+    private const val KEY_CONVX_GLASS_SIDE_PANEL_COLOR = "convx_glass_side_panel_color"
+    private const val KEY_CONVX_GLASS_SIDE_PANEL_OPACITY = "convx_glass_side_panel_opacity"
+    private const val KEY_CONVX_GLASS_SIDE_PANEL_TEXT_COLOR = "convx_glass_side_panel_text_color"
+    private const val KEY_TOP_BAR_BLUR_STYLE = "top_bar_blur_style"
+    private const val KEY_SHOW_FPS_COUNTER = "show_fps_counter"
+    private const val KEY_BYPASS_SOURCES_OUTPUT = "bypass_sources_output_restriction"
+    private const val KEY_BYPASS_STREAMING_ONLY = "bypass_streaming_only_restriction"
+    private const val KEY_STORM_DISCORD_BANNER_DISMISSED = "storm_discord_banner_dismissed"
     private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     private const val KEY_PREFER_UNIVERSAL_UPDATE = "prefer_universal_update"
     private const val KEY_LYRICS_BLUR = "lyrics_blur"

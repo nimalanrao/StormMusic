@@ -90,7 +90,8 @@ data class SourceConfig(
 
     /** Whether this source is gated off right now because no lossless output is connected. */
     val awaitsLosslessOutput: Boolean
-        get() = requiresLosslessOutput && !LosslessOutput.capable
+        get() = !com.music.storm.data.settings.AppSettings.bypassSourcesOutputRestriction.value &&
+            requiresLosslessOutput && !LosslessOutput.capable
 
     /**
      * Whether this is an addon known to be out of date: its manifest doesn't
@@ -251,7 +252,11 @@ object SourceRegistry {
      * download walks this instead, so the next source in line serves it.
      */
     fun activeForDownload(): List<MusicSource> =
-        active().filter { config(it.configId)?.allowDownloads != false }
+        if (com.music.storm.data.settings.AppSettings.bypassStreamingOnlyRestriction.value) {
+            active()
+        } else {
+            active().filter { config(it.configId)?.allowDownloads != false }
+        }
 
     /** Why an enabled addon has no part in downloads right now — see [addonsLeftOutOfDownloads]. */
     enum class DownloadExclusion {
@@ -276,7 +281,8 @@ object SourceRegistry {
             .filter { it.kind.canServeLossless }
             .mapNotNull { config ->
                 when {
-                    config.kind == SourceKind.ADDON && !config.allowDownloads ->
+                    !com.music.storm.data.settings.AppSettings.bypassStreamingOnlyRestriction.value &&
+                        config.kind == SourceKind.ADDON && !config.allowDownloads ->
                         config to DownloadExclusion.DOWNLOADS_NOT_ALLOWED
                     config.awaitsLosslessOutput ->
                         config to DownloadExclusion.NEEDS_LOSSLESS_OUTPUT

@@ -41,8 +41,8 @@ buildscript {
  * No "v" in the name — the in-app updater reads it as a number; the "v" is the
  * release tag's alone.
  */
-extra["stormVersionCode"] = 6
-extra["stormVersionName"] = "0.05"
+extra["stormVersionCode"] = 7
+extra["stormVersionName"] = "0.06"
 
 /*
  * Bump this by hand before cutting each sideloaded test build ("beta2",

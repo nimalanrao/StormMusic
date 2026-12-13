@@ -76,6 +76,9 @@ import com.kyant.shapes.Capsule
 import com.music.storm.R
 import com.music.storm.data.model.Song
 import com.music.storm.data.settings.AppSettings
+import com.music.storm.ui.components.convxglass.GlassComponent
+import com.music.storm.ui.components.convxglass.LocalConvxGlassConfig
+import com.music.storm.ui.components.convxglass.convxLiquidGlass
 import com.music.storm.ui.haptics.Haptic
 import com.music.storm.ui.haptics.rememberHaptics
 import com.music.storm.ui.player.PlayerDock
@@ -427,9 +430,11 @@ private fun GlasmioDockedMiniPlayer(
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val colors = LocalGlassColors.current
     val appearance = LocalGlassAppearance.current
+    val convxConfig = LocalConvxGlassConfig.current
     val materialContext = rememberGlassMaterialContext()
 
     val pillShape = remember { Capsule() }
+    val convxPillShape = remember { androidx.compose.foundation.shape.RoundedCornerShape(percent = 50) }
     val artCorner = 8.dp
     val artCornerPx = with(density) { artCorner.toPx() }
     val artworkShape = remember { ContinuousRoundedRectangle(artCorner) }
@@ -475,17 +480,19 @@ private fun GlasmioDockedMiniPlayer(
                 layer = { if (PlayerMorph.enabled) PlayerMorph.miniSurfaceLayer else null },
                 drawInPlace = { true },
             )
-            .navigationGlassBackground(
-                backdrop = backdrop,
-                shape = { pillShape },
-                containerColor = colors.container,
-                navigationMaterial = true,
-                innerShadows = null,
-                isDark = colors.isDark,
-                materialContext = materialContext,
-                blurRadius = NavigationGlassMaterial.RegularSmall.frostRadius,
-                appearance = appearance,
-                material = NavigationGlassMaterial.RegularSmall,
+            .then(
+                if (convxConfig.isEnabledFor(GlassComponent.MINI_PLAYER)) {
+                    Modifier.convxLiquidGlass(
+                        config = convxConfig,
+                        shape = convxPillShape,
+                        highlightAlpha = 0.3f,
+                        outerShadow = false,
+                    )
+                } else {
+                    Modifier
+                        .clip(pillShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f))
+                },
             )
             .clip(pillShape)
             .miniContainerMorphSource()

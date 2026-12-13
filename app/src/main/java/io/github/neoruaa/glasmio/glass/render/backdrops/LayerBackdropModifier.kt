@@ -187,9 +187,10 @@ private class LayerBackdropNode(
                     }
                 }
             }
-        } else if (reuseContent && backdrop.recordsContent && CaptureOwners[layer]?.size == 1 && layer.preservesContent()) {
+        } else if (reuseContent && CaptureOwners[layer]?.size == 1 && layer.preservesContent()) {
             // Record once, then replay the same live display list on screen. Calling
-            // drawContent before recording repeats all nested backdrop/effect recording.
+            // drawContent before recording repeats all nested backdrop/effect recording
+            // and halves Home/Player scroll FPS.
             recordLayer(this@LayerBackdropNode, layer) { backdrop.onDraw(this@draw) }
             // Drawing callbacks can mutate this public layer during recording. Such a
             // capture must still leave the visible content independent of its properties.

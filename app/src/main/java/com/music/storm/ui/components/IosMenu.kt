@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,6 +91,7 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioMenuDragSelection
 import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.rememberSettledBackdrop
 import io.github.neoruaa.glasmio.glass.LiquidMenuMorphMotion
 import io.github.neoruaa.glasmio.glass.LiquidMenuMorphSurface
 import io.github.neoruaa.glasmio.glass.LiquidMenuShaderPrograms
@@ -649,8 +651,18 @@ fun <T : Any> IosMenuPopover(
         LocalIosMenuForceDark provides effectiveDark,
         LocalGlassColors provides glassColors,
         LocalGlassAppearance provides glassAppearance,
+        LocalOverscrollFactory provides null,
     ) {
-        val materialContext = rememberGlassMaterialContext()
+        // Freeze the backdrop snapshot once the menu opens so scrolling inside the
+        // 3-dot menu or a 60fps Video Canvas behind it never re-runs the multi-pass
+        // mip pyramid & refraction shaders on every frame.
+        val menuView = LocalView.current
+        val settledMenuBackdrop = rememberSettledBackdrop(
+            backdrop = glasmioBackdrop,
+            sourceView = menuView,
+            isSettled = { !open },
+        )
+        val materialContext = rememberGlassMaterialContext(sampleBackdrop = false)
         val retainedContent = remember {
             androidx.compose.runtime.movableContentOf { current: T ->
                 content(current)
@@ -718,7 +730,7 @@ fun <T : Any> IosMenuPopover(
                                         if (effectiveDark && !plain) {
                                             Modifier.additiveChrome(true)
                                         } else {
-                                            Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                            Modifier
                                         },
                                     ),
                             ) {
@@ -732,7 +744,7 @@ fun <T : Any> IosMenuPopover(
                             Modifier
                                 .graphicsLayer { alpha = scrimAlpha.value.coerceIn(0f, 1f) }
                                 .navigationGlassBackground(
-                                    backdrop = glasmioBackdrop,
+                                    backdrop = settledMenuBackdrop,
                                     shape = { IosMenuShape },
                                     containerColor = glassColors.container,
                                     navigationMaterial = true,
@@ -754,7 +766,7 @@ fun <T : Any> IosMenuPopover(
                         LiquidMenuMorphSurface(
                             motion = liquidMotion,
                             screenOrigin = panelScreenOrigin,
-                            backdrop = glasmioBackdrop,
+                            backdrop = settledMenuBackdrop,
                             exportChildBackdrop = false,
                             sourcePortal = null,
                             shaderPrograms = SharedLiquidMenuShaders.programs,

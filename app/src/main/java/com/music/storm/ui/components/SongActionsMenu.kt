@@ -452,8 +452,13 @@ internal val LocalActionRowStyle = staticCompositionLocalOf { ActionRowStyle.She
  */
 @Composable
 private fun neutralMenuPalette(): ArtworkPalette {
-    val accent = MaterialTheme.colorScheme.primary
     val colors = iosMenuColors()
+    // Player 3-dot popovers render with `forceDark = true` even while the app
+    // itself is in Light Mode, where `MaterialTheme.colorScheme.primary` is
+    // `Color.Black`. Under dark glass (and especially `BlendMode.Plus`),
+    // `Color.Black` renders black or disappears completely. Use a luminous
+    // accent on dark menus and a crisp crimson/accent on light menus.
+    val accent = if (colors.dark) Color(0xFFFF375F) else Color(0xFFFA2D48)
     return remember(accent, colors) {
         ArtworkPalette(
             background = colors.fill,

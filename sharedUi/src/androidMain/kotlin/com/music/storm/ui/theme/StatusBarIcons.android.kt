@@ -37,16 +37,20 @@ actual fun StatusBarIcons(dark: Boolean) {
 
 @Composable
 actual fun HideStatusBar(hidden: Boolean) {
-    // Global immersive system-bar visibility (status + navigation bars and display cutout)
-    // is owned by MainActivity so turning the setting on keeps the entire app immersive
-    // across all player themes without leaving a black cutout band or un-hiding on close.
     val view = LocalView.current
-    if (view.isInEditMode || !hidden) return
+    if (view.isInEditMode) return
     val window = findWindow(view) ?: return
-    LaunchedEffect(window, hidden) {
+    DisposableEffect(window, hidden) {
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        if (hidden) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (hidden) controller.show(WindowInsetsCompat.Type.statusBars())
+        }
     }
 }
 

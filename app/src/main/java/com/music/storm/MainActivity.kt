@@ -303,6 +303,21 @@ import com.music.storm.ui.components.FrostedTopBar
 import com.music.storm.ui.components.LastfmLoginAlert
 import com.music.storm.ui.components.LocalAppBackdrop
 import com.music.storm.ui.components.LocalLiquidGlassEnabled
+import com.music.storm.ui.components.convxglass.LocalConvxAppBackdrop
+import com.music.storm.ui.components.convxglass.LocalConvxGlassConfig
+import com.music.storm.ui.components.convxglass.LocalConvxPooledGlass
+import com.music.storm.ui.components.convxglass.PooledGlass
+import com.music.storm.ui.components.convxglass.backdrop.GlassPoolScale
+import com.music.storm.ui.components.convxglass.backdrop.backdrops.LayerBackdrop as ConvxLayerBackdrop
+import com.music.storm.ui.components.convxglass.backdrop.backdrops.layerBackdrop as convxLayerBackdrop
+import com.music.storm.ui.components.convxglass.backdrop.backdrops.rememberLayerBackdrop as rememberConvxLayerBackdrop
+import com.music.storm.ui.components.convxglass.backdrop.effects.blur as convxPoolBlur
+import com.music.storm.ui.components.convxglass.backdrop.effects.colorControls as convxPoolColorControls
+import com.music.storm.ui.components.convxglass.backdrop.glassPool
+import com.music.storm.ui.components.convxglass.backdrop.rememberGlassPool
+import com.music.storm.ui.components.convxglass.glassSaturation
+import com.music.storm.ui.components.convxglass.isConvxGlassSupported
+import com.music.storm.ui.components.convxglass.rememberStormGlassConfig
 import com.music.storm.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.storm.ui.components.backdrop.backdrops.layerBackdrop
 import com.music.storm.ui.components.backdrop.backdrops.rememberLayerBackdrop
@@ -351,6 +366,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.music.storm.data.settings.PlayerTheme
 import com.music.storm.ui.player.NowPlayingScreen
+import androidx.compose.ui.graphics.layer.drawLayer
+import com.music.storm.ui.player.studio.PlayerSelectorOverlay
+import com.music.storm.ui.player.studio.PlayerSnapshotCache
+import com.music.storm.ui.player.studio.holdAnywhere
+import com.music.storm.ui.player.studio.playHoldRamp
+import com.music.storm.ui.player.studio.rememberPlayerStudioState
+import com.music.storm.ui.player.studio.studioSheetLayer
 import com.music.storm.ui.player.classicpod.ClassicPodColor
 import com.music.storm.ui.player.classicpod.ClassicPodHaptics
 import com.music.storm.ui.player.classicpod.ClassicPodPlayerScreen
@@ -471,21 +493,18 @@ class MainActivity : AppCompatActivity() {
     private var introRequested = false
     private var introPlays = false
 
-    private fun applyImmersiveSystemBars(immersive: Boolean) {
+    private fun applyEdgeToEdgeSystemBars() {
         val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-        if (immersive) {
-            controller.systemBarsBehavior =
-                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-        }
+        // Keep system bars visible & transparent (true edge-to-edge behind both top status bar
+        // and bottom navigation bar) rather than gaming-mode immersive hiding, which triggers
+        // OEM black cutout letterboxing at the top of the screen.
+        controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applyImmersiveSystemBars(true)
+            applyEdgeToEdgeSystemBars()
         }
     }
 
@@ -522,7 +541,7 @@ class MainActivity : AppCompatActivity() {
             window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
         }
-        applyImmersiveSystemBars(true)
+        applyEdgeToEdgeSystemBars()
         introRequested = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN
         if (introRequested) LaunchGate.begin() else LaunchGate.skip()
         // Before the composition, so a cold launch from a widget's artwork has
@@ -562,6 +581,39 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 val appBackdrop = rememberLayerBackdrop(onDraw = paintBackdrop)
+                val convxGlassConfig = rememberStormGlassConfig(isDarkTheme = darkTheme)
+                val convxAppBackdrop = rememberConvxLayerBackdrop {
+                    drawRect(windowBackground)
+                    drawContent()
+                }
+                val glassPoolBackdrop = rememberGlassPool()
+                val poolSaturation = glassSaturation(convxGlassConfig.vibrancy)
+                val poolBlurPx = with(LocalDensity.current) {
+                    convxGlassConfig.blurRadius.dp.toPx()
+                } * GlassPoolScale
+                val poolEffects: com.music.storm.ui.components.convxglass.backdrop.BackdropEffectScope.() -> Unit =
+                    remember(poolSaturation, poolBlurPx) {
+                        {
+                            if (poolSaturation != 1f) convxPoolColorControls(saturation = poolSaturation)
+                            if (poolBlurPx > 0f) convxPoolBlur(poolBlurPx)
+                        }
+                    }
+                val pooledGlass = remember(
+                    glassPoolBackdrop,
+                    convxGlassConfig.blurRadius,
+                    convxGlassConfig.vibrancy,
+                    convxGlassConfig.globalEnabled,
+                ) {
+                    if (convxGlassConfig.globalEnabled && isConvxGlassSupported()) {
+                        PooledGlass(
+                            backdrop = glassPoolBackdrop,
+                            blurRadiusDp = convxGlassConfig.blurRadius,
+                            vibrancy = convxGlassConfig.vibrancy,
+                        )
+                    } else {
+                        null
+                    }
+                }
                 val glasmioPageBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop {
                     drawRect(windowBackground)
                     drawContent()
@@ -571,17 +623,29 @@ class MainActivity : AppCompatActivity() {
                         LocalOverscrollFactory provides iosOverscrollFactory,
                         LocalLiquidGlassEnabled provides liquidGlassEnabled,
                         LocalAppBackdrop provides appBackdrop,
+                        LocalConvxGlassConfig provides convxGlassConfig,
+                        LocalConvxAppBackdrop provides convxAppBackdrop,
+                        LocalConvxPooledGlass provides pooledGlass,
                         LocalLaunchIntro provides launchIntro,
                     ) {
                         BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val showFps by AppSettings.showFpsCounter.collectAsStateWithLifecycle()
                             StormApp(
                                 darkTheme = darkTheme,
                                 windowWidth = maxWidth,
                                 windowHeight = maxHeight,
                                 appBackdrop = appBackdrop,
+                                convxAppBackdrop = convxAppBackdrop,
+                                glassPoolBackdrop = glassPoolBackdrop,
+                                poolEffects = poolEffects,
                                 glasmioPageBackdrop = glasmioPageBackdrop,
                                 launchIntro = launchIntro,
                             )
+                            if (showFps) {
+                                com.music.storm.ui.components.FpsCounterOverlay(
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                )
+                            }
                         }
                     }
                 }
@@ -652,6 +716,9 @@ private fun StormApp(
      */
     windowHeight: Dp,
     appBackdrop: LayerBackdrop,
+    convxAppBackdrop: ConvxLayerBackdrop,
+    glassPoolBackdrop: ConvxLayerBackdrop,
+    poolEffects: com.music.storm.ui.components.convxglass.backdrop.BackdropEffectScope.() -> Unit,
     glasmioPageBackdrop: io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop,
     launchIntro: LaunchIntroState,
     viewModel: MainViewModel = viewModel(),
@@ -2690,7 +2757,7 @@ private fun StormApp(
 
     // The player's whole parameter list, kept apart from the sheet that
     // mounts it so the sheet's own setup reads on its own.
-    val nowPlaying: @Composable (Song) -> Unit = { song ->
+    val nowPlaying: @Composable (Song, PlayerTheme?) -> Unit = { song, themeOverride ->
         val effectiveSong = optimisticVersionSong?.takeIf {
             it.videoId == convertedAudioId || it.videoId == convertedVideoId || it.videoId == keepVideoId ||
             it.videoId == YtMusicRepository.cachedAudioVersion(song.videoId)?.videoId ||
@@ -2718,7 +2785,8 @@ private fun StormApp(
                         it.memberId == playback.startedBy
                     }?.displayName?.takeIf(String::isNotBlank)
             }
-        val activePlayerTheme by AppSettings.playerTheme.collectAsStateWithLifecycle()
+        val storedPlayerTheme by AppSettings.playerTheme.collectAsStateWithLifecycle()
+        val activePlayerTheme = themeOverride ?: storedPlayerTheme
         val activePodColorName by AppSettings.classicPodColor.collectAsStateWithLifecycle()
         val activePodClickSound by AppSettings.classicPodClickSound.collectAsStateWithLifecycle()
         val activePodHapticsName by AppSettings.classicPodHaptics.collectAsStateWithLifecycle()
@@ -2846,62 +2914,11 @@ private fun StormApp(
                 },
                 onDismiss = { dismissPlayer() },
             )
-        } else if (activePlayerTheme == PlayerTheme.TURNTABLE && posterSubScreen == null) {
-            com.music.storm.ui.player.turntable.TurntablePlayerScreen(
-                song = displayedSong,
-                queue = player.queue,
-                queueIndex = player.queueIndex,
-                isPlaying = player.isPlaying,
-                position = player.position,
-                durationMs = player.durationMs,
-                repeatMode = player.repeatMode,
-                shuffleEnabled = shuffleEnabled,
-                isLiked = likeStatusOf(displayedSong) == LikeStatus.LIKE,
-                lyrics = lyrics.orEmpty(),
-                onPlayPause = { togglePlayPause() },
-                onNext = { controller?.seekToNextMediaItem() },
-                onPrevious = { controller?.seekToPrevious() },
-                onSeekMs = { targetMs ->
-                    controller?.let { p ->
-                        val duration = p.duration
-                        if (duration > 0) {
-                            p.seekTo(targetMs.coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L)))
-                        }
-                    }
-                },
-                onToggleShuffle = { controller?.toggleShuffle() },
-                onCycleRepeat = {
-                    controller?.let {
-                        val next = when (it.repeatMode) {
-                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                            else -> Player.REPEAT_MODE_OFF
-                        }
-                        AppSettings.setRepeatMode(next)
-                        it.repeatMode = next
-                    }
-                },
-                onToggleLike = { toggleLikeOf(displayedSong) },
-                onOpenSongMenu = {
-                    menuFromQueue = false
-                    menuFromPlayer = true
-                    songMenuOrigin = null
-                    songMenuAnchor = MenuAnchor.consume()
-                    songActions = song
-                    if (!AppSettings.reduceDynamicBlur.value && !playerLiveCanvas) playerBackdrop.capture()
-                },
-                onOpenQueue = {
-                    AppSettings.setLastPlayerScreen(com.music.storm.data.settings.LastPlayerScreen.QUEUE)
-                    posterSubScreen = com.music.storm.data.settings.LastPlayerScreen.QUEUE
-                },
-                onDismiss = { dismissPlayer() },
-                isExpanded = showNowPlaying,
-            )
         } else {
         LaunchedEffect(showNowPlaying) {
             if (!showNowPlaying) posterSubScreen = null
         }
-        if ((activePlayerTheme == PlayerTheme.POSTER || activePlayerTheme == PlayerTheme.TURNTABLE) && posterSubScreen != null) {
+        if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen != null) {
             com.music.storm.ui.player.PlayerBackHandler(enabled = showNowPlaying) { posterSubScreen = null }
         }
         NowPlayingScreen(
@@ -3381,6 +3398,7 @@ private fun StormApp(
                         .then(
                             if (!reduceDynamicBlur) {
                                 Modifier
+                                    .convxLayerBackdrop(convxAppBackdrop)
                                     .glassBackdropSource(glasmioPageBackdrop)
                                     .trackBackdropPosition(glasmioPageBackdrop)
                             } else {
@@ -3389,15 +3407,7 @@ private fun StormApp(
                         )
                         .then(
                             if (glassActive) {
-                                Modifier
-                                    .then(
-                                        if (glassSamplesBackdrop) {
-                                            Modifier.layerBackdrop(appBackdrop)
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .nestedScroll(glasmioNavScroll)
+                                Modifier.nestedScroll(glasmioNavScroll)
                             } else {
                                 Modifier
                             },
@@ -3602,6 +3612,7 @@ private fun StormApp(
                         } else if (pageRoute == AppRoute.AdvancedLiquidGlass) {
                             AdvancedLiquidGlassScreen(
                                 contentPadding = listPadding,
+                                artworkUrl = player.song?.thumbnailUrl,
                             )
                         } else if (pageRoute == AppRoute.StormFonts) {
                             StormFontScreen(
@@ -4343,7 +4354,7 @@ private fun StormApp(
                             .rotate(180f)
                             .graphicsLayer { alpha = topFadeAlpha },
                     )
-                } else {
+                } else if (topFadeAlpha > 0.001f) {
                     TopFadeBlur(
                         hazeState = hazeState,
                         pageColor = chromePageColor,
@@ -4786,6 +4797,18 @@ private fun StormApp(
 
                 val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
                 val hasOverlayRoute = route != null || detail != null || selectedMoodGenre != null
+                if (LocalConvxPooledGlass.current != null && glassSamplesBackdrop) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .glassPool(
+                                source = convxAppBackdrop,
+                                pooled = glassPoolBackdrop,
+                                effects = poolEffects,
+                                scale = GlassPoolScale,
+                            ),
+                    )
+                }
                 if (glassActive) Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -5285,6 +5308,30 @@ private fun StormApp(
                 dismissPlayer()
             }
             val playerMenuHaze = remember { HazeState() }
+            val studio = rememberPlayerStudioState()
+            val studioStyles = remember { listOf(PlayerTheme.DEFAULT, PlayerTheme.CLASSIC_POD, PlayerTheme.POSTER) }
+            val activePlayerThemeForSnap by AppSettings.playerTheme.collectAsStateWithLifecycle()
+            val snapshotLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+            var capturePlayerSnapshot by remember { mutableStateOf(false) }
+            LaunchedEffect(playerRaised) {
+                if (!playerRaised) studio.reset()
+            }
+            // Capture a real hardware bitmap of the active player once after settling
+            // so Settings -> Appearance renders an authentic screenshot with zero lag.
+            LaunchedEffect(playerRaised, activePlayerThemeForSnap, playerSong.videoId, studio.engaged) {
+                if (!playerRaised || studio.engaged) return@LaunchedEffect
+                if (PlayerSnapshotCache.hasExact(activePlayerThemeForSnap, playerSong.videoId)) return@LaunchedEffect
+                delay(650L)
+                capturePlayerSnapshot = true
+                kotlinx.coroutines.delay(48L)
+                runCatching {
+                    val bmp = snapshotLayer.toImageBitmap()
+                    if (bmp.width > 0 && bmp.height > 0) {
+                        PlayerSnapshotCache.put(activePlayerThemeForSnap, playerSong.videoId, bmp)
+                    }
+                }
+                capturePlayerSnapshot = false
+            }
             val playerMenuUp = playerRaised && songActions != null && songMenuOrigin == null && menuFromPlayer
             LaunchedEffect(playerMenuUp, reduceDynamicBlur) {
                 if (!playerMenuUp || reduceDynamicBlur) {
@@ -5297,13 +5344,38 @@ private fun StormApp(
                 thumbnailUrl = playerSong.thumbnailUrl,
                 containerColor = MaterialTheme.colorScheme.surface,
                 morphEnabled = !reducePlayerMotion,
-                handleBack = !reducePlayerMotion && songActions == null,
+                handleBack = !reducePlayerMotion && songActions == null && !studio.engaged,
                 keepContentComposed = true,
             ) {
-                Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(if (studio.engaged) Color.Black else Color.Transparent)
+                        .holdAnywhere(
+                            enabled = { playerRaised && songActions == null && !studio.engaged },
+                            onHold = {
+                                context.playHoldRamp()
+                                val liveIdx = studioStyles.indexOf(AppSettings.playerTheme.value).coerceAtLeast(0)
+                                studio.open(liveIdx)
+                            },
+                        ),
+                ) {
                     Box(
                         Modifier
                             .fillMaxSize()
+                            .studioSheetLayer(studio)
+                            .then(
+                                if (capturePlayerSnapshot) {
+                                    Modifier.drawWithContent {
+                                        snapshotLayer.record {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        drawLayer(snapshotLayer)
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .then(
                                 if (reduceDynamicBlur) {
                                     Modifier
@@ -5316,7 +5388,7 @@ private fun StormApp(
                             .then(
                                 when {
                                     reduceDynamicBlur -> Modifier
-                                    playerLiveCanvas -> Modifier.layerBackdrop(livePlayerBackdrop)
+                                    playerLiveCanvas -> Modifier
                                     else -> Modifier.snapshotBackdropSource(playerBackdrop)
                                 },
                             )
@@ -5325,9 +5397,34 @@ private fun StormApp(
                             ),
                     ) {
                         CompositionLocalProvider(LocalPlayerDock provides activeDock) {
-                            nowPlaying(playerSong)
+                            nowPlaying(playerSong, null)
                         }
                     }
+                    PlayerSelectorOverlay(
+                        studio = studio,
+                        styles = studioStyles,
+                        onSet = { index, velocity ->
+                            val picked = studioStyles[index]
+                            val changed = picked != AppSettings.playerTheme.value
+                            if (changed) AppSettings.setPlayerTheme(picked)
+                            studio.settleOn(index, restyled = changed, velocity = velocity)
+                        },
+                        onEdit = { index ->
+                            val picked = studioStyles[index]
+                            AppSettings.setPlayerTheme(picked)
+                            studio.reset()
+                            dismissPlayer()
+                            navigator.pushAll(
+                                AppRoute.Settings,
+                                AppRoute.SettingsSection(com.music.storm.ui.screens.SettingsCategory.APPEARANCE),
+                            )
+                        },
+                        previewContent = { style ->
+                            CompositionLocalProvider(LocalPlayerDock provides activeDock) {
+                                nowPlaying(playerSong, style)
+                            }
+                        },
+                    )
                 }
                 if (playerRaised) {
                     GlasmioBackdropProvider(glasmioPlayerBackdrop) {

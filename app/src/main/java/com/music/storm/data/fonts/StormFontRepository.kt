@@ -61,6 +61,8 @@ object StormFontRepository {
     private const val KEY_ACTIVE_NAME = "active_font_name"
     private const val KEY_ACTIVE_PATH = "active_font_path"
     private const val FONTS_DIR = "storm_fonts"
+    private const val STORM_GITHUB_FONTS_BASE =
+        "https://raw.githubusercontent.com/nimalanrao/StormMusic/main/fonts"
     private const val NERD_FONTS_BASE =
         "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts"
 
@@ -72,7 +74,7 @@ object StormFontRepository {
             subtitle = "Minecraft-inspired programming typeface",
             category = FontCategory.PIXEL_RETRO,
             source = "Monocraft",
-            downloadUrl = "https://github.com/IdreesInc/Monocraft/releases/latest/download/Monocraft.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/monocraft/Monocraft.ttf",
             fallbackUrl = "https://raw.githubusercontent.com/IdreesInc/Monocraft/main/dist/Monocraft.ttf",
         ),
         // Monospace
@@ -82,7 +84,8 @@ object StormFontRepository {
             subtitle = "Crisp developer monospace with ligatures",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/JetBrainsMono/Ligatures/Regular/JetBrainsMonoNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/jetbrains_mono_nf/JetBrainsMonoNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/JetBrainsMono/Ligatures/JetBrainsMonoNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "fira_code_nf",
@@ -90,7 +93,8 @@ object StormFontRepository {
             subtitle = "Balanced monospace with programming glyphs",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/FiraCode/Regular/FiraCodeNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/fira_code_nf/FiraCodeNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/FiraCode/FiraCodeNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "hack_nf",
@@ -98,7 +102,8 @@ object StormFontRepository {
             subtitle = "High-legibility typeface built for source code",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/Hack/Regular/HackNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/hack_nf/HackNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/Hack/HackNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "cascadia_code_nf",
@@ -106,7 +111,8 @@ object StormFontRepository {
             subtitle = "Modern geometric monospace from Windows Terminal",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/CascadiaCode/Regular/CaskaydiaCoveNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/cascadia_code_nf/CaskaydiaCoveNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/CascadiaCode/CaskaydiaCoveNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "meslo_lgs_nf",
@@ -114,7 +120,8 @@ object StormFontRepository {
             subtitle = "Customized Menlo with refined vertical rhythm",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/Meslo/S/Regular/MesloLGSNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/meslo_lgs_nf/MesloLGSNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/Meslo/S/MesloLGSNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "iosevka_nf",
@@ -122,7 +129,8 @@ object StormFontRepository {
             subtitle = "Slender, space-efficient technical monospace",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/Iosevka/IosevkaNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/iosevka_nf/IosevkaNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/Iosevka/IosevkaNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "space_mono_nf",
@@ -130,7 +138,8 @@ object StormFontRepository {
             subtitle = "Editorial geometric monospace by Colophon",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/SpaceMono/Regular/SpaceMonoNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/space_mono_nf/SpaceMonoNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/SpaceMono/SpaceMonoNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "ubuntu_mono_nf",
@@ -138,7 +147,8 @@ object StormFontRepository {
             subtitle = "Warm humanist monospace with clean curves",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/UbuntuMono/Regular/UbuntuMonoNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/ubuntu_mono_nf/UbuntuMonoNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/UbuntuMono/UbuntuMonoNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "roboto_mono_nf",
@@ -146,7 +156,8 @@ object StormFontRepository {
             subtitle = "Clean neo-grotesque fixed-width family",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/RobotoMono/Regular/RobotoMonoNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/roboto_mono_nf/RobotoMonoNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/RobotoMono/RobotoMonoNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "geist_mono_nf",
@@ -154,7 +165,8 @@ object StormFontRepository {
             subtitle = "Swiss-inspired minimalist monospace",
             category = FontCategory.MONOSPACE,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/GeistMono/Regular/GeistMonoNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/geist_mono_nf/GeistMonoNerdFont-Regular.ttf",
+            fallbackUrl = "https://raw.githubusercontent.com/google/fonts/main/ofl/geistmono/GeistMono%5Bwght%5D.ttf",
         ),
         // Sans & Clean
         MarketplaceFont(
@@ -163,7 +175,8 @@ object StormFontRepository {
             subtitle = "Friendly humanist sans-serif",
             category = FontCategory.SANS_CLEAN,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/UbuntuSans/Regular/UbuntuSansNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/ubuntu_sans_nf/UbuntuSansNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/Ubuntu/UbuntuNerdFont-Regular.ttf",
         ),
         MarketplaceFont(
             id = "arimo_nf",
@@ -171,7 +184,8 @@ object StormFontRepository {
             subtitle = "Refreshingly clean, metrically compatible sans",
             category = FontCategory.SANS_CLEAN,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/Arimo/Regular/ArimoNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/arimo_nf/ArimoNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/Arimo/ArimoNerdFont-Regular.ttf",
         ),
         // Serif & Classic
         MarketplaceFont(
@@ -180,7 +194,8 @@ object StormFontRepository {
             subtitle = "Classic editorial serif with crisp proportions",
             category = FontCategory.SERIF_CLASSIC,
             source = "Nerd Fonts",
-            downloadUrl = "$NERD_FONTS_BASE/Tinos/Regular/TinosNerdFont-Regular.ttf",
+            downloadUrl = "$STORM_GITHUB_FONTS_BASE/tinos_nf/TinosNerdFont-Regular.ttf",
+            fallbackUrl = "$NERD_FONTS_BASE/Tinos/TinosNerdFont-Regular.ttf",
         ),
     )
 
@@ -356,12 +371,13 @@ object StormFontRepository {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val appContext = context.applicationContext
-                val rawFileName = resolveDisplayName(appContext, uri) ?: "Custom Font.ttf"
+                val rawFileName = resolveDisplayName(appContext, uri)
+                    ?: throw IOException("Only .ttf and .otf font files are supported")
                 val lower = rawFileName.lowercase()
                 val ext = when {
                     lower.endsWith(".otf") -> "otf"
                     lower.endsWith(".ttf") -> "ttf"
-                    else -> "ttf"
+                    else -> throw IOException("Only .ttf and .otf font files can be imported")
                 }
                 val displayName = rawFileName
                     .substringBeforeLast('.')
@@ -452,6 +468,19 @@ object StormFontRepository {
     private fun validateFontFile(file: File) {
         if (!file.exists() || file.length() < 1024L) {
             throw IOException("Font file is empty or corrupt")
+        }
+        val header = ByteArray(4)
+        file.inputStream().use { it.read(header) }
+        val isTtf = header[0] == 0x00.toByte() && header[1] == 0x01.toByte() &&
+            header[2] == 0x00.toByte() && header[3] == 0x00.toByte()
+        val isOtf = header[0] == 'O'.code.toByte() && header[1] == 'T'.code.toByte() &&
+            header[2] == 'T'.code.toByte() && header[3] == 'O'.code.toByte()
+        val isTrue = header[0] == 't'.code.toByte() && header[1] == 'r'.code.toByte() &&
+            header[2] == 'u'.code.toByte() && header[3] == 'e'.code.toByte()
+        val isTtc = header[0] == 't'.code.toByte() && header[1] == 't'.code.toByte() &&
+            header[2] == 'c'.code.toByte() && header[3] == 'f'.code.toByte()
+        if (!isTtf && !isOtf && !isTrue && !isTtc) {
+            throw IOException("Selected file is not a valid .ttf or .otf font")
         }
         try {
             Typeface.createFromFile(file)

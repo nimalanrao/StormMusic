@@ -995,8 +995,12 @@ object AudioCache {
             // out of the cache would be a download it was never asked about,
             // so the network route decides instead, where that rule is applied.
             .filterNot { key ->
-                runCatching { cache.getContentMetadata(key).get(META_ORIGIN, null as String?) }
-                    .getOrNull() == Origin.OTHER.name
+                if (com.music.storm.data.settings.AppSettings.bypassStreamingOnlyRestriction.value) {
+                    false
+                } else {
+                    runCatching { cache.getContentMetadata(key).get(META_ORIGIN, null as String?) }
+                        .getOrNull() == Origin.OTHER.name
+                }
             }
             .mapNotNull { key ->
                 val length = runCatching { ContentMetadata.getContentLength(cache.getContentMetadata(key)) }

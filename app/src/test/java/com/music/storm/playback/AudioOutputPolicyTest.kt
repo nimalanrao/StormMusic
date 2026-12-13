@@ -148,5 +148,30 @@ class AudioOutputPolicyTest {
         assertTrue(AudioOutputPolicy.isUnsafeFloatFlacDecoder("c2.sec.flac.decoder"))
         assertTrue(AudioOutputPolicy.isUnsafeFloatFlacDecoder("OMX.SEC.FLAC.Decoder"))
         assertFalse(AudioOutputPolicy.isUnsafeFloatFlacDecoder("c2.android.flac.decoder"))
+        assertFalse(AudioOutputPolicy.isUnsafeFloatFlacDecoder(AudioOutputPolicy.INPROC_FLAC_DECODER_NAME))
+    }
+
+    @Test
+    fun preferInprocFlacMovesSymphoniaDecoderFirst() {
+        val candidates = listOf(
+            "c2.android.flac.decoder",
+            "c2.android.inproc.flac.decoder",
+            "OMX.google.flac.decoder",
+        )
+        val ordered = AudioOutputPolicy.preferInprocFlacDecoder(candidates) { it }
+        org.junit.Assert.assertEquals(
+            listOf(
+                "c2.android.inproc.flac.decoder",
+                "c2.android.flac.decoder",
+                "OMX.google.flac.decoder",
+            ),
+            ordered,
+        )
+    }
+
+    @Test
+    fun preferInprocLeavesOrderUntouchedWhenAbsent() {
+        val candidates = listOf("c2.android.flac.decoder", "OMX.google.flac.decoder")
+        org.junit.Assert.assertEquals(candidates, AudioOutputPolicy.preferInprocFlacDecoder(candidates) { it })
     }
 }

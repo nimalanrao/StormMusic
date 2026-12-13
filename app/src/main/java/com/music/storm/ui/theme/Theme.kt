@@ -1,17 +1,24 @@
 package com.music.storm.ui.theme
 
 import android.app.Activity
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -26,6 +33,7 @@ import com.music.storm.R
 import com.music.storm.data.fonts.StormFontRepository
 import com.music.storm.data.settings.AppFont
 import com.music.storm.data.settings.AppSettings
+import com.music.storm.data.settings.ConvxGlassStyle
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.GlassDimensions
 import io.github.neoruaa.glasmio.core.GlasmioShapes
@@ -171,16 +179,59 @@ fun StormTheme(
     val glassChromaticAberration by AppSettings.glassChromaticAberration.collectAsStateWithLifecycle()
     val glassRefractionStrength by AppSettings.glassRefractionStrength.collectAsStateWithLifecycle()
     val glassBlurStrength by AppSettings.glassBlurStrength.collectAsStateWithLifecycle()
+    val convxBlurRadius by AppSettings.convxGlassBlurRadius.collectAsStateWithLifecycle()
+    val convxLensAmount by AppSettings.convxGlassLensAmount.collectAsStateWithLifecycle()
+    val convxChromatic by AppSettings.convxGlassChromaticAberration.collectAsStateWithLifecycle()
+    val convxSurfaceTint by AppSettings.convxGlassSurfaceTintColor.collectAsStateWithLifecycle()
+    val convxSurfaceOpacity by AppSettings.convxGlassSurfaceOpacity.collectAsStateWithLifecycle()
+    val convxStyle by AppSettings.convxGlassStyle.collectAsStateWithLifecycle()
+    val convxAdaptiveContrast by AppSettings.convxGlassAdaptiveContrast.collectAsStateWithLifecycle()
+    val convxTextColor by AppSettings.convxGlassTextColor.collectAsStateWithLifecycle()
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(context) { StormFontRepository.init(context) }
+    val activeFontId by StormFontRepository.activeFontId.collectAsStateWithLifecycle()
     val customFontFamily by StormFontRepository.activeFontFamily.collectAsStateWithLifecycle()
-    val stormColorScheme = if (darkTheme) DarkColors else LightColors
-    val baseTypography = when (font) {
-        AppFont.DEFAULT -> StormTypography
-        AppFont.LEGACY -> LegacyTypography
+
+    // Smoothly fade all text out, swap the typeface at the midpoint, and fade back in
+    // whenever the listener switches Storm Fonts instead of snapping instantly.
+    var displayedFontFamily by remember { mutableStateOf(customFontFamily) }
+    var lastFontKey by remember { mutableStateOf(activeFontId) }
+    val textFadeAlpha = remember { Animatable(1f) }
+    LaunchedEffect(activeFontId, customFontFamily, reduceAnimation) {
+        if (activeFontId == lastFontKey) {
+            displayedFontFamily = customFontFamily
+            if (textFadeAlpha.value != 1f) textFadeAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
+        lastFontKey = activeFontId
+        if (reduceAnimation) {
+            displayedFontFamily = customFontFamily
+            textFadeAlpha.snapTo(1f)
+        } else {
+            textFadeAlpha.animateTo(0f, tween(durationMillis = 120, easing = FastOutSlowInEasing))
+            displayedFontFamily = customFontFamily
+            textFadeAlpha.animateTo(1f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
+        }
     }
-    val stormTypography = remember(baseTypography, customFontFamily) {
-        if (customFontFamily != null) baseTypography.withFamily(customFontFamily!!) else baseTypography
+    val textAlpha = textFadeAlpha.value.coerceIn(0f, 1f)
+
+    val rawColorScheme = if (darkTheme) DarkColors else LightColors
+    val stormColorScheme = if (textAlpha >= 0.999f) {
+        rawColorScheme
+    } else {
+        rawColorScheme.copy(
+            onPrimary = rawColorScheme.onPrimary.copy(alpha = rawColorScheme.onPrimary.alpha * textAlpha),
+            onSecondary = rawColorScheme.onSecondary.copy(alpha = rawColorScheme.onSecondary.alpha * textAlpha),
+            onTertiary = rawColorScheme.onTertiary.copy(alpha = rawColorScheme.onTertiary.alpha * textAlpha),
+            onBackground = rawColorScheme.onBackground.copy(alpha = rawColorScheme.onBackground.alpha * textAlpha),
+            onSurface = rawColorScheme.onSurface.copy(alpha = rawColorScheme.onSurface.alpha * textAlpha),
+            onSurfaceVariant = rawColorScheme.onSurfaceVariant.copy(alpha = rawColorScheme.onSurfaceVariant.alpha * textAlpha),
+        )
+    }
+    val baseTypography = StormTypography
+    val stormTypography = remember(baseTypography, displayedFontFamily) {
+        if (displayedFontFamily != null) baseTypography.withFamily(displayedFontFamily!!) else baseTypography
     }
     val glasmioShapes = remember { GlasmioShapes() }
     val materialShapes = remember(glasmioShapes) {
@@ -196,15 +247,36 @@ fun StormTheme(
         isDark = darkTheme,
         accent = if (darkTheme) Color.White else Color.Black,
     )
-    val resolvedTintScale = glassTintStrength.coerceIn(
-        AppSettings.MIN_GLASS_TINT_STRENGTH,
-        AppSettings.MAX_GLASS_TINT_STRENGTH,
-    )
-    val tunedContainerAlpha = (baseGlassColors.container.alpha * resolvedTintScale)
-        .coerceIn(0.08f, 0.92f)
+    val resolvedContainerBase = if (convxSurfaceTint != 0) Color(convxSurfaceTint) else baseGlassColors.container
+    val resolvedContainerAlpha = if (convxSurfaceTint != 0) {
+        convxSurfaceOpacity.coerceIn(0.08f, 0.95f)
+    } else {
+        (baseGlassColors.container.alpha * glassTintStrength.coerceIn(
+            AppSettings.MIN_GLASS_TINT_STRENGTH,
+            AppSettings.MAX_GLASS_TINT_STRENGTH,
+        )).coerceIn(0.08f, 0.92f)
+    }
+    val resolvedContentColor = if (!convxAdaptiveContrast && convxTextColor != 0) {
+        Color(convxTextColor)
+    } else {
+        baseGlassColors.content
+    }
     val glassColors = baseGlassColors.copy(
-        container = baseGlassColors.container.copy(alpha = tunedContainerAlpha),
+        container = resolvedContainerBase.copy(alpha = resolvedContainerAlpha),
+        content = resolvedContentColor.copy(alpha = resolvedContentColor.alpha * textAlpha),
+        secondaryContent = baseGlassColors.secondaryContent.copy(alpha = baseGlassColors.secondaryContent.alpha * textAlpha),
     )
+    val effectiveBlurStrength = normalizeGlassBlurStrength((convxBlurRadius / 3f).coerceIn(0.25f, 1.8f) * glassBlurStrength)
+    val effectiveRefraction = if (convxStyle == ConvxGlassStyle.LIQUID) {
+        normalizeGlassRefractionStrength((convxLensAmount / 0.69f).coerceIn(0f, 1.8f) * glassRefractionStrength)
+    } else {
+        0f
+    }
+    val effectiveChromatic = if (convxChromatic) {
+        normalizeGlassChromaticAberration(maxOf(glassChromaticAberration, 1f))
+    } else {
+        0f
+    }
     val fallbackBackdrop = remember { emptyBackdrop() }
     GlasmioTheme(
         isDark = darkTheme,
@@ -212,13 +284,13 @@ fun StormTheme(
         typography = stormTypography,
         colors = glassColors,
         appearance = GlassAppearance(
-            liquidGlassEnabled = liquidGlass && !reduceDynamicBlur,
-            reduceTransparency = reduceDynamicBlur,
-            adaptiveColorScheme = glassAdaptiveColor && liquidGlass && !reduceDynamicBlur,
+            liquidGlassEnabled = liquidGlass && !reduceDynamicBlur && convxStyle != ConvxGlassStyle.TRANSPARENT,
+            reduceTransparency = reduceDynamicBlur || convxStyle == ConvxGlassStyle.TRANSPARENT,
+            adaptiveColorScheme = (glassAdaptiveColor || convxAdaptiveContrast) && liquidGlass && !reduceDynamicBlur,
             glassDiffusion = normalizeGlassDiffusion(glassDiffusion),
-            chromaticAberration = normalizeGlassChromaticAberration(glassChromaticAberration),
-            refractionStrength = normalizeGlassRefractionStrength(glassRefractionStrength),
-            blurStrength = normalizeGlassBlurStrength(glassBlurStrength),
+            chromaticAberration = effectiveChromatic,
+            refractionStrength = effectiveRefraction,
+            blurStrength = effectiveBlurStrength,
         ),
         dimensions = GlassDimensions(),
         shapes = glasmioShapes,
@@ -228,8 +300,12 @@ fun StormTheme(
                 colorScheme = stormColorScheme,
                 typography = stormTypography,
                 shapes = materialShapes,
-                content = content,
-            )
+            ) {
+                CompositionLocalProvider(
+                    LocalContentColor provides stormColorScheme.onBackground,
+                    content = content,
+                )
+            }
         }
     }
 }

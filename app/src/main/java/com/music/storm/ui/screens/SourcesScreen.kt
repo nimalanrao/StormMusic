@@ -12,9 +12,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.music.storm.playback.audio.LosslessOutput
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -128,6 +133,8 @@ fun SourcesScreen(
     val context = LocalContext.current
     val configs by SourceRegistry.configs.collectAsStateWithLifecycle()
     val losslessOutput by LosslessOutput.state.collectAsStateWithLifecycle()
+    val bypassOutputRestriction by AppSettings.bypassSourcesOutputRestriction.collectAsStateWithLifecycle()
+    val bypassStreamingOnly by AppSettings.bypassStreamingOnlyRestriction.collectAsStateWithLifecycle()
     val wifiQuality by AppSettings.audioQualityWifi.collectAsStateWithLifecycle()
     val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
     val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
@@ -148,7 +155,7 @@ fun SourcesScreen(
     // was any good, and the only place a manifest that fails validation gets to
     // say why.
     val probeKey = configs.filter { it.kind.needsServer }
-        .joinToString { "${it.id}@${it.baseUrl}:${it.requiresLosslessOutput && !losslessOutput.capable}" }
+        .joinToString { "${it.id}@${it.baseUrl}:${!bypassOutputRestriction && it.requiresLosslessOutput && !losslessOutput.capable}" }
     LaunchedEffect(probeKey) {
         configs.filter { it.kind.needsServer && it.isComplete }.forEach { config ->
             val source = SourceRegistry.instance(config.id) ?: return@forEach
@@ -201,6 +208,32 @@ fun SourcesScreen(
     ) {
         SettingsPageTitle(stringResource(R.string.source))
 
+        // Featured Source: Serein Music
+        SettingsGroup(header = "Featured Source") {
+            FeaturedSereinMusicCard(
+                onOpenWebsite = {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://serein.gaury.dev/"),
+                            ),
+                        )
+                    }
+                },
+                onOpenDiscord = {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://discord.gg/BhwY2XmPf7"),
+                            ),
+                        )
+                    }
+                },
+            )
+        }
+
         SettingsGroup(
             header = stringResource(R.string.sources_order_header),
             footer = buildString {
@@ -242,7 +275,7 @@ fun SourcesScreen(
                         // today".
                         skippedByQuality = config.enabled && !ceiling.permits(config.kind),
                         awaitingOutput = losslessOutput.takeIf {
-                            config.enabled && config.isComplete && config.requiresLosslessOutput && !it.capable
+                            !bypassOutputRestriction && config.enabled && config.isComplete && config.requiresLosslessOutput && !it.capable
                         },
                         onMetered = metered == true,
                         ceiling = ceiling,
@@ -282,7 +315,7 @@ fun SourcesScreen(
                 row(addons.size + index + 1, config, null)
             }
 
-            if (losslessOutput.bluetoothCodecUnknown &&
+            if (!bypassOutputRestriction && losslessOutput.bluetoothCodecUnknown &&
                 configs.any { it.enabled && it.isComplete && it.requiresLosslessOutput }
             ) {
                 BluetoothCodecPermissionRow()
@@ -911,12 +944,14 @@ private fun SourceRow(
             // Read off the stored manifest, so it holds while the server is
             // down too.
             if (config.kind == SourceKind.ADDON && config.isComplete) {
+                val downloadsEnabled = config.allowDownloads ||
+                    AppSettings.bypassStreamingOnlyRestriction.collectAsStateWithLifecycle().value
                 Row(
                     modifier = Modifier.padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = if (config.allowDownloads) {
+                        imageVector = if (downloadsEnabled) {
                             SfIcons.Download
                         } else {
                             SfIcons.FileDownloadOff
@@ -928,7 +963,7 @@ private fun SourceRow(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = stringResource(
-                            if (config.allowDownloads) R.string.source_downloads_on else R.string.source_downloads_off,
+                            if (downloadsEnabled) R.string.source_downloads_on else R.string.source_downloads_off,
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1107,4 +1142,111 @@ internal fun SourceEditorAlert(
         onRemove = if (isNew) null else onDelete,
         onDismiss = onDismiss,
     )
+}
+
+@Composable
+private fun FeaturedSereinMusicCard(
+    onOpenWebsite: () -> Unit,
+    onOpenDiscord: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_serein_music),
+                contentDescription = "Serein Music",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Serein Music",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "FEATURED",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "A great community-run source for crisp, high-quality music playback.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+                    .clickable(onClick = onOpenWebsite)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "serein.gaury.dev",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    maxLines = 1,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .background(Color(0xFF5865F2))
+                    .clickable(onClick = onOpenDiscord)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_discord_logo),
+                    contentDescription = "Serein Discord",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Discord",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }

@@ -90,8 +90,8 @@ fun StormFontScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val installedById = remember(installedFonts) { installedFonts.associateBy { it.id } }
-    val customImports = remember(installedFonts) {
-        installedFonts.filter { it.isCustomImport }.sortedByDescending { it.installedAt }
+    val yourFonts = remember(installedFonts) {
+        installedFonts.sortedByDescending { it.installedAt }
     }
 
     val previewFamily: FontFamily = activeFontFamily ?: when (appFont) {
@@ -160,7 +160,12 @@ fun StormFontScreen(
                 .background(MaterialTheme.colorScheme.primary)
                 .clickable {
                     importLauncher.launch(
-                        arrayOf("font/ttf", "font/otf", "application/octet-stream", "*/*")
+                        arrayOf(
+                            "font/ttf",
+                            "font/otf",
+                            "application/x-font-ttf",
+                            "application/x-font-otf",
+                        ),
                     )
                 }
                 .padding(horizontal = 16.dp, vertical = 13.dp),
@@ -193,36 +198,24 @@ fun StormFontScreen(
             )
         }
 
-        // Your Fonts section (Built-in + User Imports)
+        // Your Fonts section (Built-in + Downloaded & Imported Fonts)
         SettingsGroup(
             header = "Your Fonts",
-            footer = "Built-in Apple-tuned typefaces and any .ttf or .otf files imported from your device.",
+            footer = "Built-in SF Pro Display plus every font downloaded from the marketplace or imported as .ttf / .otf.",
         ) {
             BuiltInFontRow(
                 title = "SF Pro Display",
                 subtitle = "Default · Apple Music optical weights",
                 fontFamily = SFProDisplay,
-                selected = activeFontId == null && appFont == AppFont.DEFAULT,
+                selected = activeFontId == null,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     StormFontRepository.clearCustomFont()
                     AppSettings.setAppFont(AppFont.DEFAULT)
                 },
             )
-            RowDivider()
-            BuiltInFontRow(
-                title = "SF Pro Display Legacy",
-                subtitle = "Original Storm weight scale",
-                fontFamily = SFProDisplayLegacy,
-                selected = activeFontId == null && appFont == AppFont.LEGACY,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    StormFontRepository.clearCustomFont()
-                    AppSettings.setAppFont(AppFont.LEGACY)
-                },
-            )
 
-            customImports.forEach { font ->
+            yourFonts.forEach { font ->
                 RowDivider()
                 ImportedFontRow(
                     font = font,
@@ -271,6 +264,7 @@ fun StormFontScreen(
                             result.onSuccess { dl ->
                                 StormFontRepository.selectFont(dl.id, dl.name, dl.path)
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                statusMessage = "${dl.name} added to Your Fonts"
                             }.onFailure { err ->
                                 statusMessage = "Failed to download ${font.name}: ${err.message ?: "Network error"}"
                             }

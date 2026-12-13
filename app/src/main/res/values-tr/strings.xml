@@ -1576,4 +1576,24 @@
     <string name="replay_year_summary_minutes">Dinlenen dakika</string>
     <string name="replay_year_mute">Hikâyenin sesini kapat</string>
     <string name="replay_year_unmute">Hikâyenin sesini aç</string>
+    <string name="developer_options">Geliştirici Seçenekleri</string>
+    <string name="audio_decoders">Ses kod çözücüler</string>
+    <string name="decoder_role_inprocess">Uygulama içi</string>
+    <string name="decoder_role_platform">Platform</string>
+    <string name="decoder_role_google">Google</string>
+    <string name="decoder_role_samsung">Samsung</string>
+    <string name="aac_decoder_inprocess_detail">Rust · uygulama içinde çalışır · Android 17+</string>
+    <string name="opus_decoder_inprocess_detail">LFI ile C/C++ · uygulama içinde çalışır · Android 17+</string>
+    <string name="mp3_decoder_inprocess_detail">Symphonia (Rust) · uygulama içinde çalışır · Android 17 QPR2+</string>
+    <string name="flac_decoder">FLAC kod çözücü</string>
+    <string name="flac_decoder_list_order">En üstteki kod çözücü önce kullanılır. İşaretlenmeyenler atlanır. Sıralamak için tutamacı sürükleyin.</string>
+    <string name="flac_decoder_inprocess">Uygulama içi FLAC</string>
+    <string name="flac_decoder_inprocess_detail">Symphonia (Rust) · uygulama içinde çalışır · Android 17 QPR2+</string>
+    <string name="flac_decoder_platform">Platform FLAC</string>
+    <string name="flac_decoder_platform_detail">Sistem yazılım kod çözücüsü</string>
+    <string name="flac_decoder_google">Google FLAC</string>
+    <string name="flac_decoder_google_detail">Eski yazılım kod çözücüsü</string>
+    <string name="flac_decoder_samsung">Samsung FLAC</string>
+    <string name="flac_decoder_samsung_detail">Özel · yalnızca Samsung cihazlar</string>
+    <string name="flac_decoder_samsung_float_warning">Float çıkışı açıkken Samsung atlanır — sıradaki kod çözücü oynatır.</string>
 </resources>

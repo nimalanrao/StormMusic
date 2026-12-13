@@ -146,7 +146,8 @@ private fun BackdropHost(
     }
 }
 
-fun Modifier.glassBackdropSource(backdrop: LayerBackdrop): Modifier = layerBackdrop(backdrop)
+fun Modifier.glassBackdropSource(backdrop: LayerBackdrop): Modifier =
+    layerBackdrop(backdrop, reuseContent = true)
 
 fun Modifier.glassBackdropSource(backdrop: LayerBackdrop, maxCaptureHeight: Dp): Modifier =
     layerBackdrop(backdrop, reuseContent = false, maxCaptureHeight = maxCaptureHeight)

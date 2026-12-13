@@ -501,7 +501,10 @@ fun LiquidMenuMorphSurface(
                 // Clip in physical surface space. Scaling a clipped full-size menu would
                 // squeeze its corners and make the initial capsule rectangular.
                 clipPath(path) {
-                    if (!isRuntimeShaderSupported() || portal == null ||
+                    val settledAtRest = frame.contentProgress >= 0.995f &&
+                        portalBlur <= 0.01f &&
+                        rawOutgoing == null
+                    if (!isRuntimeShaderSupported() || portal == null || settledAtRest ||
                         (lensHeight <= 0.01f && portalBlur <= 0.01f)) {
                         this@drawWithContent.drawContent()
                     } else {

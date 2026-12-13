@@ -173,8 +173,11 @@ import com.music.storm.data.listentogether.ListenTogether
 import com.music.storm.data.settings.AppSettings
 import com.music.storm.data.settings.OutputPcmMode
 import com.music.storm.data.settings.BitPerfectMode
+import com.music.storm.playback.AudioDecoders
 import com.music.storm.playback.AudioOutputStatus
 import com.music.storm.playback.audio.bitperfect.BitPerfectOutput
+import com.music.storm.ui.components.DecoderFormatHeader
+import com.music.storm.ui.components.ReorderableDecoderList
 import com.music.storm.data.settings.AutomixPerformanceMode
 import com.music.storm.playback.smart.AutomixModels
 import com.music.storm.R
@@ -188,6 +191,9 @@ import com.music.storm.data.model.Song
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -312,6 +318,20 @@ fun SettingsScreen(
     val syncedLyrics by AppSettings.syncedLyrics.collectAsStateWithLifecycle()
     val hideLyricsPreview by AppSettings.hideLyricsPreview.collectAsStateWithLifecycle()
     val lyricsSources by AppSettings.lyricsSources.collectAsStateWithLifecycle()
+    val flacDecoderOrder by AppSettings.flacDecoderOrder.collectAsStateWithLifecycle()
+    val flacDecodersEnabled by AppSettings.flacDecodersEnabled.collectAsStateWithLifecycle()
+    val aacDecoderOrder by AppSettings.aacDecoderOrder.collectAsStateWithLifecycle()
+    val aacDecodersEnabled by AppSettings.aacDecodersEnabled.collectAsStateWithLifecycle()
+    val opusDecoderOrder by AppSettings.opusDecoderOrder.collectAsStateWithLifecycle()
+    val opusDecodersEnabled by AppSettings.opusDecodersEnabled.collectAsStateWithLifecycle()
+    val mp3DecoderOrder by AppSettings.mp3DecoderOrder.collectAsStateWithLifecycle()
+    val mp3DecodersEnabled by AppSettings.mp3DecodersEnabled.collectAsStateWithLifecycle()
+    val vorbisDecoderOrder by AppSettings.vorbisDecoderOrder.collectAsStateWithLifecycle()
+    val vorbisDecodersEnabled by AppSettings.vorbisDecodersEnabled.collectAsStateWithLifecycle()
+    val showFpsCounter by AppSettings.showFpsCounter.collectAsStateWithLifecycle()
+    val bypassSourcesOutput by AppSettings.bypassSourcesOutputRestriction.collectAsStateWithLifecycle()
+    val bypassStreamingOnly by AppSettings.bypassStreamingOnlyRestriction.collectAsStateWithLifecycle()
+    val stormDiscordDismissed by AppSettings.stormDiscordBannerDismissed.collectAsStateWithLifecycle()
     val translationLanguage by AppSettings.translationLanguage.collectAsStateWithLifecycle()
     val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
     val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
@@ -525,6 +545,18 @@ fun SettingsScreen(
             .padding(contentPadding),
     ) {
         SettingsPageTitle(stringResource(section?.title ?: R.string.settings))
+        if (section == null && searchQuery.isBlank() && !stormDiscordDismissed) {
+            StormDiscordBanner(
+                onJoin = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/6PyEWuxvX")),
+                        )
+                    }
+                },
+                onDismiss = { AppSettings.setStormDiscordBannerDismissed(true) },
+            )
+        }
         if (section == null) {
             SearchField(
                 query = searchQuery,
@@ -1092,6 +1124,82 @@ fun SettingsScreen(
             }
         }
 
+        // Per-format Audio Decoders (BitChord PR #2308, incl. Rust/Symphonia in-process decoders) under Playback.
+        if (shows(SettingsCategory.PLAYBACK)) {
+            val decoderSavedOrders = mapOf(
+                AudioDecoders.Format.FLAC.key to flacDecoderOrder,
+                AudioDecoders.Format.AAC.key to aacDecoderOrder,
+                AudioDecoders.Format.OPUS.key to opusDecoderOrder,
+                AudioDecoders.Format.MP3.key to mp3DecoderOrder,
+                AudioDecoders.Format.VORBIS.key to vorbisDecoderOrder,
+            )
+            val decoderSavedEnabledSets = mapOf(
+                AudioDecoders.Format.FLAC.key to flacDecodersEnabled,
+                AudioDecoders.Format.AAC.key to aacDecodersEnabled,
+                AudioDecoders.Format.OPUS.key to opusDecodersEnabled,
+                AudioDecoders.Format.MP3.key to mp3DecodersEnabled,
+                AudioDecoders.Format.VORBIS.key to vorbisDecodersEnabled,
+            )
+            AudioDecoders.Format.entries.forEach { format ->
+                val entries = AudioDecoders.displayEntries(format, decoderSavedOrders.getValue(format.key))
+                if (entries.isEmpty()) return@forEach
+                val enabled = AudioDecoders.displayEnabled(format, decoderSavedEnabledSets.getValue(format.key))
+                SearchableSettingsGroup(
+                    search,
+                    header = if (format == AudioDecoders.Format.FLAC) stringResource(R.string.audio_decoders) else null,
+                ) {
+                    val keywords = mutableListOf("decoder", "codec", "rust", "symphonia", format.key)
+                    if (format == AudioDecoders.Format.FLAC) keywords += "samsung"
+                    row(format.label, *keywords.toTypedArray()) {
+                        DecoderFormatHeader(label = format.label)
+                        ReorderableDecoderList(
+                            format = format,
+                            entries = entries,
+                            enabled = enabled,
+                            onReorder = { AppSettings.setDecoderOrderFor(format.key, it.map(AudioDecoders.Entry::name)) },
+                            onToggle = { entry ->
+                                val next = if (entry.name in enabled) {
+                                    if (enabled.size <= 1) return@ReorderableDecoderList
+                                    enabled - entry.name
+                                } else {
+                                    enabled + entry.name
+                                }
+                                AppSettings.setDecoderOrderFor(format.key, entries.map { it.name })
+                                AppSettings.setDecodersEnabledFor(format.key, next)
+                            },
+                        )
+                    }
+                    if (format == AudioDecoders.Format.FLAC &&
+                        outputPcmMode == OutputPcmMode.FLOAT_32 &&
+                        entries.any { it.kind == AudioDecoders.Kind.SAMSUNG && it.name in enabled }
+                    ) {
+                        row(format.label, "decoder", "samsung", "float", divided = false) {
+                            Text(
+                                text = stringResource(R.string.flac_decoder_samsung_float_warning),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = ROW_INSET, vertical = 9.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            SearchableSettingsGroup(
+                search,
+                footer = stringResource(R.string.flac_decoder_list_order),
+            ) {
+                row(stringResource(R.string.reset_to_default), "decoder", "reset", "default", divided = false) {
+                    SettingsRow(
+                        title = stringResource(R.string.reset_to_default),
+                        onClick = AppSettings::resetAudioDecoderSettings,
+                        trailing = {},
+                    )
+                }
+            }
+        }
+
         if (shows(SettingsCategory.CONTENT_PREFERENCES)) SearchableSettingsGroup(search, header = stringResource(R.string.content_preferences)) {
             val preferMusicOnlyTitle = stringResource(R.string.prefer_music_only)
             row(preferMusicOnlyTitle, "video", "audio", "music video", "convert", "song") {
@@ -1211,7 +1319,23 @@ fun SettingsScreen(
                             .padding(vertical = 16.dp, horizontal = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        when (playerTheme) {
+                        val capturedSnapshot = com.music.storm.ui.player.studio.PlayerSnapshotCache.get(
+                            playerTheme,
+                            currentSong?.videoId,
+                        )
+                        val cardShape = ContinuousRoundedRectangle(22.dp)
+                        if (capturedSnapshot != null) {
+                            androidx.compose.foundation.Image(
+                                bitmap = capturedSnapshot,
+                                contentDescription = playerTheme.localizedLabel(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(156.dp)
+                                    .height(276.dp)
+                                    .clip(cardShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.18f), cardShape),
+                            )
+                        } else when (playerTheme) {
                             PlayerTheme.CLASSIC_POD -> ClassicPodMiniPreview(
                                 shellColor = activeShell,
                                 darkLcd = previewDark,
@@ -1224,36 +1348,35 @@ fun SettingsScreen(
                                 visualizerEnabled = posterVisualizer,
                                 backgroundStyle = posterBackground,
                             )
-                            PlayerTheme.TURNTABLE -> com.music.storm.ui.player.turntable.TurntableMiniPreview(
-                                currentSong = currentSong,
-                            )
                             PlayerTheme.DEFAULT -> {
-                                val previewBg = androidx.compose.ui.graphics.Brush.linearGradient(
-                                    colors = listOf(
-                                        Color(0xFF28204A),
-                                        Color(0xFF1A2540),
-                                        Color(0xFF0E1528),
-                                    ),
-                                )
-                                val cardShape = ContinuousRoundedRectangle(18.dp)
                                 val artShape = ContinuousRoundedRectangle(12.dp)
                                 Box(
                                     modifier = Modifier
-                                        .width(152.dp)
-                                        .height(228.dp)
+                                        .width(156.dp)
+                                        .height(276.dp)
                                         .clip(cardShape)
-                                        .background(previewBg)
-                                        .border(1.dp, Color.White.copy(alpha = 0.14f), cardShape),
+                                        .background(Color(0xFF101218))
+                                        .border(1.dp, Color.White.copy(alpha = 0.18f), cardShape),
                                 ) {
-                                    // Subtle artwork-derived ambient mesh glow
+                                    if (currentSong?.thumbnailUrl != null) {
+                                        AsyncImage(
+                                            model = currentSong.thumbnailUrl,
+                                            contentDescription = null,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .alpha(0.42f),
+                                        )
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .background(
-                                                androidx.compose.ui.graphics.Brush.radialGradient(
+                                                androidx.compose.ui.graphics.Brush.verticalGradient(
                                                     colors = listOf(
-                                                        Color(0xFF6366F1).copy(alpha = 0.28f),
-                                                        Color.Transparent,
+                                                        Color.Black.copy(alpha = 0.25f),
+                                                        Color.Black.copy(alpha = 0.65f),
+                                                        Color.Black.copy(alpha = 0.92f),
                                                     ),
                                                 ),
                                             ),
@@ -1261,25 +1384,22 @@ fun SettingsScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                                            .padding(horizontal = 12.dp, vertical = 12.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        // Grabber handle
                                         Box(
                                             modifier = Modifier
-                                                .width(24.dp)
-                                                .height(2.5.dp)
+                                                .width(26.dp)
+                                                .height(3.dp)
                                                 .clip(CircleShape)
                                                 .background(Color.White.copy(alpha = 0.35f)),
                                         )
-                                        // Squircle album cover
                                         Box(
                                             modifier = Modifier
-                                                .size(98.dp)
+                                                .size(116.dp)
                                                 .clip(artShape)
-                                                .background(Color.White.copy(alpha = 0.14f))
-                                                .border(0.75.dp, Color.White.copy(alpha = 0.18f), artShape),
+                                                .background(Color.White.copy(alpha = 0.12f)),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (currentSong?.thumbnailUrl != null) {
@@ -1293,100 +1413,68 @@ fun SettingsScreen(
                                                 Icon(
                                                     imageVector = SfIcons.MusicNote,
                                                     contentDescription = null,
-                                                    tint = Color.White.copy(alpha = 0.9f),
-                                                    modifier = Modifier.size(32.dp),
+                                                    tint = Color.White.copy(alpha = 0.8f),
+                                                    modifier = Modifier.size(34.dp),
                                                 )
                                             }
                                         }
-                                        // Title + artist + two small circular Star / ⋯ discs
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = currentSong?.title ?: "Midnight City",
-                                                    color = Color.White,
-                                                    fontSize = 10.sp,
-                                                    lineHeight = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = currentSong?.artist ?: "M83",
-                                                    color = Color.White.copy(alpha = 0.68f),
-                                                    fontSize = 8.5.sp,
-                                                    lineHeight = 10.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.16f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text("★", color = Color.White, fontSize = 8.sp, lineHeight = 8.sp)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.16f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text("⋯", color = Color.White, fontSize = 9.sp, lineHeight = 9.sp)
-                                            }
-                                        }
-                                        // Thin seek bar + micro timestamps
                                         Column(modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = currentSong?.title ?: "Now Playing",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                lineHeight = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = currentSong?.artist ?: "Open player to capture live preview",
+                                                color = Color.White.copy(alpha = 0.68f),
+                                                fontSize = 9.sp,
+                                                lineHeight = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.24f)),
+                                        ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
+                                                    .fillMaxWidth(0.38f)
                                                     .height(3.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.24f)),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(0.42f)
-                                                        .height(3.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.White),
-                                                )
-                                            }
-                                            Spacer(Modifier.height(2.dp))
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Text("0:42", color = Color.White.copy(alpha = 0.55f), fontSize = 6.5.sp, lineHeight = 8.sp)
-                                                Text("3:20", color = Color.White.copy(alpha = 0.55f), fontSize = 6.5.sp, lineHeight = 8.sp)
-                                            }
+                                                    .background(Color.White),
+                                            )
                                         }
-                                        // Prev / Play / Next transport glyphs
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceEvenly,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text("⏮", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, lineHeight = 12.sp)
-                                            Text("▶", color = Color.White, fontSize = 15.sp, lineHeight = 16.sp)
-                                            Text("⏭", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, lineHeight = 12.sp)
-                                        }
-                                        // Bottom lyrics / output / queue micro icons
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceAround,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text("❝", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp, lineHeight = 10.sp)
-                                            Text("◉", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp, lineHeight = 10.sp)
-                                            Text("☰", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp, lineHeight = 10.sp)
+                                            Icon(
+                                                imageVector = Icons.Rounded.SkipPrevious,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Icon(
+                                                imageVector = SfIcons.Play,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.SkipNext,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(16.dp),
+                                            )
                                         }
                                     }
                                 }
@@ -1656,22 +1744,14 @@ fun SettingsScreen(
                         modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                     )
                 }
-                val fontTitle = stringResource(R.string.font)
-                row(fontTitle, "typeface", "sf pro", "legacy") {
-                    SettingsRow(
-                        icon = SfIcons.Font,
-                        title = fontTitle,
-                        subtitle = appFont.description(),
-                        value = appFont.localizedLabel(),
-                        onClick = { onOpenChoice(SettingsChoiceKind.FONT) },
-                    )
-                }
                 val stormFontTitle = "Storm Font"
+                val activeStormFontName by com.music.storm.data.fonts.StormFontRepository.activeFontName.collectAsStateWithLifecycle()
                 row(stormFontTitle, "font", "nerd", "custom", "marketplace", "ttf", "otf", "typeface") {
                     SettingsRow(
                         icon = SfIcons.Font,
                         title = stormFontTitle,
                         subtitle = "Custom fonts & Nerd Fonts marketplace",
+                        value = activeStormFontName ?: "SF Pro Display",
                         onClick = onOpenStormFonts,
                     )
                 }
@@ -2450,6 +2530,55 @@ fun SettingsScreen(
             }
         }
 
+        if (shows(SettingsCategory.DEVELOPER_OPTIONS)) SearchableSettingsGroup(
+            search,
+            header = stringResource(R.string.developer_options),
+            footer = "Diagnostic tools and experimental source overrides.",
+        ) {
+            row("FPS Counter", "fps", "frame", "rate", "performance", "developer", "hud") {
+                SettingsRow(
+                    icon = SfIcons.Tune,
+                    title = "FPS Counter",
+                    subtitle = "Show real-time frame rate and frame time overlay",
+                    trailing = {
+                        IosSwitch(
+                            checked = showFpsCounter,
+                            onCheckedChange = AppSettings::setShowFpsCounter,
+                        )
+                    },
+                    onClick = { AppSettings.setShowFpsCounter(!showFpsCounter) },
+                )
+            }
+            row("Bypass Sources Output Restriction", "lossless", "output", "dac", "bypass", "source", "developer") {
+                SettingsRow(
+                    icon = SfIcons.GraphicEq,
+                    title = "Bypass Sources Output Restriction",
+                    subtitle = "Allow sources even without a connected lossless-capable output device",
+                    trailing = {
+                        IosSwitch(
+                            checked = bypassSourcesOutput,
+                            onCheckedChange = AppSettings::setBypassSourcesOutputRestriction,
+                        )
+                    },
+                    onClick = { AppSettings.setBypassSourcesOutputRestriction(!bypassSourcesOutput) },
+                )
+            }
+            row("Bypass Streaming-Only Restriction", "download", "streaming", "force", "bypass", "source", "developer") {
+                SettingsRow(
+                    icon = SfIcons.Download,
+                    title = "Bypass Streaming-Only Restriction",
+                    subtitle = "Force allow downloading from sources marked as streaming-only",
+                    trailing = {
+                        IosSwitch(
+                            checked = bypassStreamingOnly,
+                            onCheckedChange = AppSettings::setBypassStreamingOnlyRestriction,
+                        )
+                    },
+                    onClick = { AppSettings.setBypassStreamingOnlyRestriction(!bypassStreamingOnly) },
+                )
+            }
+        }
+
         if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = "Software Updates") {
             row("Check for Updates", "update", "github", "upgrade", "version", "beta", "auto", "universal") {
                 val updateSubtitle = when {
@@ -2487,11 +2616,40 @@ fun SettingsScreen(
         }
 
         if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = stringResource(R.string.about)) {
-            row("Version", "beta", "storm", "0.05", version) {
+            row("Version", "beta", "storm", "0.06", version) {
                 SettingsRow(
                     icon = SfIcons.MusicNote,
                     title = "Version",
                     value = displayVersion,
+                )
+            }
+            row("Storm Discord", "discord", "community", "sneak peeks", "support", "chat") {
+                SettingsRow(
+                    iconContent = {
+                        Box(
+                            modifier = Modifier
+                                .size(ICON_SIZE)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xFF5865F2)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_discord_logo),
+                                contentDescription = "Storm Discord",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    },
+                    title = "Storm Discord",
+                    subtitle = "Join the community for sneak peeks, updates & support",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/6PyEWuxvX")),
+                            )
+                        }
+                    },
                 )
             }
             row("nimalanrao", "github", "credits", "developer") {
@@ -3017,7 +3175,6 @@ private fun PlayerTheme.localizedLabel(): String = when (this) {
     PlayerTheme.DEFAULT -> stringResource(R.string.player_theme_default)
     PlayerTheme.CLASSIC_POD -> stringResource(R.string.player_theme_classic_pod)
     PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster)
-    PlayerTheme.TURNTABLE -> "Turntable"
 }
 
 @Composable
@@ -3025,7 +3182,6 @@ private fun PlayerTheme.description(): String = when (this) {
     PlayerTheme.DEFAULT -> stringResource(R.string.player_theme_default_subtitle)
     PlayerTheme.CLASSIC_POD -> stringResource(R.string.player_theme_classic_pod_subtitle)
     PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster_subtitle)
-    PlayerTheme.TURNTABLE -> "Spinning vinyl record, interactive tonearm seek, disc swipe, and staggered lyrics"
 }
 
 @Composable
@@ -3881,6 +4037,7 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
     YOUR_DATA(R.string.your_data),
     MISCELLANEOUS(R.string.miscellaneous),
     LANGUAGE(R.string.language),
+    DEVELOPER_OPTIONS(R.string.developer_options),
     ABOUT(R.string.about),
     ;
 
@@ -3895,6 +4052,7 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
             YOUR_DATA -> SfIcons.YourData
             MISCELLANEOUS -> SfIcons.Miscellaneous
             LANGUAGE -> SfIcons.Language
+            DEVELOPER_OPTIONS -> SfIcons.Tune
             ABOUT -> Icons.Outlined.Info
         }
 }
@@ -4113,6 +4271,77 @@ internal fun <T> ChoiceGroup(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StormDiscordBanner(
+    onJoin: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val cardShape = ContinuousRoundedRectangle(18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = GROUP_INSET, end = GROUP_INSET, bottom = 12.dp)
+            .clip(cardShape)
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    colors = listOf(Color(0xFF5865F2), Color(0xFF404EED)),
+                ),
+            )
+            .clickable(onClick = onJoin)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_discord_logo),
+                    contentDescription = "Storm Discord",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Join Storm Discord",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Get sneak peeks, beta updates, feature polls, and hang out with the community.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.88f),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.22f))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }

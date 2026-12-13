@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -257,6 +258,7 @@ private fun rememberPosterClock(position: PlaybackPosition, isPlaying: Boolean, 
 
 // ---- Main Poster Style Player Screen (1:1 Mochy-Music) -----------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun PosterPlayerScreen(
@@ -415,7 +417,10 @@ fun PosterPlayerScreen(
     ) {
         val direction = LocalLayoutDirection.current
         val navAndCutout = WindowInsets.navigationBars.union(WindowInsets.displayCutout).asPaddingValues()
-        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val statusTop = WindowInsets.statusBarsIgnoringVisibility
+            .union(WindowInsets.displayCutout)
+            .asPaddingValues()
+            .calculateTopPadding()
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val w = maxWidth
