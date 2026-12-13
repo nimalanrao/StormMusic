@@ -331,6 +331,21 @@ private fun Song.canStartStation(): Boolean =
  * A single ExoPlayer owns the queue and backs the session for the service's
  * whole life; [CrossfadeController] rides on top of it as volume automation.
  */
+private class ManifestSourceRequired : java.io.IOException("Playback requires a manifest source")
+
+private fun isVirtualPlaybackUri(uri: Uri): Boolean =
+    uri.scheme == "storm" && (uri.authority == "watch" || uri.authority == "source")
+
+private fun requiresManifestSource(error: Throwable?): Boolean {
+    var cause = error
+    var depth = 0
+    while (cause != null && depth++ < 8) {
+        if (cause is ManifestSourceRequired) return true
+        cause = cause.cause?.takeIf { it !== cause }
+    }
+    return false
+}
+
 @UnstableApi
 class PlaybackService : MediaLibraryService() {
 
@@ -1868,7 +1883,7 @@ class PlaybackService : MediaLibraryService() {
         // well would not override that — OkHttpDataSource *appends* the
         // factory's agent after the request's, and the fetch would go out
         // carrying two contradictory User-Agent headers.
-        val resolvingFactory = ResolvingDataSource.Factory(
+        fun resolvingFactory(reopenManifests: Boolean) = ResolvingDataSource.Factory(
             // Innermost, so it chunks the real googlevideo URL the resolver
             // above has already substituted in — see [ChunkedDataSource] for
             // why an open-ended read of one is worth avoiding.
@@ -1876,17 +1891,24 @@ class PlaybackService : MediaLibraryService() {
         ) { dataSpec ->
             // Wrapped rather than folded into the resolver above so the record
             // is made in one place for every branch of it, and made from what
-            // the resolver *returned* rather than from what each branch meant
-            // to return. Nothing above this line knows what is really on the
-            // end of a `storm://` URI and nothing below it knows which
-            // track's bytes it is fetching; this is the seam where both are in
-            // hand. See [StreamContainer].
+            // the resolver returned rather than what each branch meant to
+            // return. This is also the last point before Media3 opens the URL,
+            // so a virtual URI can be reopened with the manifest MIME before
+            // its first MPD/HLS bytes are mistaken for audio.
             streamResolver.resolveDataSpec(dataSpec).also { resolved ->
-                mediaIdIn(dataSpec.uri)?.let { StreamContainer.served(it, resolved.uri.toString()) }
-                // The same seam tells the cache whose file it is writing, which
-                // decides whether the entry outlives the track — see
-                // [AudioCache.Origin].
-                AudioCache.recordServed(dataSpec, resolved.uri.toString())
+                val resolvedUrl = resolved.uri.toString()
+                val mediaId = mediaIdIn(dataSpec.uri)
+                mediaId?.let { StreamContainer.served(it, resolvedUrl) }
+                if (reopenManifests && isVirtualPlaybackUri(dataSpec.uri) &&
+                    QualityUpgrade.cacheTag(dataSpec.uri) == null &&
+                    !StreamContainer.hasManifestReopenMarker(dataSpec.uri.toString()) &&
+                    StreamContainer.isManifest(resolvedUrl)
+                ) {
+                    throw ManifestSourceRequired()
+                }
+                // The same seam tells the cache whose file it is writing,
+                // which decides whether the entry outlives the track.
+                AudioCache.recordServed(dataSpec, resolvedUrl)
             }
         }
         // Read-ahead resolves streams through the same chain the player does.
@@ -1894,13 +1916,19 @@ class PlaybackService : MediaLibraryService() {
         // cache and seek like HTTP); everything else flows as before, and the
         // YouTube resolver never sees a scheme it cannot answer.
         val defaultDataSourceFactory = SmbDataSource.RoutingFactory(
-            DefaultDataSource.Factory(this, resolvingFactory),
+            DefaultDataSource.Factory(this, resolvingFactory(reopenManifests = false)),
         )
         AudioCache.setUpstream(defaultDataSourceFactory)
         // DsdExtractorsFactory: the stock extractors plus DSF/DFF, which Media3
         // cannot open at all. A DSD file leaves the extractor as float PCM.
+        // Player loads can request a typed reopen before reading a manifest.
+        // Cache writers and read-ahead deliberately use the ordinary factory:
+        // they must not change a queued item's timeline or trigger recovery.
+        val playbackDataSourceFactory = SmbDataSource.RoutingFactory(
+            DefaultDataSource.Factory(this, resolvingFactory(reopenManifests = true)),
+        )
         mediaSourceFactory = DefaultMediaSourceFactory(
-            MusicOnlyPlayback.holdingFactory(AudioCache.playbackFactory(defaultDataSourceFactory)),
+            MusicOnlyPlayback.holdingFactory(AudioCache.playbackFactory(playbackDataSourceFactory)),
             DsdExtractorsFactory(),
         )
             .setLoadErrorHandlingPolicy(PermanentAwareLoadErrorPolicy())
@@ -4647,7 +4675,9 @@ class PlaybackService : MediaLibraryService() {
      */
     private class PermanentAwareLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-            if (isPermanent(loadErrorInfo.exception)) return C.TIME_UNSET
+            if (requiresManifestSource(loadErrorInfo.exception) || isPermanent(loadErrorInfo.exception)) {
+                return C.TIME_UNSET
+            }
             return super.getRetryDelayMsFor(loadErrorInfo)
         }
 
@@ -4670,6 +4700,8 @@ class PlaybackService : MediaLibraryService() {
     /** Counts every byte a player reads, cache or network, progressive or DASH. */
     private class CountingBandwidthMeter(private val delegate: BandwidthMeter) : BandwidthMeter by delegate {
         val bytes = AtomicLong()
+        val networkBytes = AtomicLong()
+        val cachedBytes = AtomicLong()
 
         private val counter = object : TransferListener {
             override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
@@ -4687,6 +4719,8 @@ class PlaybackService : MediaLibraryService() {
                 bytesTransferred: Int,
             ) {
                 bytes.addAndGet(bytesTransferred.toLong())
+                if (isNetwork) networkBytes.addAndGet(bytesTransferred.toLong())
+                else cachedBytes.addAndGet(bytesTransferred.toLong())
                 delegate.transferListener?.onBytesTransferred(source, dataSpec, isNetwork, bytesTransferred)
             }
 
@@ -4757,6 +4791,14 @@ class PlaybackService : MediaLibraryService() {
         // budget below: this is not an attempt spent, it is a different source.
         if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
             restreamMissingLocalFile(player, item, uri, position)
+        ) {
+            return
+        }
+        // The resolver recognized an addon manifest before opening its bytes.
+        // Rebuild this item with the manifest MIME without spending the normal
+        // playback recovery budget or caching the MPD as though it were audio.
+        if (requiresManifestSource(error) &&
+            replayAsManifest(player, item, uri, position, beforeRead = true)
         ) {
             return
         }
@@ -5094,6 +5136,7 @@ class PlaybackService : MediaLibraryService() {
         item: MediaItem,
         uri: Uri?,
         position: Long,
+        beforeRead: Boolean = false,
     ): Boolean {
         val mediaId = item.mediaId
         // Already declared, and still unreadable: this is a real failure and
@@ -5104,11 +5147,15 @@ class PlaybackService : MediaLibraryService() {
         val reopenedUri = StreamContainer.markedForManifestReopen(playbackUri.toString(), mime)
         if (reopenedUri == playbackUri.toString()) return false
 
-        TrackLog.w(
-            "Storm",
-            "$mediaId was served a manifest through a progressive source; reopening it as $mime",
-            about = mediaId,
-        )
+        if (beforeRead) {
+            TrackLog.d("Storm", "opening $mediaId as $mime before reading media", about = mediaId)
+        } else {
+            TrackLog.w(
+                "Storm",
+                "$mediaId was served a manifest through a progressive source; reopening it as $mime",
+                about = mediaId,
+            )
+        }
         // Not claimed as [retryingMediaId], on the same reasoning as
         // [restreamMissingLocalFile]: that flag stops a retry against the same
         // stream refilling its own budget, and this is the first attempt this
@@ -5880,8 +5927,13 @@ class PlaybackService : MediaLibraryService() {
     ): Long? {
         QualityUpgrade.beginAudition(mediaId)
         val startedAt = SystemClock.elapsedRealtime()
-        // Bytes actually read, since bufferedPosition can run far ahead of them on DASH.
+        val transport = StreamContainer.manifestMimeOf(stream.url)?.let {
+            if (it == MimeTypes.APPLICATION_MPD) "DASH" else "HLS"
+        } ?: "progressive"
+        // Bytes actually read, since bufferedPosition can run far ahead of them on progressive streams.
         val meter = CountingBandwidthMeter(DefaultBandwidthMeter.getSingletonInstance(this))
+        val lastLoad = java.util.concurrent.atomic.AtomicReference("no manifest or media load completed")
+        val decoderMime = java.util.concurrent.atomic.AtomicReference<String?>(null)
         withContext(Dispatchers.IO) {
             // A clean entry first, because `#hifi` names a *slot* and not a
             // file. Every audition is a fresh candidate — a different catalogue,
@@ -5910,10 +5962,64 @@ class PlaybackService : MediaLibraryService() {
             // it — the one read nothing can start without. Ahead of the audition
             // rather than beside it, since Media3 locks a cache entry to a
             // single writer.
-            AudioCache.warmRange(Uri.parse(upgradedUri), 0, UPGRADE_HEADER_BYTES)
+            if (StreamContainer.needsProgressiveHeaderWarmup(stream.url)) {
+                AudioCache.warmRange(Uri.parse(upgradedUri), 0, UPGRADE_HEADER_BYTES)
+            } else {
+                TrackLog.d(
+                    "Storm",
+                    "$mediaId $transport: skipping progressive header warmup; manifest and segments load through Media3",
+                    about = mediaId,
+                )
+            }
         }
         val audition = withContext(Dispatchers.Main) {
             buildAuditionPlayer(meter).apply {
+                addAnalyticsListener(object : AnalyticsListener {
+                    override fun onLoadCompleted(
+                        eventTime: AnalyticsListener.EventTime,
+                        loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                        mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                    ) {
+                        val kind = when (mediaLoadData.dataType) {
+                            C.DATA_TYPE_MANIFEST -> "manifest"
+                            C.DATA_TYPE_MEDIA -> "media"
+                            else -> "load-${mediaLoadData.dataType}"
+                        }
+                        val safeUri = loadEventInfo.uri.let { uri ->
+                            if (uri.scheme == "http" || uri.scheme == "https") "${uri.scheme}://${uri.host}/<path-redacted>"
+                            else uri.scheme ?: "unknown"
+                        }
+                        lastLoad.set("$kind loaded ${loadEventInfo.bytesLoaded}B from $safeUri")
+                    }
+
+                    override fun onLoadError(
+                        eventTime: AnalyticsListener.EventTime,
+                        loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                        mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                        error: java.io.IOException,
+                        wasCanceled: Boolean,
+                    ) {
+                        val kind = if (mediaLoadData.dataType == C.DATA_TYPE_MANIFEST) "manifest" else "media/segment"
+                        val status = generateSequence(error as Throwable?) { it.cause }
+                            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                            .firstOrNull()?.responseCode
+                        val safeHost = loadEventInfo.uri.host ?: "unknown host"
+                        val stale = status == 401 || status == 403 || status == 410
+                        lastLoad.set(
+                            "$kind load failed${status?.let { " HTTP $it" } ?: ""} at $safeHost" +
+                                (if (stale) " (signed stream may be expired; candidate needs re-resolution)" else "") +
+                                ": ${error.javaClass.simpleName}: ${safeAuditionError(error.message)}",
+                        )
+                    }
+
+                    override fun onAudioInputFormatChanged(
+                        eventTime: AnalyticsListener.EventTime,
+                        format: Format,
+                        decoderReuseEvaluation: DecoderReuseEvaluation?,
+                    ) {
+                        decoderMime.set(format.sampleMimeType)
+                    }
+                })
                 setMediaItem(
                     at.item.buildUpon()
                         .setUri(upgradedUri)
@@ -5925,6 +6031,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         val warmedThrough: Long?
+        var finalDiagnostic: String? = null
         try {
             warmedThrough = withTimeoutOrNull(UPGRADE_AUDITION_MS) {
                 while (true) {
@@ -5934,7 +6041,12 @@ class PlaybackService : MediaLibraryService() {
                     when (verdict) {
                         is Audition.Ready -> return@withTimeoutOrNull verdict.bufferedTo
                         is Audition.Rejected -> {
-                            TrackLog.w("Storm", "upgrade dropped before it was heard: ${verdict.why}")
+                            TrackLog.w(
+                                "Storm",
+                                "upgrade audition $transport rejected: ${verdict.why}; " +
+                                    auditionDiagnostic(audition, at.duration, meter, lastLoad.get(), decoderMime.get()),
+                                about = mediaId,
+                            )
                             return@withTimeoutOrNull null
                         }
                         Audition.Waiting -> delay(UPGRADE_PROVE_STEP_MS)
@@ -5946,12 +6058,25 @@ class PlaybackService : MediaLibraryService() {
             // Not optional and not cancellable: a queue that moves on cancels
             // this job, and a player left behind holds an audio decoder and a
             // write lock on a cache entry for the rest of the session.
-            withContext(NonCancellable + Dispatchers.Main) { audition.release() }
+            withContext(NonCancellable + Dispatchers.Main) {
+                finalDiagnostic = auditionDiagnostic(
+                    audition,
+                    at.duration,
+                    meter,
+                    lastLoad.get(),
+                    decoderMime.get(),
+                )
+                audition.release()
+            }
             QualityUpgrade.endAudition(mediaId)
         }
         val took = SystemClock.elapsedRealtime() - startedAt
         if (warmedThrough == null) {
-            TrackLog.d("Storm", "upgrade for $mediaId never proved itself in ${took}ms")
+            TrackLog.d(
+                "Storm",
+                "upgrade audition $transport timed out in ${took}ms; ${finalDiagnostic ?: "diagnostics unavailable"}",
+                about = mediaId,
+            )
             return null
         }
         TrackLog.d(
@@ -6062,11 +6187,63 @@ class PlaybackService : MediaLibraryService() {
         // ```
         if (buffered >= wantedThrough || audition.bufferedPercentage >= 100) {
             // Measured: "buffered through 23466ms" with 2.7kB actually cached, and the swap then looped.
-            if (bytesLoaded < MIN_PROVEN_LOAD_BYTES) return Audition.Waiting
+            if (!StreamContainer.hasProvenAudioBytes(stream.url, bytesLoaded, MIN_PROVEN_LOAD_BYTES)) return Audition.Waiting
             return Audition.Ready(buffered)
         }
         return Audition.Waiting
     }
+
+    /** One track-scoped snapshot, emitted only when a candidate fails or times out. */
+    private fun auditionDiagnostic(
+        audition: ExoPlayer,
+        expectedDuration: Long,
+        meter: CountingBandwidthMeter,
+        lastLoad: String,
+        decoderMime: String?,
+    ): String {
+        val duration = audition.duration
+        val buffered = audition.bufferedPosition
+        val wanted = (player?.currentPosition ?: 0L) + UPGRADE_PREBUFFER_MS
+        val transport = audition.currentMediaItem?.localConfiguration?.mimeType ?: "progressive MIME unset"
+        val manifest = transport == MimeTypes.APPLICATION_MPD || transport == MimeTypes.APPLICATION_M3U8
+        val byteGate = if (manifest || meter.bytes.get() >= MIN_PROVEN_LOAD_BYTES) {
+            if (manifest) "not required for manifest transport" else "met"
+        } else {
+            "not met (need $MIN_PROVEN_LOAD_BYTES bytes)"
+        }
+        val state = when (audition.playbackState) {
+            Player.STATE_IDLE -> "idle"
+            Player.STATE_BUFFERING -> "buffering"
+            Player.STATE_READY -> "ready"
+            Player.STATE_ENDED -> "ended"
+            else -> "${audition.playbackState}"
+        }
+        val error = audition.playerError?.let { "${it.errorCodeName}: ${it.message}" } ?: "none"
+        val bufferGate = if (buffered >= wanted || audition.bufferedPercentage >= 100) "met" else "not met"
+        val blockers = buildList {
+            if (audition.playerError != null) add("player error")
+            if (audition.playbackState != Player.STATE_READY) add("player not READY")
+            if (duration <= 0) add("duration unavailable")
+            if (expectedDuration > 0 && duration > 0 && abs(duration - expectedDuration) > upgradeLengthSlackMs) {
+                add("duration mismatch")
+            }
+            if (buffered < wanted && audition.bufferedPercentage < 100) add("buffer below moving target")
+            if (!manifest && meter.bytes.get() < MIN_PROVEN_LOAD_BYTES) add("progressive byte threshold")
+        }.ifEmpty { listOf("none") }
+        return "transport=$transport state=$state decoder=${decoderMime ?: "n/a"} " +
+            "duration=${duration}ms expected=${expectedDuration}ms buffered=${buffered}ms required=$wanted ms " +
+            "blockers=${blockers.joinToString()} bufferGate=$bufferGate byteGate=$byteGate bytes=${meter.bytes.get()} " +
+            "network=${meter.networkBytes.get()} cached=${meter.cachedBytes.get()} lastLoad={$lastLoad} error={$error}"
+    }
+
+    /** Remove query strings from exception text, which may echo signed request URLs. */
+    private fun safeAuditionError(message: String?): String = message.orEmpty()
+        .replace(Regex("https?://[^\\s]+")) { match ->
+            runCatching {
+                val uri = Uri.parse(match.value)
+                "${uri.scheme}://${uri.host}/<path-redacted>"
+            }.getOrDefault("<redacted URL>")
+        }
 
     /**
      * The throwaway player an upgrade is proved on.
@@ -6302,50 +6479,20 @@ class PlaybackService : MediaLibraryService() {
             fallback.onAwait { resolved -> if (resolved.isSuccess) null else lookup.await() }
         }
 
-        // A manifest cannot be substituted here, however good it is. This
-        // function runs on the loader thread, *inside* the open of a media
-        // source that was built minutes ago from an extensionless
-        // `storm://` URI — so the source is already progressive and cannot
-        // be told otherwise, and handing it a manifest is a track that fails
-        // at 0ms rather than a track that plays lossless. See [StreamContainer]
-        // for the log of exactly that.
-        //
-        // Nothing is thrown away for it. What the modules found is passed to
-        // the second look already answered, which is the same handover a lookup
-        // that merely lost the race gets — and [QualityUpgrade]'s swap does
-        // declare the type, so the manifest plays there. The cost is a seam a
-        // few seconds in instead of a clean start, which is the trade this
-        // whole path is built to make.
+        // A virtual item cannot declare its source type until this lookup
+        // resolves. The playback data source recognizes manifests before
+        // opening them and asks the service to rebuild the item with its MIME,
+        // so a quick manifest can start directly without first playing the
+        // fallback and auditioning a mid-track swap.
         if (quick != null && StreamContainer.isManifest(quick.url)) {
-            val url = runCatching { fallback.await().getOrThrow() }.getOrNull()
-            if (url != null) {
-                TrackLog.d(
-                    "Storm",
-                    "'${target.title}' was offered ${quick.format.summary} as a manifest; " +
-                        "starting on YouTube and swapping to it under the music",
-                    about = videoId,
-                )
-                val handed = QualityUpgrade.settledForLess(
-                    mediaId = videoId,
-                    target = target,
-                    inFlight = CompletableDeferred(quick),
-                    playing = NerdStats.pickedBitrateKbps(videoId)?.let { StreamFormat(kbps = it) },
-                )
-                if (!handed) NerdStats.onLosslessRaceEnd(videoId)
-                return Resolved.YouTube(url)
-            }
-            // YouTube cannot serve it either, so there is nothing to start on
-            // and nothing to swap from. The manifest goes out as it is: it will
-            // fail its first read, and [replayAsManifest] rebuilds the item
-            // with the type declared and prepares it again. A cut before the
-            // first note beats a track that does not play at all.
-            TrackLog.w(
+            fallback.cancel()
+            NerdStats.onLosslessRaceEnd(videoId)
+            TrackLog.d(
                 "Storm",
-                "'${target.title}' has only a manifest and YouTube cannot serve it; " +
-                    "letting it fail once to declare its type",
+                "'${target.title}' was offered ${quick.format.summary} as a manifest; " +
+                    "opening it with its declared Media3 source",
                 about = videoId,
             )
-            NerdStats.onLosslessRaceEnd(videoId)
             return Resolved.Module(quick)
         }
 
@@ -6400,9 +6547,9 @@ class PlaybackService : MediaLibraryService() {
      * swap. A YouTube start is the one case handed to [QualityUpgrade], because
      * that is the swap the addons' slowness has already made necessary.
      *
-     * A manifest answer goes out as it is. It fails its first read and
-     * [replayAsManifest] re-prepares it with the type declared, which is a
-     * short cut before the first note rather than a YouTube start and a seam.
+     * A manifest answer goes out as it is. The playback data source recognizes
+     * it before opening its bytes and [replayAsManifest] re-prepares the item
+     * with the right source type before any audio is read.
      */
     private suspend fun resolveDirect(videoId: String, target: TrackMatcher.Target): Resolved {
         val direct = runCatching { DirectSourceGate.lookup(videoId, target) }
