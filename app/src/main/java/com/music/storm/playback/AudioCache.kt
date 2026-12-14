@@ -763,6 +763,9 @@ object AudioCache {
         val mediaId = mediaIdIn(spec.uri) ?: return
         val key = spec.key ?: keyFactory.buildCacheKey(spec)
         val origin = originOf(spec.uri, mediaId, servedUrl)
+        val blacklisted = SourceRegistry.isBlacklistedDomainUrl(servedUrl) ||
+            SourceRegistry.parseTrackKey(mediaId)?.first?.let { SourceRegistry.config(it)?.isDownloadAndBypassBlacklisted } == true ||
+            (origin == Origin.OTHER && SourceRegistry.configs.value.any { it.enabled && it.isDownloadAndBypassBlacklisted })
         val song = notedSongs[mediaId]
         // Automix's analysis-only read: its own YouTube Opus download, made
         // whatever the track is actually playing from. Never playback.
@@ -776,6 +779,7 @@ object AudioCache {
             val played = has(META_PLAYED) || (!analysis && mediaId in playedIds)
             val tagged = meta.get(META_ORIGIN, null as String?) == origin.name &&
                 meta.get(META_MEDIA_ID, null as String?) == mediaId &&
+                (!blacklisted || has(META_NO_DOWNLOAD)) &&
                 has(META_PLAYBACK) == usedByPlayback &&
                 (usedByPlayback || has(META_ANALYSIS)) &&
                 has(META_PLAYED) == played
@@ -787,6 +791,7 @@ object AudioCache {
                 ContentMetadataMutations().also { mutations ->
                     mutations.set(META_ORIGIN, origin.name)
                     mutations.set(META_MEDIA_ID, mediaId)
+                    if (blacklisted) mutations.set(META_NO_DOWNLOAD, "1")
                     if (usedByPlayback) mutations.set(META_PLAYBACK, "1") else mutations.set(META_ANALYSIS, "1")
                     if (played) mutations.set(META_PLAYED, "1")
                     describe(mutations, song, spec.uri)
@@ -995,11 +1000,15 @@ object AudioCache {
             // out of the cache would be a download it was never asked about,
             // so the network route decides instead, where that rule is applied.
             .filterNot { key ->
-                if (com.music.storm.data.settings.AppSettings.bypassStreamingOnlyRestriction.value) {
-                    false
-                } else {
-                    runCatching { cache.getContentMetadata(key).get(META_ORIGIN, null as String?) }
-                        .getOrNull() == Origin.OTHER.name
+                val meta = runCatching { cache.getContentMetadata(key) }.getOrNull()
+                val blockedByBlacklist = meta?.get(META_NO_DOWNLOAD, null as String?) == "1"
+                val isOtherOrigin = meta?.get(META_ORIGIN, null as String?) == Origin.OTHER.name
+                val hasBlacklistedAddon = SourceRegistry.configs.value.any { it.isDownloadAndBypassBlacklisted }
+                when {
+                    blockedByBlacklist -> true
+                    isOtherOrigin && hasBlacklistedAddon -> true
+                    com.music.storm.data.settings.AppSettings.bypassStreamingOnlyRestriction.value -> false
+                    else -> isOtherOrigin
                 }
             }
             .mapNotNull { key ->
@@ -1149,6 +1158,7 @@ object AudioCache {
     }
 
     private const val META_ORIGIN = "bc_origin"
+    private const val META_NO_DOWNLOAD = "bc_no_download"
     private const val META_MEDIA_ID = "bc_media_id"
     private const val META_TITLE = "bc_title"
     private const val META_ARTIST = "bc_artist"

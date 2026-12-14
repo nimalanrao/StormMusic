@@ -38,6 +38,10 @@ class AudioSpectrum {
 
     @Volatile private var lastAskedNs = 0L
 
+    /** True only while a foreground visualizer has polled spectrum data recently. */
+    val isActivelyPolled: Boolean
+        get() = System.nanoTime() - lastAskedNs <= ListenWindowNs
+
     private var sampleRate = 0
     private var channels = 0
     private var encoding = C.ENCODING_INVALID

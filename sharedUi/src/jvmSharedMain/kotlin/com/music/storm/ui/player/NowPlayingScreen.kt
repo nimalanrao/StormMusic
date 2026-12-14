@@ -1608,24 +1608,6 @@ fun NowPlayingScreen(
     // never fires again. Keyed on the cover there is nothing to reset: the
     // bitmap really is still loaded, so the state stays true.
     val art = rememberPlayerArtwork(remoteArt)
-    // Preload high-quality (ART_PX) previous & next covers into Coil's memory cache so
-    // horizontal full-player cover swipes slide in instantaneously without placeholders.
-    val prevSwipeSong = remember(queue, queueIndex, controlsLocked) {
-        songInfoNeighbour(queue, queueIndex, next = false, available = !controlsLocked)
-    }
-    val nextSwipeSong = remember(queue, queueIndex, hasNext, controlsLocked) {
-        songInfoNeighbour(queue, queueIndex, next = true, available = hasNext && !controlsLocked)
-    }
-    val preloadContext = coil3.compose.LocalPlatformContext.current
-    LaunchedEffect(prevSwipeSong?.thumbnailUrl, nextSwipeSong?.thumbnailUrl) {
-        val loader = coil3.SingletonImageLoader.get(preloadContext)
-        listOfNotNull(
-            prevSwipeSong?.thumbnailUrl?.artworkAt(ART_PX),
-            nextSwipeSong?.thumbnailUrl?.artworkAt(ART_PX),
-        ).distinct().forEach { url ->
-            loader.enqueue(playerCoverRequest(preloadContext, url).build())
-        }
-    }
     val autoMixCover = rememberAutoMixCover(coverEntry, art, artworkGate)
     val autoMixFrames = autoMixCover.framesFor(coverEntry, artworkGate)
     val heroIncomingStill = autoMixFrames?.incoming.takeIf {
@@ -3211,31 +3193,6 @@ fun NowPlayingScreen(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        // While the origin caption is present the handle belongs at
-                        // the top of the strip. As lyrics or the queue replace the
-                        // album-cover player, it glides into the now-empty strip's
-                        // vertical centre alongside the caption's fade.
-                        Box(
-                            Modifier
-                                .align(Alignment.TopCenter)
-                                .offset {
-                                    IntOffset(
-                                        x = 0,
-                                        y = lerp(
-                                            6.dp,
-                                            (topStrip - 5.dp).coerceAtLeast(0.dp) / 2,
-                                            p(),
-                                        ).roundToPx(),
-                                    )
-                                }
-                                .width(38.dp)
-                                .height(5.dp)
-                                .graphicsLayer { alpha = spotifyChromeAlpha }
-                                .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
-                                .clip(RoundedCornerShape(3.dp))
-                                .additiveChrome(LocalPlayerChrome.current)
-                                .background(chromeWhite(0.70f)),
-                        )
                         // [p] is the shared album-to-panel transition. Keeping this in
                         // composition until its final frame gives the caption a real
                         // fade on both entry and exit, but removes its click target
@@ -3248,7 +3205,7 @@ fun NowPlayingScreen(
                                     textAlign = TextAlign.Center,
                                     contentPadding = PaddingValues(start = PLAYER_GUTTER, end = PLAYER_GUTTER, bottom = 1.dp),
                                     modifier = Modifier
-                                        .align(Alignment.BottomCenter)
+                                        .align(Alignment.Center)
                                         .graphicsLayer { alpha = (1f - p()) * spotifyChromeAlpha },
                                 )
                             }
@@ -3696,63 +3653,6 @@ fun NowPlayingScreen(
                             val corner = 8.dp * (1f - sleeveShown())
                             val t = dockT()
                             return if (dock == null || t >= 1f) corner else lerp(dock.miniArtCorner(), corner, t)
-                        }
-
-                        // Sliding neighbour cover + dynamic blur preview while swiping left/right.
-                        val swipePx = swipeSettle.value
-                        val neighbourSong = when {
-                            swipePx < -1f -> nextSwipeSong
-                            swipePx > 1f -> prevSwipeSong
-                            else -> null
-                        }
-                        if (neighbourSong != null && !docking() && p() < 0.05f) {
-                            val neighbourUrl = neighbourSong.thumbnailUrl?.artworkAt(ART_PX)
-                            val neighbourReq = remember(preloadContext, neighbourUrl) {
-                                playerCoverRequest(preloadContext, neighbourUrl).build()
-                            }
-                            val gapPx = with(density) { 20.dp.toPx() }
-                            Box(
-                                modifier = Modifier
-                                    .layout { measurable, constraints ->
-                                        val rect = sleeveRect()
-                                        val placeable = measurable.measure(
-                                            Constraints.fixed(rect.width.roundToInt(), rect.height.roundToInt()),
-                                        )
-                                        layout(constraints.maxWidth, 0) {
-                                            val sideOffset = if (swipePx < 0f) rect.width + gapPx else -(rect.width + gapPx)
-                                            placeable.place(
-                                                (rect.left + swipePx + sideOffset).roundToInt(),
-                                                rect.top.roundToInt(),
-                                            )
-                                        }
-                                    }
-                                    .graphicsLayer {
-                                        val progress = (abs(swipePx) / swipeThreshold.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                        alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f)
-                                        val s = 0.90f + 0.10f * progress
-                                        scaleX = s
-                                        scaleY = s
-                                        val blurPx = ((1f - progress) * 14.dp.toPx())
-                                        renderEffect = if (blurPx > 0.5f) {
-                                            androidx.compose.ui.graphics.BlurEffect(
-                                                blurPx,
-                                                blurPx,
-                                                androidx.compose.ui.graphics.TileMode.Decal,
-                                            )
-                                        } else {
-                                            null
-                                        }
-                                        shape = SquircleShape(sleeveCorner())
-                                        clip = true
-                                    },
-                            ) {
-                                AsyncImage(
-                                    model = neighbourReq,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
                         }
 
                         // The sleeve proper — card, banner and thumbnail in turn, see

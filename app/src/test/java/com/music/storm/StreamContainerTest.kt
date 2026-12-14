@@ -24,6 +24,13 @@ class StreamContainerTest {
     }
 
     @Test
+    fun `reopen marker is only recognised in the query`() {
+        assertFalse(StreamContainer.hasManifestReopenMarker("storm://watch?v=x#?manifest_reopen=dash"))
+        assertFalse(StreamContainer.hasManifestReopenMarker("storm://watch?v=manifest_reopen=dash"))
+        assertTrue(StreamContainer.hasManifestReopenMarker("storm://watch?manifest_reopen=hls&v=x"))
+    }
+
+    @Test
     fun `hls source-track reopen preserves source parameters and fragment`() {
         val original = "storm://source?s=addon-1&t=track-2&n=Wait#part"
 
@@ -34,13 +41,6 @@ class StreamContainerTest {
                 "application/x-mpegURL",
             ),
         )
-    }
-
-    @Test
-    fun `reopen marker is only recognised in the query`() {
-        assertFalse(StreamContainer.hasManifestReopenMarker("storm://watch?v=x#?manifest_reopen=dash"))
-        assertFalse(StreamContainer.hasManifestReopenMarker("storm://watch?v=manifest_reopen=dash"))
-        assertTrue(StreamContainer.hasManifestReopenMarker("storm://watch?manifest_reopen=hls&v=x"))
     }
 
     @Test
@@ -57,7 +57,6 @@ class StreamContainerTest {
     fun `extensionless DASH skips progressive header warmup and byte threshold`() {
         val url = "https://im-fa.manifest.tidal.com/1/manifests/signed"
         StreamContainer.declare(url, "dash")
-
         assertEquals(false, StreamContainer.needsProgressiveHeaderWarmup(url))
         assertEquals(true, StreamContainer.hasProvenAudioBytes(url, 8 * 1024, 1024 * 1024))
     }
@@ -65,7 +64,6 @@ class StreamContainerTest {
     @Test
     fun `progressive streams still require the proven byte prefix`() {
         val url = "https://cdn.example.com/audio.flac"
-
         assertEquals(true, StreamContainer.needsProgressiveHeaderWarmup(url))
         assertEquals(false, StreamContainer.hasProvenAudioBytes(url, 64 * 1024, 1024 * 1024))
         assertEquals(true, StreamContainer.hasProvenAudioBytes(url, 1024 * 1024, 1024 * 1024))

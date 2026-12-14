@@ -34,6 +34,7 @@ import com.music.storm.ui.components.backdrop.effects.colorControls
 import com.music.storm.ui.components.backdrop.effects.lens
 import com.music.storm.ui.components.backdrop.highlight.Highlight
 import com.music.storm.ui.components.backdrop.highlight.HighlightElement
+import com.music.storm.ui.components.backdrop.highlight.HighlightStyle
 import com.music.storm.ui.components.backdrop.internal.ShapeProvider
 import com.music.storm.ui.components.backdrop.shadow.Shadow
 import androidx.compose.ui.unit.dp
@@ -79,26 +80,23 @@ fun preloadLiquidGlassEngine() {
     }
 }
 
-/** Apple-matched defaults (Echo's GlassEffectConfig()), fixed rather than user sliders. */
-private const val VIBRANCY = 1f
-private const val BLUR_RADIUS_DP = 8f
-private const val LENS_HEIGHT = 0.5f
-private const val LENS_AMOUNT = 0.5f
+/** BitChord Legacy Liquid Glass tuned to match Storm's current Convx Liquid Glass aesthetic. */
+private const val VIBRANCY = 2.0f
+private const val BLUR_RADIUS_DP = 3.5f
+private const val LENS_HEIGHT = 0.60f
+private const val LENS_AMOUNT = 0.69f
 private const val LENS_MAX_DP = 48f
-private const val SURFACE_OPACITY = 0.4f
+private const val DARK_SURFACE_OPACITY = 0.50f
+private const val LIGHT_SURFACE_OPACITY = 0.40f
+private const val SURFACE_OPACITY = DARK_SURFACE_OPACITY
 
 /**
  * Resolution fraction the glass surface records and processes its backdrop at.
  *
- * A third, which is what Echo's `glassResolutionScale` comes to at this blur
- * radius. It was briefly raised to a half while the sharp-text bug was being
- * chased — wrongly, as it turned out: the cause was a transparent backdrop, not
- * the resample (see MainActivity's `paintBackdrop`). A third is nine times fewer
- * pixels than full resolution through the colour matrix, the blur and the lens
- * shader, on as many as six surfaces at once in the middle of a fold, and the
- * blur is what hides the upscale.
+ * BitChord's 0.33f sweet spot: nine times fewer pixels than full resolution through
+ * the colour matrix, blur and lens shader while staying crisp around refracted edges.
  */
-private const val GLASS_RESOLUTION_SCALE = 0.25f
+private const val GLASS_RESOLUTION_SCALE = 0.33f
 
 /**
  * The blur and resolution under [AppSettings.glassPerformance]. With no lens to
@@ -253,15 +251,26 @@ fun Modifier.liquidGlass(
     }
     val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
     val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
-    val themeTint = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
-        Color(0xFFFAFAFA)
+    val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val themeTint = if (isLight) {
+        Color(0xFFFBFBFB)
     } else {
-        Color(0xFF121212)
+        Color(0xFF171717)
     }
-    val tintAlpha = if (glassUltraSmooth) ULTRA_SMOOTH_SURFACE_OPACITY else SURFACE_OPACITY
+    val defaultAlpha = if (isLight) LIGHT_SURFACE_OPACITY else DARK_SURFACE_OPACITY
+    val tintAlpha = if (glassUltraSmooth) ULTRA_SMOOTH_SURFACE_OPACITY else defaultAlpha
     val surfaceTintColor = surfaceTint?.let {
         if (glassUltraSmooth) it.copy(alpha = (it.alpha * 0.6f).coerceAtMost(ULTRA_SMOOTH_SURFACE_OPACITY)) else it
     } ?: themeTint.copy(alpha = tintAlpha)
+    val rimHighlight = remember(isLight) {
+        Highlight(
+            width = 0.8.dp,
+            style = HighlightStyle.Default(
+                color = if (isLight) Color.White.copy(alpha = 0.60f) else Color(0xFFE8E8E8).copy(alpha = 0.33f),
+                angle = 45f,
+            ),
+        )
+    }
     val backdrop = LocalAppBackdrop.current
     val exportedBackdrop = LocalGlassExport.current
     val density = LocalDensity.current
@@ -292,12 +301,12 @@ fun Modifier.liquidGlass(
                 lens(
                     refractionHeight = lensHeightPx,
                     refractionAmount = lensAmountPx,
-                    depthEffect = true,
+                    depthEffect = false,
                     chromaticAberration = false,
                 )
             }
         },
-        highlight = { Highlight.Default },
+        highlight = { rimHighlight },
         shadow = { Shadow.Default },
         onDrawSurface = {
             drawRect(color = surfaceTintColor, size = size)

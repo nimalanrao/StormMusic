@@ -52,10 +52,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
@@ -286,6 +288,12 @@ fun PosterPlayerScreen(
     onOpenQueue: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    castOpen: Boolean = false,
+    onOpenCast: (() -> Unit)? = null,
+    onDismissCast: () -> Unit = {},
+    audioPipelineOpen: Boolean = false,
+    onOpenAudioPipeline: (() -> Unit)? = null,
+    onDismissAudioPipeline: () -> Unit = {},
 ) {
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -295,16 +303,35 @@ fun PosterPlayerScreen(
     val ring = rememberCoverRingState()
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
+    var localCastOpen by remember { mutableStateOf(false) }
+    var localAudioPipelineOpen by remember { mutableStateOf(false) }
+    val showCast = castOpen || localCastOpen
+    val showAudioPipeline = audioPipelineOpen || localAudioPipelineOpen
+    val openCastAction: () -> Unit = {
+        if (onOpenCast != null) onOpenCast() else localCastOpen = true
+    }
+    val dismissCastAction: () -> Unit = {
+        localCastOpen = false
+        onDismissCast()
+    }
+    val openAudioPipelineAction: () -> Unit = {
+        if (onOpenAudioPipeline != null) onOpenAudioPipeline() else localAudioPipelineOpen = true
+    }
+    val dismissAudioPipelineAction: () -> Unit = {
+        localAudioPipelineOpen = false
+        onDismissAudioPipeline()
+    }
     var fullLyricsOpen by remember { mutableStateOf(false) }
     val lyricsReveal = remember { Animatable(0f) }
     val lyricsSpring = remember {
         spring<Float>(dampingRatio = 0.86f, stiffness = 280f)
     }
 
+    val isForeground = com.music.storm.ui.rememberIsForeground()
     val posterClockVisible by remember {
         derivedStateOf { !fullLyricsOpen || lyricsReveal.value < 0.99f }
     }
-    val clock = rememberPosterClock(position, isPlaying && posterClockVisible, durationMs)
+    val clock = rememberPosterClock(position, isPlaying && posterClockVisible && isForeground, durationMs)
 
     val syncedLines = remember(lyrics) {
         lyrics.filter { it.text.isNotBlank() && !it.isGap }
@@ -338,11 +365,12 @@ fun PosterPlayerScreen(
         }
     }
 
-    PlayerBackHandler(enabled = menuOpen || fullLyricsOpen) {
-        if (menuOpen) {
-            menuOpen = false
-        } else if (fullLyricsOpen) {
-            closeFullLyrics()
+    PlayerBackHandler(enabled = showCast || showAudioPipeline || menuOpen || fullLyricsOpen) {
+        when {
+            showCast -> dismissCastAction()
+            showAudioPipeline -> dismissAudioPipelineAction()
+            menuOpen -> menuOpen = false
+            fullLyricsOpen -> closeFullLyrics()
         }
     }
 
@@ -683,6 +711,8 @@ fun PosterPlayerScreen(
                     onCycleRepeat = onCycleRepeat,
                     onOpenLyrics = { menuOpen = false; onOpenFullLyrics() },
                     onOpenQueue = { menuOpen = false; onOpenQueue() },
+                    onOpenCast = { menuOpen = false; openCastAction() },
+                    onOpenAudioPipeline = { menuOpen = false; openAudioPipelineAction() },
                     onOpenSongMenu = { menuOpen = false; onOpenSongMenu() },
                     hazeState = posterHaze,
                     reduceDynamicBlur = reduceDynamicBlur,
@@ -728,6 +758,21 @@ fun PosterPlayerScreen(
                         modifier = Modifier.size(24.dp),
                     )
                 }
+            }
+
+            if (showCast) {
+                com.music.storm.ui.components.CastDialog(
+                    hazeState = posterHaze,
+                    onDismiss = dismissCastAction,
+                )
+            }
+
+            if (showAudioPipeline) {
+                com.music.storm.ui.components.AudioPipelineDialog(
+                    hazeState = posterHaze,
+                    isPlaying = isPlaying,
+                    onDismiss = dismissAudioPipelineAction,
+                )
             }
         }
     }
@@ -2723,6 +2768,8 @@ private fun PosterTopMenu(
     onCycleRepeat: () -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenCast: () -> Unit,
+    onOpenAudioPipeline: () -> Unit,
     onOpenSongMenu: () -> Unit,
     hazeState: HazeState,
     reduceDynamicBlur: Boolean,
@@ -2794,6 +2841,20 @@ private fun PosterTopMenu(
                     hazeState = hazeState,
                     reduceDynamicBlur = reduceDynamicBlur,
                     onClick = onCycleRepeat,
+                )
+                PosterMenuActionPill(
+                    icon = Icons.Rounded.Cast,
+                    active = false,
+                    hazeState = hazeState,
+                    reduceDynamicBlur = reduceDynamicBlur,
+                    onClick = onOpenCast,
+                )
+                PosterMenuActionPill(
+                    icon = Icons.Rounded.GraphicEq,
+                    active = false,
+                    hazeState = hazeState,
+                    reduceDynamicBlur = reduceDynamicBlur,
+                    onClick = onOpenAudioPipeline,
                 )
                 PosterMenuActionPill(
                     icon = Icons.Rounded.MoreHoriz,

@@ -110,10 +110,31 @@ object Backup {
      * import is worse than a refused one — it leaves settings from two devices
      * mixed together with nothing to say which came from where.
      */
-    suspend fun importFrom(context: Context, source: Uri): Result<Summary> = withContext(Dispatchers.IO) {
+    suspend fun importFrom(
+        context: Context,
+        source: Uri,
+        preserveOnboarding: Boolean = false,
+    ): Result<Summary> = withContext(Dispatchers.IO) {
         runCatching {
             context.contentResolver.openInputStream(source)
-                ?.use { readFrom(it) }
+                ?.use { readFrom(it, preserveOnboarding = preserveOnboarding) }
+                ?: error("Couldn't open that file")
+        }
+    }
+
+    /**
+     * Dedicated BitChord migration entrypoint: reads a BitChord export (`.json`),
+     * validates it, automatically normalizes and maps BitChord preferences into
+     * Storm's schema, and imports all listening history & search history.
+     */
+    suspend fun importBitChordFrom(
+        context: Context,
+        source: Uri,
+        preserveOnboarding: Boolean = false,
+    ): Result<Summary> = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openInputStream(source)
+                ?.use { readFrom(it, requireBitChord = true, preserveOnboarding = preserveOnboarding) }
                 ?: error("Couldn't open that file")
         }
     }
@@ -122,27 +143,86 @@ object Backup {
      * Reads a backup from [input] and applies it, under the same all-or-nothing
      * rule as [importFrom]: everything is parsed and checked before anything on
      * this device is touched. [input] is left open: the caller owns it.
+     *
+     * Accepts both Storm (`"storm"`) and BitChord (`"bitchord"`) exports; when a
+     * BitChord export is detected, preferences are automatically formatted for Storm.
      */
     @OptIn(ExperimentalSerializationApi::class)
-    suspend fun readFrom(input: InputStream): Summary = withContext(Dispatchers.IO) {
+    suspend fun readFrom(
+        input: InputStream,
+        requireBitChord: Boolean = false,
+        preserveOnboarding: Boolean = false,
+    ): Summary = withContext(Dispatchers.IO) {
         val file = runCatching { json.decodeFromStream(BackupFile.serializer(), input) }
-            .getOrElse { error("That doesn't look like a Storm backup") }
-        require(file.app == APP_TAG) { "That backup is from another app" }
+            .getOrElse {
+                error(
+                    if (requireBitChord) {
+                        "That doesn't look like a BitChord backup (.json)"
+                    } else {
+                        "That doesn't look like a Storm or BitChord backup"
+                    },
+                )
+            }
+        val fromBitChord = file.app.equals(BITCHORD_APP_TAG, ignoreCase = true)
+        if (requireBitChord) {
+            require(fromBitChord) {
+                "Please select a backup exported from BitChord (bitchord-backup-*.json)"
+            }
+        } else {
+            require(file.app == APP_TAG || fromBitChord) { "That backup is from another app" }
+        }
         require(file.version <= SCHEMA_VERSION) {
-            "That backup was written by a newer version of Storm"
+            "That backup was written by a newer version of ${if (fromBitChord) "BitChord" else "Storm"}"
+        }
+
+        val decodedPrefs = file.settings.mapValues { it.value.decoded() }
+        val normalizedPrefs = if (fromBitChord) {
+            formatBitChordPrefsForStorm(decodedPrefs, preserveOnboarding = preserveOnboarding)
+        } else if (preserveOnboarding) {
+            decodedPrefs - KEY_ONBOARDING_COMPLETE
+        } else {
+            decodedPrefs
         }
 
         ListeningStats.importAll(file.listening)
-        AppSettings.importPrefs(file.settings.mapValues { it.value.decoded() })
+        AppSettings.importPrefs(normalizedPrefs)
         // Shares AppSettings' preference file, so it has already been
         // overwritten by the line above — it just doesn't know yet.
         SearchHistory.reload()
         Summary(
             months = file.listening.size,
-            settings = file.settings.size,
+            settings = normalizedPrefs.size,
             from = file.versionName,
             at = file.exportedAt,
+            migratedFromBitChord = fromBitChord,
         )
+    }
+
+    /**
+     * Converts a BitChord preference map into clean Storm preferences:
+     * - Strips BitChord-only keys (karaoke, incompatible glass/updater flags)
+     * - Keeps Storm defaults for Storm-specific features (Rust decoders, Legacy Liquid Glass, Listen Together off)
+     * - Preserves onboarding state when invoked mid-setup so the user finishes cleanly
+     * - Carries over audio quality, EQ, loudness, lyrics, playback, search history, theme, etc.
+     */
+    private fun formatBitChordPrefsForStorm(
+        raw: Map<String, Any?>,
+        preserveOnboarding: Boolean,
+    ): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>(raw.size)
+        for ((key, value) in raw) {
+            if (value == null) continue
+            if (key in BITCHORD_DROPPED_KEYS) continue
+            if (preserveOnboarding && key == KEY_ONBOARDING_COMPLETE) continue
+            out[key] = value
+        }
+        // Keep Listen Together disabled in Storm while WIP, and preserve Storm's default glass mode
+        out["show_listen_together_button"] = false
+        out.putIfAbsent("liquid_glass", true)
+        out.putIfAbsent("liquid_glass_mode", "LEGACY")
+        out.putIfAbsent("custom_audio_decoders_enabled", true)
+        out.putIfAbsent("canvas_over_cellular", true)
+        return out
     }
 
     /** What an import turned out to contain, for the line shown afterwards. */
@@ -151,9 +231,20 @@ object Backup {
         val settings: Int,
         val from: String,
         val at: String,
+        val migratedFromBitChord: Boolean = false,
     )
 
     private const val APP_TAG = "storm"
+    private const val BITCHORD_APP_TAG = "bitchord"
+    private const val KEY_ONBOARDING_COMPLETE = "onboarding_complete"
+    private val BITCHORD_DROPPED_KEYS = setOf(
+        "karaoke_feature",
+        "karaoke_vocal_level",
+        "show_listen_together_button",
+        "liquid_glass_mode",
+        "update_skipped_version",
+        "last_update_check",
+    )
 
     /**
      * Bump when the shape below stops being readable by an older build. A file

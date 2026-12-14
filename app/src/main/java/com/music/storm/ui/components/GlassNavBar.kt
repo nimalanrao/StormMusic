@@ -159,23 +159,6 @@ fun GlassNavBar(
     // the three surfaces gets its own glass modifier and so its own shape cache.
     // The theme's own glass tint, as the liquid top bar has it — no white wash.
     val glassSurface: @Composable () -> Modifier = { Modifier.liquidGlass(shape = pillShape) }
-    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
-    // Single continuous 0f (inline/small) -> 1f (expanded/big) progress shared by
-    // both accessory placements, running on the same spring as SharedTransition's
-    // bounds morph so the transport buttons blur-fade seamlessly in both directions
-    // instead of popping in or vanishing on frame 0.
-    val expandProgress by animateFloatAsState(
-        targetValue = if (scrollConnection.isInline) 0f else 1f,
-        animationSpec = if (reduceAnimation) {
-            snap()
-        } else {
-            spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-            )
-        },
-        label = "glassMiniExpandProgress",
-    )
 
     FloatingTabBar(
         selectedTabKey = selectedIndex,
@@ -191,7 +174,6 @@ fun GlassNavBar(
                 GlassNowPlaying(
                     song = current,
                     isInline = true,
-                    expandProgress = expandProgress,
                     isPlaying = isPlaying,
                     isLoading = isLoading,
                     animationsActive = animationsActive,
@@ -214,7 +196,6 @@ fun GlassNavBar(
                 GlassNowPlaying(
                     song = current,
                     isInline = false,
-                    expandProgress = expandProgress,
                     isPlaying = isPlaying,
                     isLoading = isLoading,
                     animationsActive = animationsActive,
@@ -337,7 +318,6 @@ fun GlassNavBar(
 private fun GlassNowPlaying(
     song: Song,
     isInline: Boolean,
-    expandProgress: Float,
     isPlaying: Boolean,
     isLoading: Boolean,
     animationsActive: Boolean,
@@ -378,11 +358,11 @@ private fun GlassNowPlaying(
         fontSize = ACCESSORY_ARTIST_SIZE,
         letterSpacing = ACCESSORY_ARTIST_TRACKING,
     )
-    val clampedProgress = expandProgress.coerceIn(0f, 1f)
-    val glyphSlot = lerp(36.dp, 40.dp, clampedProgress)
-    // PlayArrow carries large internal padding in its 24dp viewport; size the box
-    // for Play and scale gently back to Pause's optical weight when playing.
-    val glyphSize = lerp(31.dp, EXPANDED_PLAY_GLYPH_SIZE, clampedProgress)
+    // Clean static densities matching BitChord so FloatingTabBar's sharedElement
+    // morphs big <-> small in one smooth pass without fighting a second width spring
+    // or clipped RenderEffect blurs on the transport icons.
+    val glyphSlot = if (isInline) 36.dp else 40.dp
+    val glyphSize = if (isInline) 30.dp else EXPANDED_PLAY_GLYPH_SIZE
     val playPauseScale by animateFloatAsState(
         targetValue = if (isPlaying) 0.80f else 1.0f,
         animationSpec = if (reduceAnimation) snap() else spring(
@@ -391,40 +371,13 @@ private fun GlassNowPlaying(
         ),
         label = "glassMiniPlayScale",
     )
-    val spinnerSize = lerp(18.dp, 20.dp, clampedProgress)
+    val spinnerSize = if (isInline) 18.dp else 20.dp
     val density = LocalDensity.current
     val artCornerPx = with(density) { ACCESSORY_ART_CORNER.toPx() }
 
-    // Smooth blur-fade curves for both transport buttons during the inline <-> expanded
-    // pill morph. At rest (0f or 1f), blur is 0 so renderEffect is null (no offscreen layer).
-    val morphPulse = if (reduceAnimation) 0f else sin(clampedProgress * PI).toFloat()
-    val playAlpha = 1f - 0.65f * morphPulse
-    val playScale = 1f - 0.14f * morphPulse
-    val playBlurPx = with(density) { (7.dp * morphPulse).toPx() }
-
-    // Next button only exists on the expanded mini player: width opens ahead of alpha so
-    // the glyph is never clipped in half, and blur-fades smoothly in/out in both directions.
-    val nextWidthFraction = ((clampedProgress - 0.10f) / 0.65f).coerceIn(0f, 1f)
-    val nextVisual = FastOutSlowInEasing.transform(((clampedProgress - 0.35f) / 0.65f).coerceIn(0f, 1f))
-    val nextAlpha = if (reduceAnimation) clampedProgress else nextVisual
-    val nextScale = if (reduceAnimation) 1f else 0.78f + 0.22f * nextVisual
-    val nextBlurPx = if (reduceAnimation) 0f else with(density) { (10.dp * (1f - nextVisual)).toPx() }
-
     Box(
-        // Inline, the accessory is stretched to the row's height by the tab bar
-        // (`fillMaxHeight` on a row measured at IntrinsicSize.Max), and this row
-        // is shorter than that — the tab pill beside it, with a 28dp glyph in
-        // 10dp of padding, is the tallest thing in the row and sets the height.
-        // A Box defaults to TopStart, so the artwork and the transport sat a
-        // couple of dp above the pill's centre line. Expanded the Box wraps its
-        // content, so centring is a no-op there.
         contentAlignment = Alignment.Center,
-        // The gestures and the tap belong to the whole glass surface, not the
-        // row centred in it. Inline, that row is shorter than the pill it sits
-        // in, and a pull started in the strip above or below it went nowhere —
-        // on a bar only 48dp tall to begin with.
         modifier = Modifier
-            // Outside the press scale, which it lifts along with everything else.
             .miniPlayerGestures(
                 pull = pull,
                 onNext = {
@@ -443,18 +396,18 @@ private fun GlassNowPlaying(
                 scaleY = pressScale
                 alpha = if (PlayerMorph.active || PlayerMorph.landingActive) 0f else 1f
             }
-            // Capture the pill's glass surface separately so the morph card stretches it seamlessly.
             .recordPlayerLayer(
                 layer = { if (PlayerMorph.enabled) PlayerMorph.miniSurfaceLayer else null },
                 drawInPlace = { true },
+                shouldRecord = { PlayerMorph.active || PlayerMorph.landingActive },
             )
             .then(modifier)
             .miniContainerMorphSource()
-            // Capture the mini content separately for tracked title/controls during the morph.
             .recordPlayerLayer(
                 layer = { if (PlayerMorph.enabled) PlayerMorph.miniLayer else null },
                 drawInPlace = { !PlayerMorph.active && !PlayerMorph.landingActive },
                 markReady = { PlayerMorph.miniFrameReady = true },
+                shouldRecord = { PlayerMorph.active || PlayerMorph.landingActive },
             )
             .clickable(
                 interactionSource = pressSource,
@@ -467,18 +420,12 @@ private fun GlassNowPlaying(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    // The artwork sits in the end of a capsule, which curves
-                    // away from it; at 8dp its corner met the curve.
                     start = 16.dp,
-                    end = lerp(8.dp, 12.dp, clampedProgress),
-                    // Expanded, the 40dp play button and these come to the 48dp
-                    // Apple's accessory is.
+                    end = if (isInline) 8.dp else 12.dp,
                     top = 4.dp,
                     bottom = 4.dp,
                 ),
         ) {
-            // A music video plays in the cover's place at its own 16:9, as in
-            // the floating mini player; the full player takes it over when up.
             val showsPicture = song.isVideo && MusicOnlyPlayback.showsPicture(song.videoId)
             val artWidth by animateDpAsState(
                 targetValue = if (showsPicture && !VideoThumbnails.square) ACCESSORY_ART_SIZE * (16f / 9f) else ACCESSORY_ART_SIZE,
@@ -487,8 +434,6 @@ private fun GlassNowPlaying(
             Box(
                 modifier = Modifier
                     .size(width = artWidth, height = ACCESSORY_ART_SIZE)
-                    // Whichever of the two densities is on screen is the one
-                    // the player flies to: only one is composed at rest.
                     .playerDockArt(dock, ACCESSORY_ART_CORNER)
                     .miniArtworkMorphSource(artCornerPx)
                     .clip(ContinuousRoundedRectangle(ACCESSORY_ART_CORNER))
@@ -505,11 +450,7 @@ private fun GlassNowPlaying(
                     )
                 }
             }
-            Spacer(Modifier.width(lerp(8.dp, 9.dp, clampedProgress)))
-            // Title and artist at both densities, as Apple Music has them, in its
-            // small, openly spaced type (see [ACCESSORY_TITLE_SIZE]). The inline
-            // row shares its width with the tab pill and the Search circle, so
-            // a long line fades out at its end, as Apple's does.
+            Spacer(Modifier.width(if (isInline) 8.dp else 9.dp))
             Column(Modifier.weight(1f)) {
                 val secondary = contentColor.copy(alpha = 0.7f)
                 ExplicitSongTitle(
@@ -525,22 +466,11 @@ private fun GlassNowPlaying(
                     color = secondary,
                 )
             }
-            val playLayerModifier = Modifier.graphicsLayer {
-                alpha = playAlpha
-                scaleX = playScale
-                scaleY = playScale
-                renderEffect = if (playBlurPx > 0.5f) {
-                    BlurEffect(playBlurPx, playBlurPx, TileMode.Decal)
-                } else {
-                    null
-                }
-            }
             if (isLoading) {
                 Box(
                     Modifier
                         .size(glyphSlot)
-                        .registerMiniControlsPlayRect()
-                        .then(playLayerModifier),
+                        .registerMiniControlsPlayRect(),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(
@@ -558,8 +488,7 @@ private fun GlassNowPlaying(
                     },
                     modifier = Modifier
                         .size(glyphSlot)
-                        .registerMiniControlsPlayRect()
-                        .then(playLayerModifier),
+                        .registerMiniControlsPlayRect(),
                 ) {
                     PlayerPlayPauseGlyph(
                         motion = playPauseMotion,
@@ -578,56 +507,23 @@ private fun GlassNowPlaying(
                     )
                 }
             }
-            // Only present on the expanded mini player: smoothly opens its slot and
-            // blur-fades in/out as the pill morphs, and is uncomposed completely while
-            // collapsed inline so it never renders on the smaller mini player.
-            if (clampedProgress > 0.01f) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints.copy(minWidth = 0))
-                        val animatedWidth = (placeable.width * nextWidthFraction).roundToInt()
-                        layout(animatedWidth, placeable.height) {
-                            if (nextAlpha > 0.005f) {
-                                placeable.placeRelative(0, 0)
-                            }
-                        }
+            if (!isInline) {
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = {
+                        haptics.play(Haptic.SkipNext)
+                        nextMotion.onTap()
+                        onNext()
                     },
+                    enabled = !controlsLocked,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .registerMiniControlsNextRect(),
                 ) {
-                    // Glyph centres 44dp apart, as Apple's are.
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(
-                        onClick = {
-                            haptics.play(Haptic.SkipNext)
-                            nextMotion.onTap()
-                            onNext()
-                        },
-                        enabled = !controlsLocked && clampedProgress > 0.7f,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .then(
-                                if (!isInline && clampedProgress > 0.95f) {
-                                    Modifier.registerMiniControlsNextRect()
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .graphicsLayer {
-                                alpha = nextAlpha
-                                scaleX = nextScale
-                                scaleY = nextScale
-                                renderEffect = if (nextBlurPx > 0.5f) {
-                                    BlurEffect(nextBlurPx, nextBlurPx, TileMode.Decal)
-                                } else {
-                                    null
-                                }
-                            },
-                    ) {
-                        MiniPlayerNextGlyph(
-                            motion = nextMotion,
-                            tint = contentColor.copy(alpha = if (controlsLocked) 0.3f else 1f),
-                        )
-                    }
+                    MiniPlayerNextGlyph(
+                        motion = nextMotion,
+                        tint = contentColor.copy(alpha = if (controlsLocked) 0.3f else 1f),
+                    )
                 }
             }
         }

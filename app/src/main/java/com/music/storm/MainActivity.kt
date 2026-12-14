@@ -587,39 +587,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 val appBackdrop = rememberLayerBackdrop(onDraw = paintBackdrop)
-                val convxGlassConfig = rememberStormGlassConfig(isDarkTheme = darkTheme)
-                val convxAppBackdrop = rememberConvxLayerBackdrop {
-                    drawRect(windowBackground)
-                    drawContent()
-                }
-                val glassPoolBackdrop = rememberGlassPool()
-                val poolSaturation = glassSaturation(convxGlassConfig.vibrancy)
-                val poolBlurPx = with(LocalDensity.current) {
-                    convxGlassConfig.blurRadius.dp.toPx()
-                } * GlassPoolScale
-                val poolEffects: com.music.storm.ui.components.convxglass.backdrop.BackdropEffectScope.() -> Unit =
-                    remember(poolSaturation, poolBlurPx) {
-                        {
-                            if (poolSaturation != 1f) convxPoolColorControls(saturation = poolSaturation)
-                            if (poolBlurPx > 0f) convxPoolBlur(poolBlurPx)
-                        }
-                    }
-                val pooledGlass = remember(
-                    glassPoolBackdrop,
-                    convxGlassConfig.blurRadius,
-                    convxGlassConfig.vibrancy,
-                    convxGlassConfig.globalEnabled,
-                ) {
-                    if (convxGlassConfig.globalEnabled && isConvxGlassSupported()) {
-                        PooledGlass(
-                            backdrop = glassPoolBackdrop,
-                            blurRadiusDp = convxGlassConfig.blurRadius,
-                            vibrancy = convxGlassConfig.vibrancy,
-                        )
-                    } else {
-                        null
-                    }
-                }
                 val glasmioPageBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop {
                     drawRect(windowBackground)
                     drawContent()
@@ -629,9 +596,6 @@ class MainActivity : AppCompatActivity() {
                         LocalOverscrollFactory provides iosOverscrollFactory,
                         LocalLiquidGlassEnabled provides liquidGlassEnabled,
                         LocalAppBackdrop provides appBackdrop,
-                        LocalConvxGlassConfig provides convxGlassConfig,
-                        LocalConvxAppBackdrop provides convxAppBackdrop,
-                        LocalConvxPooledGlass provides pooledGlass,
                         LocalLaunchIntro provides launchIntro,
                     ) {
                         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -641,15 +605,12 @@ class MainActivity : AppCompatActivity() {
                                 windowWidth = maxWidth,
                                 windowHeight = maxHeight,
                                 appBackdrop = appBackdrop,
-                                convxAppBackdrop = convxAppBackdrop,
-                                glassPoolBackdrop = glassPoolBackdrop,
-                                poolEffects = poolEffects,
                                 glasmioPageBackdrop = glasmioPageBackdrop,
                                 launchIntro = launchIntro,
                             )
                             if (showFps) {
                                 com.music.storm.ui.components.FpsCounterOverlay(
-                                    modifier = Modifier.align(Alignment.TopEnd),
+                                    modifier = Modifier.align(Alignment.TopStart),
                                 )
                             }
                         }
@@ -722,9 +683,6 @@ private fun StormApp(
      */
     windowHeight: Dp,
     appBackdrop: LayerBackdrop,
-    convxAppBackdrop: ConvxLayerBackdrop,
-    glassPoolBackdrop: ConvxLayerBackdrop,
-    poolEffects: com.music.storm.ui.components.convxglass.backdrop.BackdropEffectScope.() -> Unit,
     glasmioPageBackdrop: io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop,
     launchIntro: LaunchIntroState,
     viewModel: MainViewModel = viewModel(),
@@ -733,12 +691,16 @@ private fun StormApp(
     val clipboard = LocalClipboardManager.current
     val hazeState = remember { HazeState() }
     val glasmioPlayerBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop()
-    // Unified Liquid Glass flag: controls the Glasmio + Convx folding liquid glass navbar & chrome.
+    // Unified Liquid Glass flag & engine mode: Legacy (BitChord) vs. Advanced (Convx + Glasmio).
     val glassActive = LocalLiquidGlassEnabled.current && isGlassSupported()
+    val liquidGlassMode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
+    val useLegacyGlass = glassActive && liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.LEGACY
+    val useAdvancedGlass = glassActive && liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.ADVANCED
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
     val glassSamplesBackdrop = glassActive && !reduceDynamicBlur
     val glasmioNavScroll = rememberGlasmioFoldingNavScrollConnection()
+    val legacyNavScroll = rememberFloatingTabBarScrollConnection()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     // Explore loads the first time it's shown, not at launch beside Home.
     LaunchedEffect(selectedTab) {
@@ -868,6 +830,14 @@ private fun StormApp(
     var discordDialog by remember { mutableStateOf<DiscordDialog?>(null) }
     var songActions by remember { mutableStateOf<Song?>(null) }
     var showLyricsOffset by remember { mutableStateOf(false) }
+    var showPosterCast by remember { mutableStateOf(false) }
+    var showPosterAudioPipeline by remember { mutableStateOf(false) }
+    LaunchedEffect(showNowPlaying) {
+        if (!showNowPlaying) {
+            showPosterCast = false
+            showPosterAudioPipeline = false
+        }
+    }
     /**
      * Whether the track menu that is up was opened from the player.
      *
@@ -1423,7 +1393,10 @@ private fun StormApp(
         TAB_LIBRARY -> libraryListState
         else -> searchListState
     }
-    glasmioNavScroll.enabled = glassActive && selectedTab != TAB_SEARCH
+    glasmioNavScroll.enabled = useAdvancedGlass && selectedTab != TAB_SEARCH
+    LaunchedEffect(useLegacyGlass, selectedTab) {
+        if (useLegacyGlass && selectedTab == TAB_SEARCH) legacyNavScroll.expand()
+    }
 
     // Pull-to-refresh: the drag lives with the feed, but the indicator is the
     // line under the top bar, so the state has to be visible to both.
@@ -2919,10 +2892,20 @@ private fun StormApp(
                     posterSubScreen = com.music.storm.data.settings.LastPlayerScreen.QUEUE
                 },
                 onDismiss = { dismissPlayer() },
+                castOpen = showPosterCast,
+                onOpenCast = { showPosterCast = true },
+                onDismissCast = { showPosterCast = false },
+                audioPipelineOpen = showPosterAudioPipeline,
+                onOpenAudioPipeline = { showPosterAudioPipeline = true },
+                onDismissAudioPipeline = { showPosterAudioPipeline = false },
             )
         } else {
         LaunchedEffect(showNowPlaying) {
-            if (!showNowPlaying) posterSubScreen = null
+            if (!showNowPlaying) {
+                posterSubScreen = null
+                showPosterCast = false
+                showPosterAudioPipeline = false
+            }
         }
         if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen != null) {
             com.music.storm.ui.player.PlayerBackHandler(enabled = showNowPlaying) { posterSubScreen = null }
@@ -3406,20 +3389,19 @@ private fun StormApp(
                     modifier = Modifier
                         .hazeSource(hazeState)
                         .then(
-                            if (!reduceDynamicBlur) {
-                                Modifier
-                                    .convxLayerBackdrop(convxAppBackdrop)
+                            when {
+                                !glassSamplesBackdrop -> Modifier
+                                useLegacyGlass -> Modifier.layerBackdrop(appBackdrop)
+                                else -> Modifier
                                     .glassBackdropSource(glasmioPageBackdrop)
                                     .trackBackdropPosition(glasmioPageBackdrop)
-                            } else {
-                                Modifier
                             },
                         )
                         .then(
-                            if (glassActive) {
-                                Modifier.nestedScroll(glasmioNavScroll)
-                            } else {
-                                Modifier
+                            when {
+                                useLegacyGlass && selectedTab != TAB_SEARCH -> Modifier.nestedScroll(legacyNavScroll)
+                                useAdvancedGlass -> Modifier.nestedScroll(glasmioNavScroll)
+                                else -> Modifier
                             },
                         )
                         .launchRise(order = 1),
@@ -4834,24 +4816,56 @@ private fun StormApp(
 
                 val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
                 val hasOverlayRoute = route != null || detail != null || selectedMoodGenre != null
-                if (LocalConvxPooledGlass.current != null && glassSamplesBackdrop) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .glassPool(
-                                source = convxAppBackdrop,
-                                pooled = glassPoolBackdrop,
-                                effects = poolEffects,
-                                scale = GlassPoolScale,
-                            ),
-                    )
+                val navMorphSinkModifier = Modifier.graphicsLayer {
+                    val p = convxPlayerSheetState.progress.coerceIn(0f, 1f)
+                    if (p > 0.001f) {
+                        val eased = (p * 1.45f).coerceIn(0f, 1f)
+                        translationY = eased * (size.height.coerceAtLeast(1f) + 28.dp.toPx())
+                        alpha = (1f - eased * 1.15f).coerceIn(0f, 1f)
+                        val s = 1f - eased * 0.04f
+                        scaleX = s
+                        scaleY = s
+                    }
                 }
-                if (glassActive) Column(
+                if (useLegacyGlass) Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .launchRise(order = 3)
                         .widthIn(max = FLOATING_BAR_MAX_WIDTH)
                         .fillMaxWidth()
+                        .then(navMorphSinkModifier)
+                        .onSizeChanged { floatingBarsHeight.intValue = it.height },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    QueueActionNoticeHost(queueNotice)
+                    GlassNavBar(
+                        tabs = tabs,
+                        selectedIndex = selectedTab,
+                        onTabSelected = onTabSelected,
+                        scrollConnection = legacyNavScroll,
+                        song = player.song,
+                        isPlaying = player.isPlaying,
+                        isLoading = playPauseBusy,
+                        animationsActive = !showNowPlaying,
+                        onPlayPause = { togglePlayPause() },
+                        onNext = { controller?.seekToNextMediaItem() },
+                        onPrevious = { controller?.seekToPreviousMediaItem() },
+                        onExpand = openPlayer,
+                        controlsLocked = controlsLocked,
+                        onBlockedControl = showHostOnlyNotice,
+                        dock = activeDock,
+                        pull = convxMiniPull.takeIf { !reducePlayerMotion },
+                        modifier = Modifier.fillMaxWidth(),
+                        onActiveTabTap = onActiveTabTap,
+                        autoMixArtwork = miniArtwork,
+                    )
+                } else if (useAdvancedGlass) Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .launchRise(order = 3)
+                        .widthIn(max = FLOATING_BAR_MAX_WIDTH)
+                        .fillMaxWidth()
+                        .then(navMorphSinkModifier)
                         .onSizeChanged { floatingBarsHeight.intValue = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -4887,6 +4901,7 @@ private fun StormApp(
                         .launchRise(order = 3)
                         .widthIn(max = FLOATING_BAR_MAX_WIDTH)
                         .fillMaxWidth()
+                        .then(navMorphSinkModifier)
                         .onSizeChanged { floatingBarsHeight.intValue = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -5333,6 +5348,22 @@ private fun StormApp(
                     {
                         songActions = null
                         MixViewRequest.open = true
+                    }
+                } else {
+                    null
+                },
+                onOpenCast = if (fromPlayer && !fromQueue && AppSettings.playerTheme.value == PlayerTheme.POSTER) {
+                    {
+                        songActions = null
+                        showPosterCast = true
+                    }
+                } else {
+                    null
+                },
+                onOpenAudioPipeline = if (fromPlayer && !fromQueue && AppSettings.playerTheme.value == PlayerTheme.POSTER) {
+                    {
+                        songActions = null
+                        showPosterAudioPipeline = true
                     }
                 } else {
                     null
@@ -6099,13 +6130,16 @@ private fun StormApp(
                 tween<IntOffset>(durationMillis = 560, easing = OnboardingDismissEasing),
             ) { it },
         ) {
+            val discordTokenState by AppSettings.discordToken.collectAsStateWithLifecycle()
             OnboardingScreen(
                 signedIn = signedIn,
+                discordConnected = discordTokenState.isNotBlank(),
                 initialName = remember {
                     ListenTogether.nickname().ifBlank { account?.name.orEmpty() }
                 },
                 onNameChosen = ListenTogether::setNickname,
                 onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                onSignInDiscord = { showDiscordLogin = true },
                 onFinish = AppSettings::setOnboardingComplete,
             )
         }
@@ -6397,347 +6431,43 @@ private fun StormApp(
             )
         }
 
-        if (showWebDavEditor) {
-            BackHandler { showWebDavEditor = false }
-            ServerEditorHost(
-                hazeState = hazeState,
-                title = stringResource(R.string.webdav),
-                description = stringResource(R.string.webdav_description),
-                fields = listOf(
-                    FieldConfig(
-                        initial = AppSettings.webdavUrl.value,
-                        placeholder = stringResource(R.string.webdav_server_url_hint),
-                        keyboardType = KeyboardType.Uri,
-                    ),
-                    FieldConfig(
-                        initial = AppSettings.webdavUsername.value,
-                        placeholder = stringResource(R.string.username),
-                    ),
-                    FieldConfig(
-                        initial = AppSettings.webdavPassword.value,
-                        placeholder = stringResource(R.string.password),
-                        keyboardType = KeyboardType.Password,
-                        isPassword = true,
-                    ),
-                ),
-                canSubmit = { it[0].isNotBlank() },
-                testFailedRes = R.string.webdav_test_failed,
-                onTest = { (url, username, password) ->
-                    com.music.storm.data.webdav.WebDavRepository.testConnection(
-                        url.trim(),
-                        username.trim(),
-                        password,
-                    )
-                },
-                onSave = { (url, username, password) ->
-                    AppSettings.setWebDavUrl(url.trim())
-                    AppSettings.setWebDavUsername(username.trim())
-                    AppSettings.setWebDavPassword(password)
-                    showWebDavEditor = false
-                },
-                onDismiss = { showWebDavEditor = false },
-            )
-        }
-
-        if (showSmbEditor) {
-            BackHandler { showSmbEditor = false }
-            ServerEditorHost(
-                hazeState = hazeState,
-                title = stringResource(R.string.smb),
-                description = stringResource(R.string.smb_description),
-                fields = listOf(
-                    FieldConfig(
-                        initial = AppSettings.smbHost.value,
-                        placeholder = stringResource(R.string.smb_server_hint),
-                        keyboardType = KeyboardType.Uri,
-                    ),
-                    FieldConfig(
-                        initial = AppSettings.smbShare.value,
-                        placeholder = stringResource(R.string.smb_share_hint),
-                    ),
-                    FieldConfig(
-                        initial = AppSettings.smbBasePath.value,
-                        placeholder = stringResource(R.string.smb_folder_hint),
-                    ),
-                    FieldConfig(
-                        initial = AppSettings.smbUsername.value,
-                        placeholder = stringResource(R.string.username),
-                    ),
-                    FieldConfig(
-                        initial = AppSettings.smbPassword.value,
-                        placeholder = stringResource(R.string.password),
-                        keyboardType = KeyboardType.Password,
-                        isPassword = true,
-                    ),
-                ),
-                canSubmit = { it[0].isNotBlank() && it[1].isNotBlank() },
-                testFailedRes = R.string.smb_test_failed,
-                onTest = { (host, share, folder, username, password) ->
-                    com.music.storm.data.smb.SmbRepository.testConnection(
-                        host.trim(),
-                        share.trim(),
-                        folder.trim(),
-                        username.trim(),
-                        password,
-                    )
-                },
-                onSave = { (host, share, folder, username, password) ->
-                    AppSettings.setSmbHost(host.trim())
-                    AppSettings.setSmbShare(share.trim())
-                    AppSettings.setSmbBasePath(folder.trim())
-                    AppSettings.setSmbUsername(username.trim())
-                    AppSettings.setSmbPassword(password)
-                    showSmbEditor = false
-                },
-                onDismiss = { showSmbEditor = false },
-            )
-        }
-
-        // A clash mid-upload, answered here so the scrim covers the tab bar
-        // and mini player like every other alert. Backing out is a skip —
-        // leaving the batch suspended on a dismissed dialog would hang the
-        // upload with no way to reach the question again.
-        val uploadConflict by com.music.storm.data.webdav.WebDavUploads.conflict.collectAsStateWithLifecycle()
-        uploadConflict?.let { req ->
-            var applyToAll by remember(req) { mutableStateOf(false) }
-            val answer: (com.music.storm.data.webdav.WebDavUploads.Choice) -> Unit = { choice ->
-                req.answer.complete(
-                    com.music.storm.data.webdav.WebDavUploads.Resolution(choice, applyToAll),
-                )
-            }
-            BackHandler { answer(com.music.storm.data.webdav.WebDavUploads.Choice.SKIP) }
-            WebDavConflictAlert(
-                hazeState = hazeState,
-                fileName = req.fileName,
-                showApplyToAll = req.remaining > 0,
-                applyToAll = applyToAll,
-                onApplyToAllChange = { applyToAll = it },
-                onOverwrite = { answer(com.music.storm.data.webdav.WebDavUploads.Choice.OVERWRITE) },
-                onKeepBoth = { answer(com.music.storm.data.webdav.WebDavUploads.Choice.KEEP_BOTH) },
-                onSkip = { answer(com.music.storm.data.webdav.WebDavUploads.Choice.SKIP) },
-                onDismiss = { answer(com.music.storm.data.webdav.WebDavUploads.Choice.SKIP) },
-            )
-        }
-
-        // ---- Discord sign-in (full screen WebView) ----
-        if (showDiscordLogin) {
-            BackHandler { showDiscordLogin = false }
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { showDiscordLogin = false }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.close),
-                                tint = MaterialTheme.colorScheme.onBackground,
-                            )
-                        }
-                        Text(
-                            "Sign in to Discord",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                    DiscordLoginScreen(
-                        onTokenCaptured = { token ->
-                            AppSettings.setDiscordToken(token)
-                            showDiscordLogin = false
-                        },
-                    )
-                }
-            }
-        }
-
-        // ---- Spotify sign-in (full screen WebView) ----
-        // Out here with Discord's rather than on the Spotify page itself: see
-        // SpotifyLoginScreen for what the blurred content tree does to a WebView.
-        if (showSpotifyLogin) {
-            BackHandler { showSpotifyLogin = false }
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { showSpotifyLogin = false }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.close),
-                                tint = MaterialTheme.colorScheme.onBackground,
-                            )
-                        }
-                        Text(
-                            stringResource(R.string.spotify_sign_in),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                    SpotifyLoginScreen(
-                        modifier = Modifier.navigationBarsPadding(),
-                        onConnected = { token ->
-                            AppSettings.setSpotifySpdcToken(token)
-                            showSpotifyLogin = false
-                        },
-                    )
-                }
-            }
-        }
-
-        if (showSpotifyCanvasAuth) {
-            BackHandler { showSpotifyCanvasAuth = false }
-            SpotifyCanvasAuthScreen(
-                onNavigateUp = { showSpotifyCanvasAuth = false }
-            )
-        }
-
-        discordDialog?.let { which ->
-            DiscordDialogHost(
-                which = which,
-                hazeState = hazeState,
-                onDismiss = { discordDialog = null },
-            )
-        }
-
-        // At the root with the source editor, and for the same two reasons: it
-        // is a haze card that has to sample the backdrop it is *not* inside,
-        // and a full-window scrim that has to be full-window.
-        if (editingPartyServer) {
-            PartyServerEditor(
-                hazeState = hazeState,
-                onDismiss = { editingPartyServer = false },
-            )
-        }
-
-        if (editingSignatureApi) {
-            SignatureApiEditor(
-                hazeState = hazeState,
-                onDismiss = { editingSignatureApi = false },
-            )
-        }
-
-        editingSource?.let { config ->
-            SourceEditorAlert(
-                hazeState = hazeState,
-                config = config,
-                onDismiss = { editingSource = null },
-                onSaved = { editingSource = null },
-                onDelete = {
-                    SourceRegistry.remove(config.id)
-                    editingSource = null
-                },
-                scope = scope,
-            )
-        }
-
-        choosingSourceQuality?.let { config ->
-            ChoiceAlert(
-                hazeState = hazeState,
-                title = stringResource(R.string.audio_quality),
-                message = null,
-                options = config.qualityOptions,
-                selected = config.activeQuality,
-                label = { it?.label.orEmpty() },
-                onSelect = { option ->
-                    // Off the stored config, not the one this list opened with:
-                    // a probe may have refreshed it since.
-                    SourceRegistry.config(config.id)?.let {
-                        SourceRegistry.update(it.copy(pickedQuality = option?.value))
-                    }
-                    choosingSourceQuality = null
-                },
-                onDismiss = { choosingSourceQuality = null },
-            )
-        }
-
-        if (confirmJioSaavn) {
-            ConfirmationAlert(
-                hazeState = hazeState,
-                title = stringResource(R.string.enable_jiosaavn),
-                description = stringResource(R.string.jiosaavn_mismatch_warning),
-                confirmLabel = stringResource(R.string.enable_anyway),
-                onConfirm = {
-                    SourceRegistry.configs.value
-                        .firstOrNull { it.kind == SourceKind.JIOSAAVN }
-                        ?.let { SourceRegistry.setEnabled(it.id, true) }
-                    confirmJioSaavn = false
-                },
-                onDismiss = { confirmJioSaavn = false },
-            )
-        }
-
-        confirmBitPerfect?.let { mode ->
-            ConfirmationAlert(
-                hazeState = hazeState,
-                title = stringResource(R.string.bit_perfect_confirm_title),
-                description = stringResource(R.string.bit_perfect_confirm_message),
-                confirmLabel = stringResource(R.string.enable),
-                onConfirm = {
-                    AppSettings.setBitPerfectMode(mode)
-                    confirmBitPerfect = null
-                },
-                onDismiss = { confirmBitPerfect = null },
-            )
-        }
-
-        // Google Drive backup's questions; see DriveBackupAlertsHost.
-        DriveBackupAlertsHost(
-            alerts = driveAlerts,
+        StormAppOverlayDialogs(
             hazeState = hazeState,
-            // Back to the backup page, where the bar shows the restore running.
-            onRestoreStarted = { if (navigator.visibleRoute() == AppRoute.DriveDevices) navigator.pop() },
+            scope = scope,
+            showWebDavEditor = showWebDavEditor,
+            onDismissWebDavEditor = { showWebDavEditor = false },
+            showSmbEditor = showSmbEditor,
+            onDismissSmbEditor = { showSmbEditor = false },
+            showDiscordLogin = showDiscordLogin,
+            onDismissDiscordLogin = { showDiscordLogin = false },
+            showSpotifyLogin = showSpotifyLogin,
+            onDismissSpotifyLogin = { showSpotifyLogin = false },
+            showSpotifyCanvasAuth = showSpotifyCanvasAuth,
+            onDismissSpotifyCanvasAuth = { showSpotifyCanvasAuth = false },
+            discordDialog = discordDialog,
+            onDismissDiscordDialog = { discordDialog = null },
+            editingPartyServer = editingPartyServer,
+            onDismissPartyServer = { editingPartyServer = false },
+            editingSignatureApi = editingSignatureApi,
+            onDismissSignatureApi = { editingSignatureApi = false },
+            editingSource = editingSource,
+            onDismissEditingSource = { editingSource = null },
+            choosingSourceQuality = choosingSourceQuality,
+            onDismissSourceQuality = { choosingSourceQuality = null },
+            confirmJioSaavn = confirmJioSaavn,
+            onDismissConfirmJioSaavn = { confirmJioSaavn = false },
+            confirmBitPerfect = confirmBitPerfect,
+            onDismissConfirmBitPerfect = { confirmBitPerfect = null },
+            driveAlerts = driveAlerts,
+            onDriveRestoreStarted = { if (navigator.visibleRoute() == AppRoute.DriveDevices) navigator.pop() },
+            confirmFixedVolume = confirmFixedVolume,
+            onDismissConfirmFixedVolume = { confirmFixedVolume = false },
+            blockedAddonSong = blockedAddonSong,
+            onDismissBlockedAddonSong = { blockedAddonSong = null },
+            addonLeftOutOfDownload = addonLeftOutOfDownload,
+            onDismissAddonLeftOutOfDownload = { addonLeftOutOfDownload = null },
+            overlayInOwnWindow = playerRaised || songActions != null || browseActions != null,
         )
-
-        if (confirmFixedVolume) {
-            ConfirmationAlert(
-                hazeState = hazeState,
-                title = stringResource(R.string.usb_allow_fixed_volume_confirm_title),
-                description = stringResource(R.string.usb_allow_fixed_volume_confirm_message),
-                confirmLabel = stringResource(R.string.enable),
-                onConfirm = {
-                    AppSettings.setUsbAllowFixedVolume(true)
-                    confirmFixedVolume = false
-                },
-                onDismiss = { confirmFixedVolume = false },
-            )
-        }
-
-        // Over the page and its frosted bars, under nothing but the alerts.
-        DacVolumeHud(hazeState)
-
-        blockedAddonSong?.let { song ->
-            AddonBlockedAlert(
-                hazeState = hazeState,
-                song = song,
-                onDismiss = { blockedAddonSong = null },
-            )
-        }
-
-        addonLeftOutOfDownload?.let { (addon, why) ->
-            InfoAlert(
-                hazeState = hazeState,
-                title = stringResource(R.string.download_addon_left_out_title, addon),
-                description = when (why) {
-                    SourceRegistry.DownloadExclusion.DOWNLOADS_NOT_ALLOWED ->
-                        stringResource(R.string.download_addon_not_allowed, addon)
-                    SourceRegistry.DownloadExclusion.NEEDS_LOSSLESS_OUTPUT ->
-                        stringResource(R.string.download_addon_needs_lossless_output, addon)
-                },
-                onDismiss = { addonLeftOutOfDownload = null },
-                // A download can be asked for from the player or from either
-                // menu, and each is a window of its own over this one. Drawn
-                // here, the alert opened behind whichever it was.
-                inOwnWindow = playerRaised || songActions != null || browseActions != null,
-            )
-        }
 
         LaunchIntroOverlay(
             state = launchIntro,
@@ -6746,6 +6476,369 @@ private fun StormApp(
             reduceMotion = reducePlayerMotion,
         )
 
+    }
+}
+
+@Composable
+private fun StormAppOverlayDialogs(
+    hazeState: HazeState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    showWebDavEditor: Boolean,
+    onDismissWebDavEditor: () -> Unit,
+    showSmbEditor: Boolean,
+    onDismissSmbEditor: () -> Unit,
+    showDiscordLogin: Boolean,
+    onDismissDiscordLogin: () -> Unit,
+    showSpotifyLogin: Boolean,
+    onDismissSpotifyLogin: () -> Unit,
+    showSpotifyCanvasAuth: Boolean,
+    onDismissSpotifyCanvasAuth: () -> Unit,
+    discordDialog: DiscordDialog?,
+    onDismissDiscordDialog: () -> Unit,
+    editingPartyServer: Boolean,
+    onDismissPartyServer: () -> Unit,
+    editingSignatureApi: Boolean,
+    onDismissSignatureApi: () -> Unit,
+    editingSource: SourceConfig?,
+    onDismissEditingSource: () -> Unit,
+    choosingSourceQuality: SourceConfig?,
+    onDismissSourceQuality: () -> Unit,
+    confirmJioSaavn: Boolean,
+    onDismissConfirmJioSaavn: () -> Unit,
+    confirmBitPerfect: BitPerfectMode?,
+    onDismissConfirmBitPerfect: () -> Unit,
+    driveAlerts: DriveBackupAlerts,
+    onDriveRestoreStarted: () -> Unit,
+    confirmFixedVolume: Boolean,
+    onDismissConfirmFixedVolume: () -> Unit,
+    blockedAddonSong: Song?,
+    onDismissBlockedAddonSong: () -> Unit,
+    addonLeftOutOfDownload: Pair<String, SourceRegistry.DownloadExclusion>?,
+    onDismissAddonLeftOutOfDownload: () -> Unit,
+    overlayInOwnWindow: Boolean,
+) {
+    if (showWebDavEditor) {
+        BackHandler { onDismissWebDavEditor() }
+        ServerEditorHost(
+            hazeState = hazeState,
+            title = stringResource(R.string.webdav),
+            description = stringResource(R.string.webdav_description),
+            fields = listOf(
+                FieldConfig(
+                    initial = AppSettings.webdavUrl.value,
+                    placeholder = stringResource(R.string.webdav_server_url_hint),
+                    keyboardType = KeyboardType.Uri,
+                ),
+                FieldConfig(
+                    initial = AppSettings.webdavUsername.value,
+                    placeholder = stringResource(R.string.username),
+                ),
+                FieldConfig(
+                    initial = AppSettings.webdavPassword.value,
+                    placeholder = stringResource(R.string.password),
+                    keyboardType = KeyboardType.Password,
+                    isPassword = true,
+                ),
+            ),
+            canSubmit = { it[0].isNotBlank() },
+            testFailedRes = R.string.webdav_test_failed,
+            onTest = { (url, username, password) ->
+                com.music.storm.data.webdav.WebDavRepository.testConnection(
+                    url.trim(),
+                    username.trim(),
+                    password,
+                )
+            },
+            onSave = { (url, username, password) ->
+                AppSettings.setWebDavUrl(url.trim())
+                AppSettings.setWebDavUsername(username.trim())
+                AppSettings.setWebDavPassword(password)
+                onDismissWebDavEditor()
+            },
+            onDismiss = onDismissWebDavEditor,
+        )
+    }
+
+    if (showSmbEditor) {
+        BackHandler { onDismissSmbEditor() }
+        ServerEditorHost(
+            hazeState = hazeState,
+            title = stringResource(R.string.smb),
+            description = stringResource(R.string.smb_description),
+            fields = listOf(
+                FieldConfig(
+                    initial = AppSettings.smbHost.value,
+                    placeholder = stringResource(R.string.smb_server_hint),
+                    keyboardType = KeyboardType.Uri,
+                ),
+                FieldConfig(
+                    initial = AppSettings.smbShare.value,
+                    placeholder = stringResource(R.string.smb_share_hint),
+                ),
+                FieldConfig(
+                    initial = AppSettings.smbBasePath.value,
+                    placeholder = stringResource(R.string.smb_folder_hint),
+                ),
+                FieldConfig(
+                    initial = AppSettings.smbUsername.value,
+                    placeholder = stringResource(R.string.username),
+                ),
+                FieldConfig(
+                    initial = AppSettings.smbPassword.value,
+                    placeholder = stringResource(R.string.password),
+                    keyboardType = KeyboardType.Password,
+                    isPassword = true,
+                ),
+            ),
+            canSubmit = { it[0].isNotBlank() && it[1].isNotBlank() },
+            testFailedRes = R.string.smb_test_failed,
+            onTest = { (host, share, folder, username, password) ->
+                com.music.storm.data.smb.SmbRepository.testConnection(
+                    host.trim(),
+                    share.trim(),
+                    folder.trim(),
+                    username.trim(),
+                    password,
+                )
+            },
+            onSave = { (host, share, folder, username, password) ->
+                AppSettings.setSmbHost(host.trim())
+                AppSettings.setSmbShare(share.trim())
+                AppSettings.setSmbBasePath(folder.trim())
+                AppSettings.setSmbUsername(username.trim())
+                AppSettings.setSmbPassword(password)
+                onDismissSmbEditor()
+            },
+            onDismiss = onDismissSmbEditor,
+        )
+    }
+
+    val uploadConflict by com.music.storm.data.webdav.WebDavUploads.conflict.collectAsStateWithLifecycle()
+    uploadConflict?.let { req ->
+        var applyToAll by remember(req) { mutableStateOf(false) }
+        val answer: (com.music.storm.data.webdav.WebDavUploads.Choice) -> Unit = { choice ->
+            req.answer.complete(
+                com.music.storm.data.webdav.WebDavUploads.Resolution(choice, applyToAll),
+            )
+        }
+        BackHandler { answer(com.music.storm.data.webdav.WebDavUploads.Choice.SKIP) }
+        WebDavConflictAlert(
+            hazeState = hazeState,
+            fileName = req.fileName,
+            showApplyToAll = req.remaining > 0,
+            applyToAll = applyToAll,
+            onApplyToAllChange = { applyToAll = it },
+            onOverwrite = { answer(com.music.storm.data.webdav.WebDavUploads.Choice.OVERWRITE) },
+            onKeepBoth = { answer(com.music.storm.data.webdav.WebDavUploads.Choice.KEEP_BOTH) },
+            onSkip = { answer(com.music.storm.data.webdav.WebDavUploads.Choice.SKIP) },
+            onDismiss = { answer(com.music.storm.data.webdav.WebDavUploads.Choice.SKIP) },
+        )
+    }
+
+    if (showDiscordLogin) {
+        BackHandler { onDismissDiscordLogin() }
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onDismissDiscordLogin) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.close),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    Text(
+                        "Sign in to Discord",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+                DiscordLoginScreen(
+                    onTokenCaptured = { token ->
+                        AppSettings.setDiscordToken(token)
+                        AppSettings.setDiscordRpcEnabled(true)
+                        onDismissDiscordLogin()
+                    },
+                )
+            }
+        }
+    }
+
+    if (showSpotifyLogin) {
+        BackHandler { onDismissSpotifyLogin() }
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onDismissSpotifyLogin) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.close),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.spotify_sign_in),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+                SpotifyLoginScreen(
+                    modifier = Modifier.navigationBarsPadding(),
+                    onConnected = { token ->
+                        AppSettings.setSpotifySpdcToken(token)
+                        onDismissSpotifyLogin()
+                    },
+                )
+            }
+        }
+    }
+
+    if (showSpotifyCanvasAuth) {
+        BackHandler { onDismissSpotifyCanvasAuth() }
+        SpotifyCanvasAuthScreen(
+            onNavigateUp = onDismissSpotifyCanvasAuth,
+        )
+    }
+
+    discordDialog?.let { which ->
+        DiscordDialogHost(
+            which = which,
+            hazeState = hazeState,
+            onDismiss = onDismissDiscordDialog,
+        )
+    }
+
+    if (editingPartyServer) {
+        PartyServerEditor(
+            hazeState = hazeState,
+            onDismiss = onDismissPartyServer,
+        )
+    }
+
+    if (editingSignatureApi) {
+        SignatureApiEditor(
+            hazeState = hazeState,
+            onDismiss = onDismissSignatureApi,
+        )
+    }
+
+    editingSource?.let { config ->
+        SourceEditorAlert(
+            hazeState = hazeState,
+            config = config,
+            onDismiss = onDismissEditingSource,
+            onSaved = onDismissEditingSource,
+            onDelete = {
+                SourceRegistry.remove(config.id)
+                onDismissEditingSource()
+            },
+            scope = scope,
+        )
+    }
+
+    choosingSourceQuality?.let { config ->
+        ChoiceAlert(
+            hazeState = hazeState,
+            title = stringResource(R.string.audio_quality),
+            message = null,
+            options = config.qualityOptions,
+            selected = config.activeQuality,
+            label = { it?.label.orEmpty() },
+            onSelect = { option ->
+                SourceRegistry.config(config.id)?.let {
+                    SourceRegistry.update(it.copy(pickedQuality = option?.value))
+                }
+                onDismissSourceQuality()
+            },
+            onDismiss = onDismissSourceQuality,
+        )
+    }
+
+    if (confirmJioSaavn) {
+        ConfirmationAlert(
+            hazeState = hazeState,
+            title = stringResource(R.string.enable_jiosaavn),
+            description = stringResource(R.string.jiosaavn_mismatch_warning),
+            confirmLabel = stringResource(R.string.enable_anyway),
+            onConfirm = {
+                SourceRegistry.configs.value
+                    .firstOrNull { it.kind == SourceKind.JIOSAAVN }
+                    ?.let { SourceRegistry.setEnabled(it.id, true) }
+                onDismissConfirmJioSaavn()
+            },
+            onDismiss = onDismissConfirmJioSaavn,
+        )
+    }
+
+    confirmBitPerfect?.let { mode ->
+        ConfirmationAlert(
+            hazeState = hazeState,
+            title = stringResource(R.string.bit_perfect_confirm_title),
+            description = stringResource(R.string.bit_perfect_confirm_message),
+            confirmLabel = stringResource(R.string.enable),
+            onConfirm = {
+                AppSettings.setBitPerfectMode(mode)
+                onDismissConfirmBitPerfect()
+            },
+            onDismiss = onDismissConfirmBitPerfect,
+        )
+    }
+
+    DriveBackupAlertsHost(
+        alerts = driveAlerts,
+        hazeState = hazeState,
+        onRestoreStarted = onDriveRestoreStarted,
+    )
+
+    if (confirmFixedVolume) {
+        ConfirmationAlert(
+            hazeState = hazeState,
+            title = stringResource(R.string.usb_allow_fixed_volume_confirm_title),
+            description = stringResource(R.string.usb_allow_fixed_volume_confirm_message),
+            confirmLabel = stringResource(R.string.enable),
+            onConfirm = {
+                AppSettings.setUsbAllowFixedVolume(true)
+                onDismissConfirmFixedVolume()
+            },
+            onDismiss = onDismissConfirmFixedVolume,
+        )
+    }
+
+    DacVolumeHud(hazeState)
+
+    blockedAddonSong?.let { song ->
+        AddonBlockedAlert(
+            hazeState = hazeState,
+            song = song,
+            onDismiss = onDismissBlockedAddonSong,
+        )
+    }
+
+    addonLeftOutOfDownload?.let { (addon, why) ->
+        InfoAlert(
+            hazeState = hazeState,
+            title = stringResource(R.string.download_addon_left_out_title, addon),
+            description = when (why) {
+                SourceRegistry.DownloadExclusion.DOWNLOADS_NOT_ALLOWED ->
+                    stringResource(R.string.download_addon_not_allowed, addon)
+                SourceRegistry.DownloadExclusion.NEEDS_LOSSLESS_OUTPUT ->
+                    stringResource(R.string.download_addon_needs_lossless_output, addon)
+            },
+            onDismiss = onDismissAddonLeftOutOfDownload,
+            inOwnWindow = overlayInOwnWindow,
+        )
     }
 }
 

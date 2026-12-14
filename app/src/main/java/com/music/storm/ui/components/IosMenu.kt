@@ -134,11 +134,11 @@ data class IosMenuColors(
 private val DarkMenu = IosMenuColors(
     dark = true,
     fill = Color(0xFF1C1C1E),
-    rim = Color.White.copy(alpha = 0.12f),
-    label = Color.White.copy(alpha = 0.92f),
-    secondaryLabel = Color.White.copy(alpha = 0.62f),
+    rim = Color.White.copy(alpha = 0.14f),
+    label = Color.White,
+    secondaryLabel = Color.White.copy(alpha = 0.68f),
     separator = Color.White.copy(alpha = 0.12f),
-    pressed = Color.White.copy(alpha = 0.12f),
+    pressed = Color.White.copy(alpha = 0.14f),
 )
 
 private val PlainDarkMenu = DarkMenu.copy(
@@ -176,9 +176,8 @@ val IosMenuShape: Shape = ContinuousRoundedRectangle(IosMenuCornerRadius)
 private val QuickActionShape: Shape = ContinuousRoundedRectangle(IosMenuCornerRadius - 10.dp)
 private val MenuRowHighlightShape: Shape = Capsule()
 
-/** Wide enough for "Remove from listening history" on one line or two. */
-/** Glasmio's exact 238dp popup menu width. */
-val IosMenuWidth = 238.dp
+/** Wide enough for "Downloading 68%" and custom Nerd Fonts on a single clean line. */
+val IosMenuWidth = 264.dp
 
 /** Process-wide cached AGSL shader programs & C++ CASDF warm-up for zero-jank Liquid Menu opens. */
 internal object SharedLiquidMenuShaders {
@@ -409,11 +408,11 @@ fun IosMenuRow(
                 text = label,
                 color = foreground.copy(alpha = foreground.alpha * alpha),
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 17.sp,
-                    lineHeight = 21.sp,
-                    letterSpacing = (-0.3).sp,
+                    fontSize = if (value != null) 15.5.sp else 16.sp,
+                    lineHeight = 20.sp,
                 ),
-                maxLines = 2,
+                maxLines = if (value != null) 1 else 2,
+                softWrap = value == null,
                 overflow = TextOverflow.Ellipsis,
             )
             if (description != null) {
@@ -643,8 +642,8 @@ fun <T : Any> IosMenuPopover(
     PlayerBackHandler(enabled = open, onBack = onDismiss)
 
     val plain by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
-    // Keep background nearly transparent (no heavy dimming or depth push-back).
-    val scrim = Color.Black.copy(alpha = if (effectiveDark) 0.06f else 0.04f)
+    // Keep player icons & artwork completely crisp without a greying scrim behind the popover.
+    val scrim = Color.Transparent
     val insets = WindowInsets.safeDrawing
 
     CompositionLocalProvider(
@@ -724,16 +723,7 @@ fun <T : Any> IosMenuPopover(
                 Box(modifier = panelModifier) {
                     val menuRows: @Composable () -> Unit = {
                         MenuDragSelectionContent(selectionLayer) {
-                            Column(
-                                Modifier
-                                    .then(
-                                        if (effectiveDark && !plain) {
-                                            Modifier.additiveChrome(true)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            ) {
+                            Column {
                                 retainedContent(menuItem)
                             }
                         }

@@ -169,6 +169,7 @@ class PrecisionAudioSink(
         activeFormat = format
         if (isAudible()) {
             LiveAudioSpectrum.instance.configure(format)
+            HiResAuthenticityAnalyzer.configure(format)
         }
 
         if (shouldActivatePrecision(format)) {
@@ -303,6 +304,16 @@ class PrecisionAudioSink(
         if (!isPrecisionActive) {
             if (isAudible() && presentationTimeUs != C.TIME_UNSET) {
                 LiveAudioSpectrum.instance.onBuffer(inputBuffer, presentationTimeUs)
+                if (HiResAuthenticityAnalyzer.isCapturing) {
+                    activeFormat?.let { fmt ->
+                        HiResAuthenticityAnalyzer.onRawBuffer(
+                            inputBuffer,
+                            fmt.sampleRate,
+                            fmt.channelCount,
+                            fmt.pcmEncoding,
+                        )
+                    }
+                }
             }
             return delegate.handleBuffer(inputBuffer, presentationTimeUs, encodedAccessUnitCount)
         }
@@ -328,6 +339,21 @@ class PrecisionAudioSink(
         val outArm = port.outArm
         if (outArm != null && loopGenerating) return generateLoop(outArm, outEncoding)
         val inArm = port.inArm
+
+        // Fast low-power pass-through: when input and output PCM encodings match,
+        // all DSP stages are idle, no Automix loop is armed, and neither the live
+        // visualizer nor Hi-Res check is active, forward the buffer directly to
+        // AudioTrack with zero Float32 conversion / CPU copy loop.
+        if (inEncoding == outEncoding &&
+            outArm == null &&
+            inArm == null &&
+            !outputByteBuffer.hasRemaining() &&
+            dspChain.isIdle &&
+            !HiResAuthenticityAnalyzer.isCapturing &&
+            (!isAudible() || !LiveAudioSpectrum.instance.isActivelyPolled)
+        ) {
+            return delegate.handleBuffer(inputBuffer, presentationTimeUs, encodedAccessUnitCount)
+        }
 
         // 1. Drain pending output from previous cycle if delegate had backpressure
         if (outputByteBuffer.hasRemaining()) {
@@ -412,6 +438,11 @@ class PrecisionAudioSink(
                 tookOverHere = spliceLoop(outArm, loopBlockUs, decodedFrames)
             } else if (inArm != null) {
                 silenceUntilHandover(inArm, loopBlockUs, decodedFrames)
+            }
+
+            // Tap raw pre-DSP decoded PCM for Hi-Res Authenticity checks when active (zero cost when idle)
+            if (HiResAuthenticityAnalyzer.isCapturing && configuredSampleRate > 0) {
+                HiResAuthenticityAnalyzer.onPreDspBlock(audioBlock, configuredSampleRate, inEncoding)
             }
 
             // Process normalized Float32 samples through custom DSP chain

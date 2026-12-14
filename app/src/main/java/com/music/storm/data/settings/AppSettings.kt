@@ -72,6 +72,15 @@ enum class OutputPcmMode(val label: String) {
     FLOAT_32("32-bit float"),
 }
 
+/** Which Liquid Glass engine powers the floating navigation bar, mini player, and chrome. */
+enum class LiquidGlassMode {
+    /** BitChord's lightweight Kyant0/backdrop Liquid Glass, tuned to match Storm's glass look. */
+    LEGACY,
+
+    /** Full customizable Convx + Glasmio single-layer pooled Liquid Glass engine. */
+    ADVANCED,
+}
+
 /** 1:1 Convx Liquid Glass rendering style. */
 enum class ConvxGlassStyle {
     LIQUID,
@@ -505,6 +514,15 @@ object AppSettings {
     val themeMode = MutableStateFlow(ThemeMode.DARK)
     val appFont = MutableStateFlow(AppFont.DEFAULT)
 
+    /** Extra character spacing in sp applied across Storm typography (-1.5f..3.0f, 0f = default). */
+    val fontLetterSpacing = MutableStateFlow(0f)
+
+    /** Global typography size multiplier (0.85f..1.20f, 1.0f = default). */
+    val fontSizeScale = MutableStateFlow(1.0f)
+
+    /** Global font weight shift (-1 = Light, 0 = Normal, 1 = Medium, 2 = Bold). */
+    val fontWeightOffset = MutableStateFlow(0)
+
     /** Keep playing similar music once the queue runs out. */
     val autoplay = MutableStateFlow(true)
 
@@ -601,6 +619,9 @@ object AppSettings {
     /** Real backdrop-sampled liquid glass bottom navbar & chrome, Android 12+ only. */
     val liquidGlass = MutableStateFlow(true)
 
+    /** Engine selection under Liquid Glass: Legacy (BitChord) by default vs. Advanced (Glasmio). */
+    val liquidGlassMode = MutableStateFlow(LiquidGlassMode.LEGACY)
+
     /**
      * Frosts the glass instead of refracting it, for phones the lens shader is too
      * much for: the bar's rim, shadow, tint and motion all stay. A Liquid Glass
@@ -672,7 +693,8 @@ object AppSettings {
     val progressiveBlurDepth = MutableStateFlow(0.45f)
 
     /** Master toggle for custom per-format audio decoder priority list under Playback. */
-    val customAudioDecodersEnabled = MutableStateFlow(false)
+    /** Custom per-format audio decoder priority (enabled by default; includes Rust Symphonia codecs). */
+    val customAudioDecodersEnabled = MutableStateFlow(true)
 
     /** Concurrent source threads for downloads & stream lookups (1, 2, or 3). */
     val sourceThreads = MutableStateFlow(2)
@@ -682,8 +704,14 @@ object AppSettings {
     val bypassSourcesOutputRestriction = MutableStateFlow(false)
     val bypassStreamingOnlyRestriction = MutableStateFlow(false)
 
-    // Settings top Discord community banner
+    // Settings top Discord community banner (auto-reappears 2 days after dismissal)
     val stormDiscordBannerDismissed = MutableStateFlow(false)
+    val stormDiscordBannerDismissedAt = MutableStateFlow(0L)
+
+    fun isStormDiscordBannerDismissedNow(
+        dismissedAt: Long = stormDiscordBannerDismissedAt.value,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean = dismissedAt > 0L && (now - dismissedAt) in 0L until STORM_DISCORD_BANNER_COOLDOWN_MS
 
     /** Automatically checks GitHub Releases for newer builds on app launch. */
     val autoCheckUpdates = MutableStateFlow(true)
@@ -733,7 +761,7 @@ object AppSettings {
      * That is the shape of the reported 8GB day: still art costs nothing
      * here and stays up regardless of this setting.
      */
-    val canvasOverCellular = MutableStateFlow(false)
+    val canvasOverCellular = MutableStateFlow(true)
 
     val disableSpotifyCanvas = MutableStateFlow(false)
 
@@ -1252,12 +1280,15 @@ object AppSettings {
         appFont.value = runCatching {
             AppFont.valueOf(prefs.getString(KEY_APP_FONT, null) ?: AppFont.DEFAULT.name)
         }.getOrDefault(AppFont.DEFAULT)
+        fontLetterSpacing.value = prefs.getFloat(KEY_FONT_LETTER_SPACING, 0f).coerceIn(-1.5f, 3.0f)
+        fontSizeScale.value = prefs.getFloat(KEY_FONT_SIZE_SCALE, 1.0f).coerceIn(0.85f, 1.20f)
+        fontWeightOffset.value = prefs.getInt(KEY_FONT_WEIGHT_OFFSET, 0).coerceIn(-1, 2)
         autoplay.value = prefs.getBoolean(KEY_AUTOPLAY, true)
         shuffleEnabled.value = prefs.getBoolean(KEY_SHUFFLE_ENABLED, false)
         repeatMode.value = prefs.getInt(KEY_REPEAT_MODE, Player.REPEAT_MODE_OFF)
         showNerdStats.value = prefs.getBoolean(KEY_NERD_STATS, false)
         showBestPart.value = prefs.getBoolean(KEY_BEST_PART, false)
-        showListenTogetherButton.value = prefs.getBoolean(KEY_LISTEN_TOGETHER_BUTTON, false)
+        showListenTogetherButton.value = false
         reduceAnimation.value = prefs.getBoolean(KEY_REDUCE_ANIMATION, false)
         onboardingComplete.value = prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false)
         highPerformanceMode.value = prefs.getBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
@@ -1284,6 +1315,12 @@ object AppSettings {
         reduceDynamicBlur.value = prefs.getBoolean(KEY_REDUCE_BLUR, false)
         disableBlendEffects.value = prefs.getBoolean(KEY_DISABLE_BLEND_EFFECTS, false)
         liquidGlass.value = prefs.getBoolean(KEY_LIQUID_GLASS, true)
+        liquidGlassMode.value = runCatching {
+            LiquidGlassMode.valueOf(
+                prefs.getString(KEY_LIQUID_GLASS_MODE, LiquidGlassMode.LEGACY.name)
+                    ?: LiquidGlassMode.LEGACY.name,
+            )
+        }.getOrDefault(LiquidGlassMode.LEGACY)
         glassPerformance.value = prefs.getBoolean(KEY_GLASS_PERFORMANCE, false)
         glassUltraSmooth.value = prefs.getBoolean(KEY_GLASS_ULTRA_SMOOTH, false)
         progressiveBlur.value = prefs.getBoolean(KEY_PROGRESSIVE_BLUR, true)
@@ -1334,12 +1371,23 @@ object AppSettings {
             TopBarBlurStyle.valueOf(prefs.getString(KEY_TOP_BAR_BLUR_STYLE, TopBarBlurStyle.HAZE_PROGRESSIVE.name) ?: TopBarBlurStyle.HAZE_PROGRESSIVE.name)
         }.getOrDefault(TopBarBlurStyle.HAZE_PROGRESSIVE)
         progressiveBlurDepth.value = prefs.getFloat(KEY_PROGRESSIVE_BLUR_DEPTH, 0.45f).coerceIn(0.15f, 1.5f)
-        customAudioDecodersEnabled.value = prefs.getBoolean(KEY_CUSTOM_AUDIO_DECODERS_ENABLED, false)
+        customAudioDecodersEnabled.value = prefs.getBoolean(KEY_CUSTOM_AUDIO_DECODERS_ENABLED, true)
         sourceThreads.value = prefs.getInt(KEY_SOURCE_THREADS, 2).coerceIn(1, 3)
         showFpsCounter.value = prefs.getBoolean(KEY_SHOW_FPS_COUNTER, false)
         bypassSourcesOutputRestriction.value = prefs.getBoolean(KEY_BYPASS_SOURCES_OUTPUT, false)
         bypassStreamingOnlyRestriction.value = prefs.getBoolean(KEY_BYPASS_STREAMING_ONLY, false)
-        stormDiscordBannerDismissed.value = prefs.getBoolean(KEY_STORM_DISCORD_BANNER_DISMISSED, false)
+        val storedDiscordDismissedAt = prefs.getLong(KEY_STORM_DISCORD_BANNER_DISMISSED_AT, 0L)
+        val migratedDiscordDismissedAt = if (
+            storedDiscordDismissedAt == 0L && prefs.getBoolean(KEY_STORM_DISCORD_BANNER_DISMISSED, false)
+        ) {
+            System.currentTimeMillis().also { now ->
+                prefs.edit().putLong(KEY_STORM_DISCORD_BANNER_DISMISSED_AT, now).apply()
+            }
+        } else {
+            storedDiscordDismissedAt
+        }
+        stormDiscordBannerDismissedAt.value = migratedDiscordDismissedAt
+        stormDiscordBannerDismissed.value = isStormDiscordBannerDismissedNow(migratedDiscordDismissedAt)
         autoCheckUpdates.value = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
         preferUniversalUpdate.value = prefs.getBoolean(KEY_PREFER_UNIVERSAL_UPDATE, true)
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)
@@ -1351,7 +1399,7 @@ object AppSettings {
             reduceDynamicBlur.value = false
         }
         animatedCanvas.value = prefs.getBoolean(KEY_ANIMATED_CANVAS, true)
-        canvasOverCellular.value = prefs.getBoolean(KEY_CANVAS_OVER_CELLULAR, false)
+        canvasOverCellular.value = prefs.getBoolean(KEY_CANVAS_OVER_CELLULAR, true)
         disableSpotifyCanvas.value = prefs.getBoolean(KEY_DISABLE_SPOTIFY_CANVAS, false)
         spotifyCanvasAutoHide.value = prefs.getBoolean(KEY_SPOTIFY_CANVAS_AUTO_HIDE, true)
         prioritizeSpotifyCanvas.value = prefs.getBoolean(KEY_PRIORITIZE_SPOTIFY_CANVAS, false)
@@ -1764,6 +1812,30 @@ object AppSettings {
         prefs.edit().putString(KEY_APP_FONT, value.name).apply()
     }
 
+    fun setFontLetterSpacing(sp: Float) {
+        val c = sp.coerceIn(-1.5f, 3.0f)
+        fontLetterSpacing.value = c
+        prefs.edit().putFloat(KEY_FONT_LETTER_SPACING, c).apply()
+    }
+
+    fun setFontSizeScale(scale: Float) {
+        val c = scale.coerceIn(0.85f, 1.20f)
+        fontSizeScale.value = c
+        prefs.edit().putFloat(KEY_FONT_SIZE_SCALE, c).apply()
+    }
+
+    fun setFontWeightOffset(offset: Int) {
+        val c = offset.coerceIn(-1, 2)
+        fontWeightOffset.value = c
+        prefs.edit().putInt(KEY_FONT_WEIGHT_OFFSET, c).apply()
+    }
+
+    fun resetFontCustomization() {
+        setFontLetterSpacing(0f)
+        setFontSizeScale(1.0f)
+        setFontWeightOffset(0)
+    }
+
     fun setReduceAnimation(value: Boolean) {
         reduceAnimation.value = value
         if (value) highPerformanceMode.value = false
@@ -1926,6 +1998,11 @@ object AppSettings {
         val normalized = normalizeGlassBlurStrength(value)
         glassBlurStrength.value = normalized
         prefs.edit().putFloat(KEY_GLASS_BLUR_STRENGTH, normalized).apply()
+    }
+
+    fun setLiquidGlassMode(mode: LiquidGlassMode) {
+        liquidGlassMode.value = mode
+        prefs.edit().putString(KEY_LIQUID_GLASS_MODE, mode.name).apply()
     }
 
     fun resetAdvancedLiquidGlass() {
@@ -2152,8 +2229,13 @@ object AppSettings {
     }
 
     fun setStormDiscordBannerDismissed(value: Boolean) {
+        val dismissedAt = if (value) System.currentTimeMillis() else 0L
+        stormDiscordBannerDismissedAt.value = dismissedAt
         stormDiscordBannerDismissed.value = value
-        prefs.edit().putBoolean(KEY_STORM_DISCORD_BANNER_DISMISSED, value).apply()
+        prefs.edit()
+            .putBoolean(KEY_STORM_DISCORD_BANNER_DISMISSED, value)
+            .putLong(KEY_STORM_DISCORD_BANNER_DISMISSED_AT, dismissedAt)
+            .apply()
     }
 
     fun setAutoCheckUpdates(value: Boolean) {
@@ -3072,6 +3154,9 @@ object AppSettings {
     private const val KEY_SPEED = "playback_speed"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_APP_FONT = "app_font"
+    private const val KEY_FONT_LETTER_SPACING = "font_letter_spacing"
+    private const val KEY_FONT_SIZE_SCALE = "font_size_scale"
+    private const val KEY_FONT_WEIGHT_OFFSET = "font_weight_offset"
     private const val KEY_AUTOPLAY = "autoplay"
     private const val KEY_SHUFFLE_ENABLED = "shuffle_enabled"
     private const val KEY_REPEAT_MODE = "repeat_mode"
@@ -3102,6 +3187,7 @@ object AppSettings {
     private const val KEY_REDUCE_BLUR = "reduce_dynamic_blur"
     private const val KEY_DISABLE_BLEND_EFFECTS = "disable_blend_effects"
     private const val KEY_LIQUID_GLASS = "liquid_glass"
+    private const val KEY_LIQUID_GLASS_MODE = "liquid_glass_mode"
     private const val KEY_GLASS_PERFORMANCE = "glass_performance"
     private const val KEY_GLASS_ULTRA_SMOOTH = "glass_ultra_smooth"
     private const val KEY_PROGRESSIVE_BLUR = "progressive_blur"
@@ -3144,7 +3230,10 @@ object AppSettings {
     private const val KEY_SHOW_FPS_COUNTER = "show_fps_counter"
     private const val KEY_BYPASS_SOURCES_OUTPUT = "bypass_sources_output_restriction"
     private const val KEY_BYPASS_STREAMING_ONLY = "bypass_streaming_only_restriction"
+    const val STORM_DISCORD_BANNER_COOLDOWN_MS = 2L * 24L * 60L * 60L * 1000L
+
     private const val KEY_STORM_DISCORD_BANNER_DISMISSED = "storm_discord_banner_dismissed"
+    private const val KEY_STORM_DISCORD_BANNER_DISMISSED_AT = "storm_discord_banner_dismissed_at"
     private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     private const val KEY_PREFER_UNIVERSAL_UPDATE = "prefer_universal_update"
     private const val KEY_LYRICS_BLUR = "lyrics_blur"

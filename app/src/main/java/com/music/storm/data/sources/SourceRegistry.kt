@@ -88,9 +88,18 @@ data class SourceConfig(
         get() = kind.canServeLossless &&
             (checkValidLossless || activeQuality?.isExplicitlyLossy != true)
 
+    /**
+     * True when this source belongs to a hard-blacklisted domain (such as `gaury.dev`).
+     * Blacklisted domains are NEVER allowed to download (single-thread or multi-thread)
+     * and can NEVER be overridden by [AppSettings.bypassSourcesOutputRestriction] or
+     * [AppSettings.bypassStreamingOnlyRestriction].
+     */
+    val isDownloadAndBypassBlacklisted: Boolean
+        get() = SourceRegistry.isBlacklistedDomainUrl(baseUrl)
+
     /** Whether this source is gated off right now because no lossless output is connected. */
     val awaitsLosslessOutput: Boolean
-        get() = !com.music.storm.data.settings.AppSettings.bypassSourcesOutputRestriction.value &&
+        get() = (isDownloadAndBypassBlacklisted || !com.music.storm.data.settings.AppSettings.bypassSourcesOutputRestriction.value) &&
             requiresLosslessOutput && !LosslessOutput.capable
 
     /**
@@ -144,6 +153,18 @@ object SourceRegistry {
 
     /** Every configured source, enabled or not. */
     val configs = MutableStateFlow<List<SourceConfig>>(emptyList())
+
+    /**
+     * True while Serein (or any hard-blacklisted `gaury.dev` source) is enabled.
+     * Used to grey out multi-concurrent Source Threads and cap concurrency to 1.
+     */
+    fun isSereinActive(list: List<SourceConfig> = configs.value): Boolean = list.any { cfg ->
+        cfg.enabled && (
+            cfg.isDownloadAndBypassBlacklisted ||
+                cfg.label.contains("serein", ignoreCase = true) ||
+                cfg.baseUrl.contains("serein", ignoreCase = true)
+            )
+    }
 
     /**
      * Built instances, keyed by config id, rebuilt whenever [configs] changes.
@@ -248,15 +269,43 @@ object SourceRegistry {
     }
 
     /**
-     * [active], minus the addons whose manifest said `allowDownloads: 0`. A
-     * download walks this instead, so the next source in line serves it.
+     * Hardcoded domain blacklist that NEVER permits downloads (including multi-thread
+     * Source Threads downloads) and NEVER honors developer bypass toggles
+     * ([AppSettings.bypassSourcesOutputRestriction] or [AppSettings.bypassStreamingOnlyRestriction]).
      */
-    fun activeForDownload(): List<MusicSource> =
-        if (com.music.storm.data.settings.AppSettings.bypassStreamingOnlyRestriction.value) {
-            active()
-        } else {
-            active().filter { config(it.configId)?.allowDownloads != false }
+    private val BLACKLISTED_DOMAINS = setOf(
+        "gaury.dev",
+    )
+
+    fun isBlacklistedDomainUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = runCatching { Uri.parse(url).host }.getOrNull()?.lowercase()?.trimEnd('.')
+            ?: runCatching { url.toHttpUrlOrNull()?.host }.getOrNull()?.lowercase()?.trimEnd('.')
+            ?: run {
+                val lower = url.lowercase()
+                return BLACKLISTED_DOMAINS.any { lower.contains(it) }
+            }
+        return BLACKLISTED_DOMAINS.any { domain ->
+            host == domain || host.endsWith(".$domain")
         }
+    }
+
+    /**
+     * [active], minus the addons whose manifest said `allowDownloads: 0` and
+     * unconditionally minus any hard-blacklisted domain (e.g. `gaury.dev`).
+     * A download walks this instead, so the next source in line serves it.
+     */
+    fun activeForDownload(): List<MusicSource> {
+        val bypassStreamingOnly = com.music.storm.data.settings.AppSettings.bypassStreamingOnlyRestriction.value
+        return active().filter { source ->
+            val cfg = config(source.configId)
+            when {
+                cfg?.isDownloadAndBypassBlacklisted == true -> false
+                bypassStreamingOnly -> true
+                else -> cfg?.allowDownloads != false
+            }
+        }
+    }
 
     /** Why an enabled addon has no part in downloads right now — see [addonsLeftOutOfDownloads]. */
     enum class DownloadExclusion {
@@ -281,6 +330,8 @@ object SourceRegistry {
             .filter { it.kind.canServeLossless }
             .mapNotNull { config ->
                 when {
+                    config.isDownloadAndBypassBlacklisted ->
+                        config to DownloadExclusion.DOWNLOADS_NOT_ALLOWED
                     !com.music.storm.data.settings.AppSettings.bypassStreamingOnlyRestriction.value &&
                         config.kind == SourceKind.ADDON && !config.allowDownloads ->
                         config to DownloadExclusion.DOWNLOADS_NOT_ALLOWED

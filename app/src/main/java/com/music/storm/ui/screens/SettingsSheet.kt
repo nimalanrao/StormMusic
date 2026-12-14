@@ -19,6 +19,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.foundation.background
@@ -41,6 +43,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,7 +140,9 @@ import androidx.compose.ui.input.pointer.positionChanged
 import kotlin.math.abs
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -177,6 +182,7 @@ import com.music.storm.data.NerdStats
 import com.music.storm.data.scrobbling.LastFM
 import com.music.storm.data.listentogether.ListenTogether
 import com.music.storm.data.settings.AppSettings
+import com.music.storm.data.settings.LiquidGlassMode
 import com.music.storm.data.settings.OutputPcmMode
 import com.music.storm.data.settings.BitPerfectMode
 import com.music.storm.playback.AudioDecoders
@@ -297,6 +303,7 @@ fun SettingsScreen(
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
     val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
+    val liquidGlassMode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
     val glassDiffusion by AppSettings.glassDiffusion.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
     val autoCheckUpdates by AppSettings.autoCheckUpdates.collectAsStateWithLifecycle()
@@ -338,6 +345,25 @@ fun SettingsScreen(
     val bypassSourcesOutput by AppSettings.bypassSourcesOutputRestriction.collectAsStateWithLifecycle()
     val bypassStreamingOnly by AppSettings.bypassStreamingOnlyRestriction.collectAsStateWithLifecycle()
     val customAudioDecodersEnabled by AppSettings.customAudioDecodersEnabled.collectAsStateWithLifecycle()
+    val stormDiscordDismissedAt by AppSettings.stormDiscordBannerDismissedAt.collectAsStateWithLifecycle()
+    var stormDiscordBannerHidden by remember(stormDiscordDismissedAt) {
+        mutableStateOf(AppSettings.isStormDiscordBannerDismissedNow(stormDiscordDismissedAt))
+    }
+    LaunchedEffect(stormDiscordDismissedAt) {
+        if (stormDiscordDismissedAt <= 0L) {
+            stormDiscordBannerHidden = false
+            return@LaunchedEffect
+        }
+        val remaining = AppSettings.STORM_DISCORD_BANNER_COOLDOWN_MS -
+            (System.currentTimeMillis() - stormDiscordDismissedAt)
+        if (remaining <= 0L) {
+            stormDiscordBannerHidden = false
+        } else {
+            stormDiscordBannerHidden = true
+            kotlinx.coroutines.delay(remaining)
+            stormDiscordBannerHidden = false
+        }
+    }
     var showChangelogDialog by remember { mutableStateOf(false) }
     val translationLanguage by AppSettings.translationLanguage.collectAsStateWithLifecycle()
     val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
@@ -480,7 +506,28 @@ fun SettingsScreen(
         backupScope.launch {
             importStatus = Backup.importFrom(context, source).fold(
                 onSuccess = {
-                    context.getString(R.string.import_succeeded, context.countOfMonths(it.months), it.from)
+                    if (it.migratedFromBitChord) {
+                        "Migrated ${context.countOfMonths(it.months)} & ${it.settings} settings from BitChord"
+                    } else {
+                        context.getString(R.string.import_succeeded, context.countOfMonths(it.months), it.from)
+                    }
+                },
+                onFailure = {
+                    context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
+                },
+            )
+        }
+    }
+    var showBitChordMigrationDialog by remember { mutableStateOf(false) }
+    var bitChordMigrationStatus by remember { mutableStateOf<String?>(null) }
+    val bitChordImportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { source ->
+        if (source == null) return@rememberLauncherForActivityResult
+        backupScope.launch {
+            bitChordMigrationStatus = Backup.importBitChordFrom(context, source).fold(
+                onSuccess = {
+                    "Migrated ${context.countOfMonths(it.months)} & ${it.settings} settings from BitChord"
                 },
                 onFailure = {
                     context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
@@ -552,63 +599,39 @@ fun SettingsScreen(
             .padding(contentPadding),
     ) {
         SettingsPageTitle(stringResource(section?.title ?: R.string.settings))
-        if (section == null && searchQuery.isBlank()) {
-            SettingsGroup {
-                SettingsRow(
-                    iconContent = {
-                        Box(
-                            modifier = Modifier
-                                .size(ICON_SIZE)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xFF5865F2)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_discord_logo),
-                                contentDescription = "Storm Discord",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    },
-                    title = "Join Storm Discord",
-                    subtitle = "Sneak peeks, beta updates, polls & community",
-                    onClick = {
+        if (section == null) {
+            AnimatedVisibility(
+                visible = searchQuery.isBlank() && !stormDiscordBannerHidden,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(tween(220)) + scaleIn(
+                    initialScale = 0.94f,
+                    transformOrigin = TransformOrigin(0.5f, 0f),
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
+                ),
+                exit = shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.9f, stiffness = 340f),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(tween(180)) + scaleOut(
+                    targetScale = 0.90f,
+                    transformOrigin = TransformOrigin(0.5f, 0f),
+                    animationSpec = tween(220),
+                ),
+            ) {
+                StormDiscordCard(
+                    onJoin = {
                         runCatching {
                             context.startActivity(
                                 Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/6PyEWuxvX")),
                             )
                         }
                     },
+                    onDismiss = { AppSettings.setStormDiscordBannerDismissed(true) },
                 )
-                RowDivider()
-                SettingsRow(
-                    iconContent = {
-                        Box(
-                            modifier = Modifier
-                                .size(ICON_SIZE)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xFF24292F)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_github_logo),
-                                contentDescription = "GitHub Repository",
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    },
-                    title = "GitHub Repository",
-                    subtitle = "github.com/nimalanrao/StormMusic",
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/nimalanrao/StormMusic")),
-                            )
-                        }
-                    },
-                )
+            }
+            if (searchQuery.isBlank() && !stormDiscordBannerHidden) {
+                Spacer(Modifier.height(8.dp))
             }
         }
         if (section == null) {
@@ -645,21 +668,6 @@ fun SettingsScreen(
                         subtitle = account?.email?.takeIf { it.isNotBlank() }
                             ?: stringResource(if (signedIn) R.string.signed_in else R.string.not_signed_in),
                         onClick = onAccountScrobbling,
-                    )
-                }
-                // Sits with the account rather than with Playback: a party is up to
-                // five signed-in people, and being signed in is the whole of what
-                // the row needs before it will do anything.
-                val listenTogetherTitle = stringResource(R.string.listen_together)
-                row(listenTogetherTitle, "jam", "party", "sync", "friends") {
-                    SettingsRow(
-                        icon = SfIcons.Groups,
-                        title = listenTogetherTitle,
-                        subtitle = party.code?.let {
-                            stringResource(R.string.listen_together_in_party, it)
-                        } ?: stringResource(R.string.listen_together_subtitle),
-                        badge = party.members.size.takeIf { party.inParty && it > 1 }?.toString(),
-                        onClick = onListenTogether,
                     )
                 }
             }
@@ -758,11 +766,6 @@ fun SettingsScreen(
             // when their rows answer here instead (below).
             if (!searching) {
                 SettingsCategoryList(onOpen = onOpenSection)
-                if (watchAvailable) {
-                    SettingsGroup {
-                        WearOsSettingsRow(onClick = onWearOs)
-                    }
-                }
             }
         }
 
@@ -1409,26 +1412,8 @@ fun SettingsScreen(
                             .padding(vertical = 16.dp, horizontal = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val capturedSnapshot = com.music.storm.ui.player.studio.PlayerSnapshotCache.get(
-                            playerTheme,
-                            currentSong?.videoId,
-                        )
                         val cardShape = ContinuousRoundedRectangle(22.dp)
-                        if (capturedSnapshot != null) {
-                            val snapshotRatio = (capturedSnapshot.width.toFloat() / capturedSnapshot.height.toFloat())
-                                .coerceIn(0.4f, 0.75f)
-                            androidx.compose.foundation.Image(
-                                bitmap = capturedSnapshot,
-                                contentDescription = playerTheme.localizedLabel(),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                                modifier = Modifier
-                                    .height(296.dp)
-                                    .aspectRatio(snapshotRatio)
-                                    .clip(cardShape)
-                                    .background(Color.Black)
-                                    .border(1.dp, Color.White.copy(alpha = 0.18f), cardShape),
-                            )
-                        } else when (playerTheme) {
+                        when (playerTheme) {
                             PlayerTheme.CLASSIC_POD -> ClassicPodMiniPreview(
                                 shellColor = activeShell,
                                 darkLcd = previewDark,
@@ -1442,109 +1427,156 @@ fun SettingsScreen(
                                 backgroundStyle = posterBackground,
                             )
                             PlayerTheme.DEFAULT -> {
-                                val artShape = ContinuousRoundedRectangle(12.dp)
+                                // 1:1 miniature mirror of Storm's Default NowPlayingScreen
+                                val artPalette = com.music.storm.ui.theme.rememberArtworkPalette(
+                                    imageUrl = currentSong?.thumbnailUrl,
+                                )
+                                val baseBg = artPalette.background
+                                val washBg = artPalette.wash
+                                val elevatedBg = artPalette.elevated
                                 Box(
                                     modifier = Modifier
                                         .width(156.dp)
                                         .height(276.dp)
                                         .clip(cardShape)
-                                        .background(Color(0xFF101218))
-                                        .border(1.dp, Color.White.copy(alpha = 0.18f), cardShape),
-                                ) {
-                                    if (currentSong?.thumbnailUrl != null) {
-                                        AsyncImage(
-                                            model = currentSong.thumbnailUrl,
-                                            contentDescription = null,
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .alpha(0.42f),
+                                        .background(
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                colors = listOf(elevatedBg, washBg, baseBg),
+                                            ),
                                         )
-                                    }
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), cardShape),
+                                ) {
+                                    // Top full-bleed album artwork fading seamlessly into the player wash
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                    colors = listOf(
-                                                        Color.Black.copy(alpha = 0.25f),
-                                                        Color.Black.copy(alpha = 0.65f),
-                                                        Color.Black.copy(alpha = 0.92f),
-                                                    ),
-                                                ),
-                                            ),
-                                    )
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.SpaceBetween,
+                                            .fillMaxWidth()
+                                            .height(142.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(26.dp)
-                                                .height(3.dp)
-                                                .clip(CircleShape)
-                                                .background(Color.White.copy(alpha = 0.35f)),
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(116.dp)
-                                                .clip(artShape)
-                                                .background(Color.White.copy(alpha = 0.12f)),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (currentSong?.thumbnailUrl != null) {
-                                                AsyncImage(
-                                                    model = currentSong.thumbnailUrl,
-                                                    contentDescription = null,
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
-                                            } else {
+                                        if (currentSong?.thumbnailUrl != null) {
+                                            AsyncImage(
+                                                model = currentSong.thumbnailUrl,
+                                                contentDescription = null,
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.White.copy(alpha = 0.08f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
                                                 Icon(
                                                     imageVector = SfIcons.MusicNote,
                                                     contentDescription = null,
-                                                    tint = Color.White.copy(alpha = 0.8f),
+                                                    tint = Color.White.copy(alpha = 0.72f),
                                                     modifier = Modifier.size(34.dp),
                                                 )
                                             }
                                         }
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Text(
-                                                text = currentSong?.title ?: "Now Playing",
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                lineHeight = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = currentSong?.artist ?: "Open player to capture live preview",
-                                                color = Color.White.copy(alpha = 0.68f),
-                                                fontSize = 9.sp,
-                                                lineHeight = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                                        // Smooth bottom feather into the artwork-tinted player surface
                                         Box(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(3.dp)
-                                                .clip(CircleShape)
-                                                .background(Color.White.copy(alpha = 0.24f)),
+                                                .fillMaxSize()
+                                                .background(
+                                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                        0.0f to Color.Black.copy(alpha = 0.14f),
+                                                        0.48f to Color.Transparent,
+                                                        0.82f to washBg.copy(alpha = 0.78f),
+                                                        1.0f to washBg,
+                                                    ),
+                                                ),
+                                        )
+                                    }
+
+                                    // Lower half: exact Default NowPlayingScreen layout
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(start = 11.dp, end = 11.dp, top = 132.dp, bottom = 9.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        // Title + artist + circular 3-dot button
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = currentSong?.title ?: "Now Playing",
+                                                    color = Color.White,
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = currentSong?.artist ?: "Storm Music",
+                                                    color = Color.White.copy(alpha = 0.68f),
+                                                    fontSize = 8.5.sp,
+                                                    lineHeight = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Spacer(Modifier.width(6.dp))
                                             Box(
                                                 modifier = Modifier
-                                                    .fillMaxWidth(0.38f)
-                                                    .height(3.dp)
+                                                    .size(16.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color.White),
-                                            )
+                                                    .background(Color.White.copy(alpha = 0.16f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "•••",
+                                                    color = Color.White.copy(alpha = 0.9f),
+                                                    fontSize = 6.sp,
+                                                    lineHeight = 6.sp,
+                                                    letterSpacing = 0.5.sp,
+                                                )
+                                            }
                                         }
+
+                                        // Inline lyrics hint + thin progress bar + timestamps
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(2.5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.24f)),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.36f)
+                                                        .height(2.5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.White.copy(alpha = 0.86f)),
+                                                )
+                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = "0:48",
+                                                    color = Color.White.copy(alpha = 0.52f),
+                                                    fontSize = 6.5.sp,
+                                                    lineHeight = 7.sp,
+                                                )
+                                                Text(
+                                                    text = "-2:33",
+                                                    color = Color.White.copy(alpha = 0.52f),
+                                                    fontSize = 6.5.sp,
+                                                    lineHeight = 7.sp,
+                                                )
+                                            }
+                                        }
+
+                                        // Transport row
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1553,8 +1585,8 @@ fun SettingsScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.SkipPrevious,
                                                 contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.85f),
-                                                modifier = Modifier.size(16.dp),
+                                                tint = Color.White.copy(alpha = 0.90f),
+                                                modifier = Modifier.size(17.dp),
                                             )
                                             Icon(
                                                 imageVector = SfIcons.Play,
@@ -1565,8 +1597,82 @@ fun SettingsScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.SkipNext,
                                                 contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.85f),
-                                                modifier = Modifier.size(16.dp),
+                                                tint = Color.White.copy(alpha = 0.90f),
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+
+                                        // Volume bar
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                imageVector = SfIcons.VolumeOff,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.52f),
+                                                modifier = Modifier.size(7.5.dp),
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(2.5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.22f)),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.55f)
+                                                        .height(2.5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.White.copy(alpha = 0.80f)),
+                                                )
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = SfIcons.VolumeUp,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.52f),
+                                                modifier = Modifier.size(7.5.dp),
+                                            )
+                                        }
+
+                                        // Bottom utility row (Lyrics · Output · Queue + "This phone")
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(
+                                                    imageVector = SfIcons.Notes,
+                                                    contentDescription = null,
+                                                    tint = Color.White.copy(alpha = 0.62f),
+                                                    modifier = Modifier.size(10.dp),
+                                                )
+                                                Icon(
+                                                    imageVector = SfIcons.SurroundSound,
+                                                    contentDescription = null,
+                                                    tint = Color.White.copy(alpha = 0.72f),
+                                                    modifier = Modifier.size(11.dp),
+                                                )
+                                                Icon(
+                                                    imageVector = SfIcons.PlaylistPlay,
+                                                    contentDescription = null,
+                                                    tint = Color.White.copy(alpha = 0.62f),
+                                                    modifier = Modifier.size(10.dp),
+                                                )
+                                            }
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "This phone",
+                                                color = Color.White.copy(alpha = 0.48f),
+                                                fontSize = 6.5.sp,
+                                                lineHeight = 7.sp,
                                             )
                                         }
                                     }
@@ -1653,12 +1759,7 @@ fun SettingsScreen(
                                         shape = CircleShape,
                                     )
                                     .clickable {
-                                        showShellColorPicker = !showShellColorPicker
-                                        if (showShellColorPicker && customShellColor == null) {
-                                            AppSettings.setClassicPodColor(
-                                                ClassicPodColor.formatCustomColor(Color(0xFF3A7BD5)),
-                                            )
-                                        }
+                                        showShellColorPicker = true
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1674,76 +1775,22 @@ fun SettingsScreen(
                             }
                         }
                         if (showShellColorPicker) {
-                            val currentColor = customShellColor ?: Color(0xFF3A7BD5)
-                            val hsv = remember(currentColor) {
-                                FloatArray(3).also {
-                                    android.graphics.Color.colorToHSV(
-                                        androidx.compose.ui.graphics.Color(currentColor.value).let { c ->
-                                            android.graphics.Color.rgb(
-                                                (c.red * 255f).toInt(),
-                                                (c.green * 255f).toInt(),
-                                                (c.blue * 255f).toInt(),
-                                            )
-                                        },
-                                        it,
+                            com.music.storm.ui.components.IosColorPickerDialog(
+                                title = shellColorTitle,
+                                initialColor = customShellColor ?: activeShell.style.frameGradient.first(),
+                                onDismiss = { showShellColorPicker = false },
+                                onConfirm = { argb ->
+                                    AppSettings.setClassicPodColor(
+                                        ClassicPodColor.formatCustomColor(Color(argb)),
                                     )
-                                }
-                            }
-                            var hue by remember(showShellColorPicker) { androidx.compose.runtime.mutableFloatStateOf(hsv[0]) }
-                            var sat by remember(showShellColorPicker) { androidx.compose.runtime.mutableFloatStateOf(hsv[1].coerceAtLeast(0.15f)) }
-                            var value by remember(showShellColorPicker) { androidx.compose.runtime.mutableFloatStateOf(hsv[2].coerceAtLeast(0.25f)) }
-
-                            fun applyHsv(h: Float, s: Float, v: Float) {
-                                val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))
-                                AppSettings.setClassicPodColor(ClassicPodColor.formatCustomColor(Color(argb)))
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "Hue",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Slider(
-                                    value = hue,
-                                    onValueChange = {
-                                        hue = it
-                                        applyHsv(hue, sat, value)
-                                    },
-                                    valueRange = 0f..360f,
-                                )
-                                Text(
-                                    text = "Saturation",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Slider(
-                                    value = sat,
-                                    onValueChange = {
-                                        sat = it
-                                        applyHsv(hue, sat, value)
-                                    },
-                                    valueRange = 0f..1f,
-                                )
-                                Text(
-                                    text = "Brightness",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Slider(
-                                    value = value,
-                                    onValueChange = {
-                                        value = it
-                                        applyHsv(hue, sat, value)
-                                    },
-                                    valueRange = 0.08f..1f,
-                                )
-                            }
+                                    showShellColorPicker = false
+                                },
+                                onReset = {
+                                    AppSettings.setClassicPodColor(ClassicPodColor.SILVER.name)
+                                    showShellColorPicker = false
+                                },
+                                resetLabel = "Silver",
+                            )
                         }
                     }
                     val clickSoundTitle = stringResource(R.string.classic_pod_click_sound)
@@ -1851,51 +1898,6 @@ fun SettingsScreen(
             }
 
             SearchableSettingsGroup(search, header = stringResource(R.string.liquid_glass)) {
-                val reduceAnimationTitle = stringResource(R.string.reduce_animation)
-                row(reduceAnimationTitle, "motion") {
-                    SettingsRow(
-                        icon = SfIcons.MotionPhotosOff,
-                        title = reduceAnimationTitle,
-                        subtitle = stringResource(R.string.reduce_animation_subtitle),
-                        trailing = {
-                            IosSwitch(
-                                checked = reduceAnimation,
-                                onCheckedChange = AppSettings::setReduceAnimation,
-                            )
-                        },
-                        onClick = { AppSettings.setReduceAnimation(!reduceAnimation) },
-                    )
-                }
-                val reduceDynamicBlurTitle = stringResource(R.string.reduce_dynamic_blur)
-                row(reduceDynamicBlurTitle, "blur", "performance") {
-                    SettingsRow(
-                        icon = SfIcons.BlurOff,
-                        title = reduceDynamicBlurTitle,
-                        subtitle = stringResource(R.string.reduce_dynamic_blur_subtitle),
-                        trailing = {
-                            IosSwitch(
-                                checked = reduceDynamicBlur,
-                                onCheckedChange = AppSettings::setReduceDynamicBlur,
-                            )
-                        },
-                        onClick = { AppSettings.setReduceDynamicBlur(!reduceDynamicBlur) },
-                    )
-                }
-                val disableBlendEffectsTitle = stringResource(R.string.disable_blend_effects)
-                row(disableBlendEffectsTitle, "blend", "blending", "colour", "color", "tint", "player", "menu") {
-                    SettingsRow(
-                        icon = SfIcons.Gradient,
-                        title = disableBlendEffectsTitle,
-                        subtitle = stringResource(R.string.disable_blend_effects_subtitle),
-                        trailing = {
-                            IosSwitch(
-                                checked = disableBlendEffects,
-                                onCheckedChange = AppSettings::setDisableBlendEffects,
-                            )
-                        },
-                        onClick = { AppSettings.setDisableBlendEffects(!disableBlendEffects) },
-                    )
-                }
                 val liquidGlassTitle = stringResource(R.string.liquid_glass)
                 row(liquidGlassTitle, "glasmio", "navigation", "navbar", "bottom bar", "tabs", "glass", "blur") {
                     SettingsRow(
@@ -1919,17 +1921,42 @@ fun SettingsScreen(
                         onClick = { AppSettings.setLiquidGlass(!liquidGlass) },
                     )
                 }
+                val legacyLiquidGlassTitle = "Legacy Liquid Glass"
+                row(
+                    legacyLiquidGlassTitle,
+                    "legacy", "bitchord", "lightweight", "fast", "glass", "liquid", "navbar", "mini player",
+                ) {
+                    SettingsRow(
+                        icon = SfIcons.BlurOn,
+                        title = legacyLiquidGlassTitle,
+                        subtitle = "Lightweight BitChord glass engine tuned to match Storm's look",
+                        enabled = liquidGlassSupported && liquidGlass,
+                        trailing = {
+                            IosSwitch(
+                                checked = liquidGlassMode == LiquidGlassMode.LEGACY,
+                                onCheckedChange = { enabled ->
+                                    AppSettings.setLiquidGlassMode(
+                                        if (enabled) LiquidGlassMode.LEGACY else LiquidGlassMode.ADVANCED,
+                                    )
+                                },
+                                enabled = liquidGlassSupported && liquidGlass,
+                            )
+                        },
+                        onClick = { AppSettings.setLiquidGlassMode(LiquidGlassMode.LEGACY) },
+                    )
+                }
                 val advancedLiquidGlassTitle = "Advanced Liquid Glass"
                 row(
                     advancedLiquidGlassTitle,
-                    "glass", "diffusion", "clear", "tinted", "preview", "adaptive", "tint", "optics", "glasmio",
+                    "glass", "diffusion", "clear", "tinted", "adaptive", "tint", "optics", "glasmio",
+                    "reduce animation", "reduce dynamic blur", "blend", "progressive blur",
                 ) {
                     SettingsRow(
                         icon = SfIcons.Tune,
                         title = advancedLiquidGlassTitle,
-                        subtitle = "Live preview, presets, tint, optics & progressive blur",
-                        value = glassDiffusionLabel(glassDiffusion),
-                        enabled = liquidGlassSupported,
+                        subtitle = "Glasmio glass tuning, progressive blur, motion & blur controls",
+                        value = if (liquidGlassMode == LiquidGlassMode.ADVANCED) "Glasmio" else "Legacy",
+                        enabled = liquidGlassSupported && liquidGlass,
                         onClick = onOpenAdvancedLiquidGlass,
                     )
                 }
@@ -2285,17 +2312,6 @@ fun SettingsScreen(
             }
         }
 
-        // Only in a build that carries the watch app — see app/build.gradle.kts.
-        // On the main page it is listed with the categories; here it answers
-        // a search.
-        if (searching && watchAvailable) {
-            SearchableSettingsGroup(search) {
-                row(stringResource(R.string.wear_os_section), "watch", "wear os", "galaxy watch", "pixel watch", "install") {
-                    WearOsSettingsRow(onClick = onWearOs)
-                }
-            }
-        }
-
         if (shows(SettingsCategory.YOUR_DATA)) SearchableSettingsGroup(search, header = stringResource(R.string.your_data)) {
             val replayTitle = stringResource(R.string.replay)
             row(replayTitle, "stats", "history", "wrapped") {
@@ -2346,6 +2362,23 @@ fun SettingsScreen(
             val driveBackupTitle = stringResource(R.string.drive_backup_title)
             row(driveBackupTitle, "backup", "restore", "google", "drive", "cloud") {
                 DriveBackupSettingsRow(title = driveBackupTitle, onClick = onDriveBackup)
+            }
+            row("Migrate from BitChord", "bitchord", "migrate", "import", "backup", "restore") {
+                SettingsRow(
+                    iconContent = {
+                        androidx.compose.foundation.Image(
+                            painter = painterResource(R.drawable.ic_bitchord_logo),
+                            contentDescription = "BitChord",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier
+                                .size(ICON_SIZE)
+                                .clip(RoundedCornerShape(7.dp)),
+                        )
+                    },
+                    title = "Migrate from BitChord",
+                    subtitle = bitChordMigrationStatus ?: "Import & format your BitChord backup automatically",
+                    onClick = { showBitChordMigrationDialog = true },
+                )
             }
         }
 
@@ -2414,21 +2447,6 @@ fun SettingsScreen(
                         )
                     },
                     onClick = { AppSettings.setHideVolumeBar(!hideVolumeBar) },
-                )
-            }
-            val listenTogetherButtonTitle = stringResource(R.string.show_listen_together_button)
-            row(listenTogetherButtonTitle, "party", "jam", "output", "headphones", "player") {
-                SettingsRow(
-                    icon = SfIcons.Groups,
-                    title = listenTogetherButtonTitle,
-                    subtitle = stringResource(R.string.show_listen_together_button_subtitle),
-                    trailing = {
-                        IosSwitch(
-                            checked = listenTogetherButton,
-                            onCheckedChange = AppSettings::setShowListenTogetherButton,
-                        )
-                    },
-                    onClick = { AppSettings.setShowListenTogetherButton(!listenTogetherButton) },
                 )
             }
             val showQueueHistoryTitle = stringResource(R.string.show_queue_history)
@@ -2660,6 +2678,11 @@ fun SettingsScreen(
                     onClick = { AppSettings.setBypassStreamingOnlyRestriction(!bypassStreamingOnly) },
                 )
             }
+            if (watchAvailable) {
+                row(stringResource(R.string.wear_os_section), "watch", "wear os", "galaxy watch", "pixel watch", "install", "developer") {
+                    WearOsSettingsRow(onClick = onWearOs)
+                }
+            }
         }
 
         if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = "Software Updates") {
@@ -2698,22 +2721,7 @@ fun SettingsScreen(
             }
         }
 
-        if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = stringResource(R.string.about)) {
-            row("Version", "beta", "storm", "0.06", version) {
-                SettingsRow(
-                    icon = SfIcons.MusicNote,
-                    title = "Version",
-                    value = displayVersion,
-                )
-            }
-            row("Changelogs", "changelog", "whats new", "release notes", "0.06", "updates") {
-                SettingsRow(
-                    icon = Icons.AutoMirrored.Rounded.Notes,
-                    title = "What's New & Changelogs",
-                    subtitle = "Storm $displayVersion release notes",
-                    onClick = { showChangelogDialog = true },
-                )
-            }
+        if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = "Community") {
             row("Storm Discord", "discord", "community", "sneak peeks", "support", "chat") {
                 SettingsRow(
                     iconContent = {
@@ -2725,7 +2733,7 @@ fun SettingsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_discord_logo),
+                                painter = painterResource(R.drawable.ic_discord_logo),
                                 contentDescription = "Storm Discord",
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp),
@@ -2754,7 +2762,7 @@ fun SettingsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_github_logo),
+                                painter = painterResource(R.drawable.ic_github_logo),
                                 contentDescription = "GitHub Repository",
                                 tint = Color.White,
                                 modifier = Modifier.size(15.dp),
@@ -2831,46 +2839,29 @@ fun SettingsScreen(
                     },
                 )
             }
-        }
-
-        if (shows(SettingsCategory.ABOUT)) SearchableSettingsGroup(search, header = "Contributors & Special Thanks") {
-            row("ighqs", "github", "contributors", "thanks") {
+            row("gaury", "serein", "serein music", "source", "credits") {
                 CreditProfileRow(
-                    name = "ighqs",
-                    handle = "github.com/ighqs",
-                    avatarRes = R.drawable.avatar_ighqs,
+                    name = "gaury",
+                    handle = "serein.gaury.dev",
+                    avatarRes = R.drawable.ic_serein_music,
                     onClick = {
                         runCatching {
                             context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ighqs")),
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://serein.gaury.dev/")),
                             )
                         }
                     },
                 )
             }
-            row("Mochy Music", "Roo", "realidkroo", "github", "contributors", "thanks") {
+            row("nxfu", "gaurav", "dash", "lossless", "github", "credits") {
                 CreditProfileRow(
-                    name = "Mochy Music · Roo",
-                    handle = "github.com/realidkroo/Mochy-Music",
-                    avatarUrl = "https://github.com/realidkroo.png",
+                    name = "nxfu",
+                    handle = "github.com/nxfu",
+                    avatarRes = R.drawable.avatar_nxfu,
                     onClick = {
                         runCatching {
                             context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realidkroo/Mochy-Music")),
-                            )
-                        }
-                    },
-                )
-            }
-            row("Mochy Music", "key", "realkeichi", "github", "contributors", "thanks") {
-                CreditProfileRow(
-                    name = "Mochy Music · key",
-                    handle = "github.com/realkeichi",
-                    avatarUrl = "https://github.com/realkeichi.png",
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realkeichi")),
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/nxfu")),
                             )
                         }
                     },
@@ -2882,19 +2873,6 @@ fun SettingsScreen(
         // what makes this an accurate "nothing here" rather than a guess.
         if (searching && !search.anyMatch) {
             MessageState(stringResource(R.string.settings_search_empty, searchQuery))
-        }
-
-        // Bottom colophon on both the main Settings page and the About page.
-        if ((section == null || section == SettingsCategory.ABOUT) && searchQuery.isBlank()) {
-            Text(
-                text = "Storm $displayVersion\nBased on BitChord",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 24.dp, bottom = 8.dp),
-            )
         }
     }
 
@@ -2986,6 +2964,52 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmImport = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showBitChordMigrationDialog) {
+        AlertDialog(
+            onDismissRequest = { showBitChordMigrationDialog = false },
+            icon = {
+                androidx.compose.foundation.Image(
+                    painter = painterResource(R.drawable.ic_bitchord_logo),
+                    contentDescription = "BitChord",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(11.dp)),
+                )
+            },
+            title = { Text("Migrate from BitChord") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Follow these steps to bring your BitChord data into Storm:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "1. Open BitChord → Settings → Backup & Restore → Export data.\n\n" +
+                            "2. Save the bitchord-backup.json file to your device.\n\n" +
+                            "3. Tap Select Backup below — Storm automatically converts and formats your listening stats, search history, and settings.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBitChordMigrationDialog = false
+                        bitChordImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                ) { Text("Select Backup") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBitChordMigrationDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -3944,6 +3968,8 @@ internal fun SettingsRow(
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 140.dp),
                 )
                 Spacer(Modifier.width(4.dp))
             }
@@ -4048,8 +4074,7 @@ internal fun Chevron() {
     )
 }
 
-/** A continuous setting: label and current value on one line, track beneath. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** A continuous setting: label and current value on one line, iOS Liquid Glass slider beneath. */
 @Composable
 internal fun SliderRow(
     icon: ImageVector,
@@ -4061,12 +4086,9 @@ internal fun SliderRow(
     steps: Int,
     subtitle: String? = null,
 ) {
-    val colors = SliderDefaults.colors(
-        thumbColor = MaterialTheme.colorScheme.primary,
-        activeTrackColor = MaterialTheme.colorScheme.primary,
-        inactiveTrackColor = MaterialTheme.colorScheme.outline,
-    )
-    Column(Modifier.padding(start = ROW_INSET, end = ROW_INSET, top = 12.dp, bottom = 4.dp)) {
+    val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
+    val sliderBackdrop = rememberCanvasBackdrop { drawRect(surfaceColor) }
+    Column(Modifier.padding(start = ROW_INSET, end = ROW_INSET, top = 12.dp, bottom = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = icon,
@@ -4096,23 +4118,27 @@ internal fun SliderRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Slider(
-            value = sliderValue,
-            onValueChange = onSliderValue,
-            valueRange = valueRange,
-            steps = steps,
-            colors = colors,
-            // Bare track: the step ticks and the end-stop dot are noise when the
-            // value is already spelled out on the line above.
-            track = { state ->
-                SliderDefaults.Track(
-                    sliderState = state,
-                    colors = colors,
-                    drawStopIndicator = null,
-                    drawTick = { _, _ -> },
-                )
+        Spacer(Modifier.height(4.dp))
+        GlasmioSlider(
+            value = sliderValue.coerceIn(valueRange),
+            onValueChange = { raw ->
+                val snapped = if (steps > 0) {
+                    val intervals = steps + 1
+                    val span = valueRange.endInclusive - valueRange.start
+                    val idx = (((raw - valueRange.start) / span) * intervals)
+                        .roundToInt()
+                        .coerceIn(0, intervals)
+                    valueRange.start + (span * idx / intervals)
+                } else {
+                    raw
+                }
+                onSliderValue(snapped.coerceIn(valueRange))
             },
-            modifier = Modifier.padding(start = ICON_SIZE + ICON_GAP),
+            valueRange = valueRange,
+            backdrop = sliderBackdrop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = ICON_SIZE + ICON_GAP),
         )
     }
 }
@@ -4545,4 +4571,81 @@ private fun StormChangelogDialog(
             }
         },
     )
+}
+
+@Composable
+private fun StormDiscordCard(
+    onJoin: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = GROUP_INSET, end = GROUP_INSET, bottom = 12.dp)
+            .clip(GroupShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF5865F2), Color(0xFF404EED)),
+                ),
+            )
+            .clickable(onClick = onJoin)
+            .padding(horizontal = ROW_INSET, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(ContinuousRoundedRectangle(12.dp))
+                    .background(Color.White.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_discord_logo),
+                    contentDescription = "Storm Discord",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Join Storm Discord",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Sneak peeks, beta updates, polls & community",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.86f),
+                    maxLines = 2,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.22f))
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDismiss()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SfIcons.Close,
+                    contentDescription = "Dismiss",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
 }

@@ -133,6 +133,15 @@ class LoudnessProcessor {
         snap = true
     }
 
+    /** True when loudness normalization and blend trim are completely bypassed. */
+    val isIdle: Boolean
+        get() = !holdLimiter &&
+            targetGain() == 1f &&
+            trimTarget >= 1f &&
+            abs(currentGain - 1f) < SETTLED &&
+            currentTrim >= 1f - SETTLED &&
+            reduction >= PARK_REDUCTION
+
     fun process(block: AudioBlock) {
         val frames = block.frameCount
         val channels = channelCount

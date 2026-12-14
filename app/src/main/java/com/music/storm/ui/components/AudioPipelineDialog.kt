@@ -2,16 +2,24 @@ package com.music.storm.ui.components
 
 import android.media.AudioFormat
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,30 +29,46 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -56,22 +80,29 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
 import com.music.storm.R
 import com.music.storm.data.NerdStats
 import com.music.storm.data.settings.AppSettings
 import com.music.storm.playback.AudioOutputStatus
 import com.music.storm.playback.AudioRouting
+import com.music.storm.playback.audio.HiResAuthenticityAnalyzer
+import com.music.storm.playback.audio.HiResAuthenticityReport
+import com.music.storm.playback.audio.HiResCheckState
+import com.music.storm.playback.audio.HiResVerdictLevel
 import com.music.storm.playback.audio.LosslessOutput
 import com.music.storm.playback.audio.bitperfect.BitPerfectOutput
 import com.music.storm.playback.dsd.DsdFilter
 import com.music.storm.playback.dsd.DsdFormat
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -563,6 +594,474 @@ fun AudioPipelineDialog(
                     val fallbackText = outputStatus.fallbackDetail ?: outputStatus.fallbackReason.label
                     PipelineRow("Fallback", fallbackText)
                 }
+            }
+
+            PipelineRule(modifier = Modifier.padding(horizontal = 16.dp))
+            HiResAuthenticitySection(isPlaying = isPlaying)
+        }
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun HiResAuthenticitySection(isPlaying: Boolean) {
+    val state by HiResAuthenticityAnalyzer.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var advancedExpanded by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { HiResAuthenticityAnalyzer.reset() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Verified,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Hi-Res Authenticity",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = Color.White,
+                )
+            }
+            if (state is HiResCheckState.Complete || state is HiResCheckState.Error) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable {
+                            advancedExpanded = false
+                            scope.launch { HiResAuthenticityAnalyzer.runCheck(isPlaying) }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Re-check",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        when (val s = state) {
+            HiResCheckState.Idle -> {
+                Text(
+                    text = "Verify lossless quality, bit depth, frequency cutoff, and transcoding using live FFT spectrum analysis.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+                        .clickable {
+                            advancedExpanded = false
+                            scope.launch { HiResAuthenticityAnalyzer.runCheck(isPlaying) }
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Check Authenticity",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                }
+            }
+
+            is HiResCheckState.Running -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "Analyzing audio spectrum & bit depth…",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { s.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.16f),
+                )
+            }
+
+            is HiResCheckState.Error -> {
+                Text(
+                    text = s.message,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
+                    color = Color(0xFFFFB74D),
+                )
+            }
+
+            is HiResCheckState.Complete -> {
+                val report = s.report
+                val (verdictIcon, verdictColor) = hiResLevelVisuals(report.level)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(
+                        imageVector = verdictIcon,
+                        contentDescription = null,
+                        tint = verdictColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = report.title,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = Color.White,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = report.body,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
+                    color = Color.White.copy(alpha = 0.78f),
+                )
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    text = "Average spectrum",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+                Spacer(Modifier.height(6.dp))
+                HiResSpectrumChart(
+                    report = report,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(108.dp),
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                // Expandable "Advanced" dropdown (Integrity, Bit depth, Frequency range, Lossy compression)
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (advancedExpanded) 180f else 0f,
+                    animationSpec = tween(220),
+                    label = "hiResAdvancedChevron",
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { advancedExpanded = !advancedExpanded }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Advanced",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = Color.White,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = chevronRotation },
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = advancedExpanded,
+                    enter = expandVertically(tween(240)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        HiResDetailBlock(
+                            title = "Integrity",
+                            level = report.integrityLevel,
+                            summary = report.integritySummary,
+                            rows = buildList {
+                                if (report.md5Checksum.isNotEmpty()) {
+                                    add("Checksum (MD5)" to report.md5Checksum)
+                                }
+                                add("Analyzed frames" to "${report.decodedFrames}")
+                            },
+                        )
+                        HiResDetailBlock(
+                            title = "Bit depth",
+                            level = report.bitDepthLevel,
+                            summary = report.bitDepthSummary,
+                            rows = listOf(
+                                "Active / stored bits" to "${report.activeBits} / ${report.storedBits}",
+                            ),
+                        )
+                        HiResDetailBlock(
+                            title = "Frequency range",
+                            level = report.frequencyLevel,
+                            summary = report.frequencySummary,
+                            rows = listOf(
+                                "Sample rate" to rateText(report.sampleRateHz),
+                                "Nyquist" to "${"%.1f".format(Locale.ROOT, report.nyquistHz / 1000f)} kHz",
+                                "Estimated cutoff" to "~${"%.1f".format(Locale.ROOT, report.cutoffHz / 1000f)} kHz",
+                                "Low-pass drop" to "${report.lowpassDropDb.toInt()} dB",
+                            ),
+                        )
+                        HiResDetailBlock(
+                            title = "Lossy compression",
+                            level = report.lossyLevel,
+                            summary = report.lossySummary,
+                            rows = listOf(
+                                "Source codec" to report.codecLabel,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun hiResLevelVisuals(level: HiResVerdictLevel): Pair<ImageVector, Color> = when (level) {
+    HiResVerdictLevel.OK -> Icons.Rounded.CheckCircleOutline to Color(0xFF81C784)
+    HiResVerdictLevel.INFO -> Icons.Rounded.Info to Color(0xFF90CAF9)
+    HiResVerdictLevel.WARNING -> Icons.Rounded.WarningAmber to Color(0xFFFFB74D)
+    HiResVerdictLevel.BAD -> Icons.Rounded.ErrorOutline to Color(0xFFE57373)
+}
+
+@Composable
+private fun HiResDetailBlock(
+    title: String,
+    level: HiResVerdictLevel,
+    summary: String,
+    rows: List<Pair<String, String>>,
+) {
+    val (icon, color) = hiResLevelVisuals(level)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = Color.White,
+            )
+        }
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 15.5.sp),
+            color = Color.White.copy(alpha = 0.72f),
+        )
+        rows.forEach { (k, v) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = k,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    color = Color.White.copy(alpha = 0.58f),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = v,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = if (k.contains("MD5")) FontFamily.Monospace else FontFamily.Default,
+                    ),
+                    color = Color.White.copy(alpha = 0.92f),
+                    maxLines = 2,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HiResSpectrumChart(
+    report: HiResAuthenticityReport,
+    modifier: Modifier = Modifier,
+) {
+    val spectrum = report.spectrumDb
+    val nyquist = report.nyquistHz.coerceAtLeast(1000f)
+    val cutoffFrac = (report.cutoffHz / nyquist).coerceIn(0f, 1f)
+    val tickStepKhz = if (nyquist > 30_000f) 10 else 5
+    val tickValuesKhz = remember(nyquist) {
+        buildList {
+            var f = tickStepKhz
+            while (f * 1000f < nyquist * 0.95f) {
+                add(f)
+                f += tickStepKhz
+            }
+        }
+    }
+
+    Column(modifier = modifier) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.05f)),
+        ) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f || spectrum.size < 2) return@Canvas
+
+            val topPad = 8.dp.toPx()
+            val bottomPad = 4.dp.toPx()
+            val plotH = (h - topPad - bottomPad).coerceAtLeast(1f)
+            val minDb = -105f
+            val maxDb = -10f
+            fun dbToY(db: Float): Float {
+                val t = ((db - minDb) / (maxDb - minDb)).coerceIn(0f, 1f)
+                return topPad + plotH * (1f - t)
+            }
+
+            // Horizontal dB gridlines
+            for (g in 1..3) {
+                val gy = topPad + plotH * (g / 4f)
+                drawLine(
+                    color = Color.White.copy(alpha = 0.08f),
+                    start = Offset(0f, gy),
+                    end = Offset(w, gy),
+                    strokeWidth = 1f,
+                )
+            }
+            // Vertical kHz gridlines
+            tickValuesKhz.forEach { khz ->
+                val x = (khz * 1000f / nyquist) * w
+                drawLine(
+                    color = Color.White.copy(alpha = 0.08f),
+                    start = Offset(x, 0f),
+                    end = Offset(x, h),
+                    strokeWidth = 1f,
+                )
+            }
+
+            // Spectrum trace + soft fill under curve
+            val linePath = Path()
+            val fillPath = Path()
+            spectrum.forEachIndexed { idx, db ->
+                val x = (idx.toFloat() / (spectrum.size - 1)) * w
+                val y = dbToY(db)
+                if (idx == 0) {
+                    linePath.moveTo(x, y)
+                    fillPath.moveTo(x, h)
+                    fillPath.lineTo(x, y)
+                } else {
+                    linePath.lineTo(x, y)
+                    fillPath.lineTo(x, y)
+                }
+            }
+            fillPath.lineTo(w, h)
+            fillPath.close()
+
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0.02f),
+                    ),
+                ),
+            )
+            drawPath(
+                path = linePath,
+                color = Color.White.copy(alpha = 0.90f),
+                style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+
+            // Vertical cutoff marker + top downward triangle (matching Mornye)
+            val cx = cutoffFrac * w
+            drawLine(
+                color = Color.White.copy(alpha = 0.85f),
+                start = Offset(cx, topPad),
+                end = Offset(cx, h),
+                strokeWidth = 1.2.dp.toPx(),
+            )
+            val tri = Path().apply {
+                moveTo(cx, topPad + 2.dp.toPx())
+                lineTo(cx - 4.dp.toPx(), topPad - 4.dp.toPx())
+                lineTo(cx + 4.dp.toPx(), topPad - 4.dp.toPx())
+                close()
+            }
+            drawPath(tri, color = Color.White)
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            tickValuesKhz.forEach { khz ->
+                Text(
+                    text = "${khz}k",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Color.White.copy(alpha = 0.55f),
+                )
             }
         }
     }

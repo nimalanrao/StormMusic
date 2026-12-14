@@ -76,9 +76,6 @@ import com.kyant.shapes.Capsule
 import com.music.storm.R
 import com.music.storm.data.model.Song
 import com.music.storm.data.settings.AppSettings
-import com.music.storm.ui.components.convxglass.GlassComponent
-import com.music.storm.ui.components.convxglass.LocalConvxGlassConfig
-import com.music.storm.ui.components.convxglass.convxLiquidGlass
 import com.music.storm.ui.haptics.Haptic
 import com.music.storm.ui.haptics.rememberHaptics
 import com.music.storm.ui.player.PlayerDock
@@ -430,11 +427,9 @@ private fun GlasmioDockedMiniPlayer(
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val colors = LocalGlassColors.current
     val appearance = LocalGlassAppearance.current
-    val convxConfig = LocalConvxGlassConfig.current
-    val materialContext = rememberGlassMaterialContext()
+    val materialContext = rememberGlassMaterialContext(sampleBackdrop = appearance.adaptiveColorScheme)
 
     val pillShape = remember { Capsule() }
-    val convxPillShape = remember { androidx.compose.foundation.shape.RoundedCornerShape(percent = 50) }
     val artCorner = 8.dp
     val artCornerPx = with(density) { artCorner.toPx() }
     val artworkShape = remember { ContinuousRoundedRectangle(artCorner) }
@@ -479,14 +474,20 @@ private fun GlasmioDockedMiniPlayer(
             .recordPlayerLayer(
                 layer = { if (PlayerMorph.enabled) PlayerMorph.miniSurfaceLayer else null },
                 drawInPlace = { true },
+                shouldRecord = { PlayerMorph.active || PlayerMorph.landingActive || !PlayerMorph.miniFrameReady },
             )
             .then(
-                if (convxConfig.isEnabledFor(GlassComponent.MINI_PLAYER)) {
-                    Modifier.convxLiquidGlass(
-                        config = convxConfig,
-                        shape = convxPillShape,
-                        highlightAlpha = 0.3f,
-                        outerShadow = false,
+                if (appearance.usesBackdrop && !reduceDynamicBlur) {
+                    Modifier.navigationGlassBackground(
+                        backdrop = backdrop,
+                        shape = { pillShape },
+                        containerColor = colors.container,
+                        navigationMaterial = true,
+                        innerShadows = null,
+                        isDark = materialContext.isDark,
+                        materialContext = materialContext,
+                        appearance = appearance,
+                        material = NavigationGlassMaterial.RegularMedium,
                     )
                 } else {
                     Modifier
@@ -500,6 +501,7 @@ private fun GlasmioDockedMiniPlayer(
                 layer = { if (PlayerMorph.enabled) PlayerMorph.miniLayer else null },
                 drawInPlace = { !PlayerMorph.active && !PlayerMorph.landingActive },
                 markReady = { PlayerMorph.miniFrameReady = true },
+                shouldRecord = { PlayerMorph.active || PlayerMorph.landingActive || !PlayerMorph.miniFrameReady },
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -598,9 +600,6 @@ private fun GlasmioDockedMiniPlayer(
                     .graphicsLayer {
                         val f = foldProgress().coerceIn(0f, 1f)
                         val resizePulse = sin(f * PI).toFloat()
-                        if (!reduceAnimation && !reduceDynamicBlur && resizePulse > 0.02f) {
-                            renderEffect = safeBlurRenderEffect(resizePulse * 2.5.dp.toPx())
-                        }
                         alpha = 1f - resizePulse * 0.14f
                     },
             ) {
@@ -730,9 +729,6 @@ private fun Modifier.blurFadeScaledWidth(
                     val s = lerp(0.68f, 1f, f)
                     scaleX = s
                     scaleY = s
-                    if (!reduceBlur && f < 0.98f) {
-                        renderEffect = safeBlurRenderEffect((1f - f) * 7.dp.toPx())
-                    }
                 }
             }
         }

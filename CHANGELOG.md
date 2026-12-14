@@ -1,5 +1,40 @@
 # Storm Changelog
 
+## v0.6.0
+
+```diff
++ Added Hi-Res Authenticity checker in Audio Pipeline (live FFT spectrum, active bit depth, frequency cutoff, lossy detection, and expandable Advanced breakdown)
++ Added Cast and Audio Pipeline actions to the Poster player's 3-dot and top menus
++ Added BitChord migration in Setup and Settings -> Backup & Restore (auto-formats BitChord exports into Storm)
++ Added Discord Rich Presence sign-in step to Setup
++ Added Legacy Liquid Glass (default) and optimized Glasmio Advanced Liquid Glass engine selector
++ Added iOS Liquid Glass sliders and Glasmio-style iOS Color Picker (including Classic Pod shell color)
++ Added Storm Font customization (Letter Spacing, Text Size, Font Weight)
++ Added gaury and nxfu to About -> Credits
++ Added animated close button on Settings Discord banner (reappears after 2 days)
++ Added hard download & bypass blacklist for gaury.dev and locked Source Threads to 1 while Serein is enabled
+
+= Fixed DASH lossless playback and transport-aware quality auditions (PR #1 by @nxfu)
+= Fixed Automix ONNX model download URL so models download cleanly
+= Fixed background battery & thermal draw (zero-DSP fast PCM pass-through, smart WakeLock, event-driven lyrics ticker, paused background UI frame loops)
+= Fixed Legacy Liquid Glass MiniPlayer big-to-small transition glitch
+= Fixed Default Player Theme 1:1 live preview in Settings -> Appearance
+= Fixed bottom navbar depth animation sliding down smoothly as the player lifts up
+= Fixed 3-dot menu icon greying, Downloading progress wrapping, and pink/rainbow tint
+= Fixed wide Storm Font layout overlap in Settings rows
+= Redesigned Setup screen into a clean, gradient-free Apple-style flow
+= Moved Storm for Wear OS under Developer Options and Reduce Animation / Blur / Blend under Liquid Glass
+= Updated FPS counter to plain borderless numbers at top-left above all layers
+= Enabled Legacy Liquid Glass, Rust/Symphonia audio decoders, and animated cover over cellular by default
+= Moved Storm Discord and GitHub Repository into a dedicated Community card in About
+
+- Removed Convx Liquid Glass engine and heavy Advanced Liquid Glass preview
+- Removed top GitHub card from Settings (kept Discord banner only)
+- Removed swipe album-cover overlay and top drag-handle line in the player
+- Removed Listen Together UI while work-in-progress
+- Removed Version, Changelogs, Contributors rows, and ighqs from About
+```
+
 ## v0.06 Beta
 
 ### ✨ New Features
@@ -25,7 +60,7 @@
   - **Bypass Streaming-Only Restriction:** Force-enables downloading from sources marked as streaming-only.
 - **Settings Community, Credits & In-App Changelogs:**
   - Unclosable **Join Storm Discord** (`https://discord.gg/6PyEWuxvX`) and **GitHub Repository** (`https://github.com/nimalanrao/StormMusic`) cards at the top of Settings and in About.
-  - Added **What's New & Changelogs** viewer inside Settings → About, updated Software Updates icon to Download, and organized Credits (**nimalanrao**, **Mochy Music**, **BitChord**, **Glasmio**) and Contributors & Special Thanks (**ighqs**, **Mochy Music · Roo**, **Mochy Music · key**).
+  - Updated Software Updates icon to Download and organized Credits (**nimalanrao**, **Mochy Music**, **BitChord**, **Glasmio**).
 
 ### 🚀 Improvements & Polish
 - **Zero-Crop Player Theme Preview:** Settings → Appearance mirrors real GPU snapshots at exact aspect ratio (`ContentScale.Fit`) without double-rendering or clipping.

@@ -54,6 +54,14 @@ class DspChain(
         loudness.onStreamBoundary()
     }
 
+    /** True when every DSP processor is inactive so raw PCM can pass straight through with zero CPU loop. */
+    val isIdle: Boolean
+        get() = !spatial.enabled &&
+            !equalizer.isEnabled &&
+            !transition.isFiltering &&
+            !transition.isEchoing &&
+            loudness.isIdle
+
     override fun process(block: AudioBlock) {
         if (block.frameCount == 0) return
 

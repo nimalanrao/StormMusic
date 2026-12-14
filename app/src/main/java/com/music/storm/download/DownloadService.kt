@@ -123,7 +123,11 @@ class DownloadService : Service() {
      * race.
      */
     private suspend fun drainQueue() = coroutineScope {
-        val workers = com.music.storm.data.settings.AppSettings.sourceThreads.value.coerceIn(1, 3)
+        val workers = if (com.music.storm.data.sources.SourceRegistry.isSereinActive()) {
+            1
+        } else {
+            com.music.storm.data.settings.AppSettings.sourceThreads.value.coerceIn(1, 3)
+        }
         repeat(workers) { launch { work() } }
     }
 

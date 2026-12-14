@@ -1919,14 +1919,14 @@ class PlaybackService : MediaLibraryService() {
             DefaultDataSource.Factory(this, resolvingFactory(reopenManifests = false)),
         )
         AudioCache.setUpstream(defaultDataSourceFactory)
-        // DsdExtractorsFactory: the stock extractors plus DSF/DFF, which Media3
-        // cannot open at all. A DSD file leaves the extractor as float PCM.
         // Player loads can request a typed reopen before reading a manifest.
         // Cache writers and read-ahead deliberately use the ordinary factory:
         // they must not change a queued item's timeline or trigger recovery.
         val playbackDataSourceFactory = SmbDataSource.RoutingFactory(
             DefaultDataSource.Factory(this, resolvingFactory(reopenManifests = true)),
         )
+        // DsdExtractorsFactory: the stock extractors plus DSF/DFF, which Media3
+        // cannot open at all. A DSD file leaves the extractor as float PCM.
         mediaSourceFactory = DefaultMediaSourceFactory(
             MusicOnlyPlayback.holdingFactory(AudioCache.playbackFactory(playbackDataSourceFactory)),
             DsdExtractorsFactory(),
@@ -4235,11 +4235,18 @@ class PlaybackService : MediaLibraryService() {
         .setLoadControl(farBufferingLoadControl())
         .setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ ownsSession)
         .setHandleAudioBecomingNoisy(ownsSession)
-        // Keeps the CPU awake while this player is playing. Normal output gets
-        // that from Android's audio server, but direct USB and AAudio exclusive
-        // feed the DAC from this process, and without it a screen-off phone
-        // suspends mid-track and the stream underruns.
-        .setWakeMode(C.WAKE_MODE_LOCAL)
+        // Only pin a local CPU WakeLock when bit-perfect USB/AAudio exclusive
+        // output feeds the DAC from this process. Ordinary speaker / wired /
+        // Bluetooth playback is kept alive by Android's native audio server, so
+        // WAKE_MODE_NONE lets the CPU sleep between buffer fills for cool,
+        // low-battery background playback.
+        .setWakeMode(
+            if (ownsSession && AppSettings.bitPerfectMode.value != BitPerfectMode.OFF) {
+                C.WAKE_MODE_LOCAL
+            } else {
+                C.WAKE_MODE_NONE
+            },
+        )
         // Back restarts the track once you're this far into it; only a
         // press before that steps to the previous one.
         .setMaxSeekToPreviousPositionMs(BACK_RESTARTS_AFTER_MS)
@@ -4313,6 +4320,13 @@ class PlaybackService : MediaLibraryService() {
     private fun setSessionOwner(target: ExoPlayer, owns: Boolean) {
         target.setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ owns)
         target.setHandleAudioBecomingNoisy(owns)
+        target.setWakeMode(
+            if (owns && AppSettings.bitPerfectMode.value != BitPerfectMode.OFF) {
+                C.WAKE_MODE_LOCAL
+            } else {
+                C.WAKE_MODE_NONE
+            },
+        )
     }
 
     /**
@@ -6547,9 +6561,9 @@ class PlaybackService : MediaLibraryService() {
      * swap. A YouTube start is the one case handed to [QualityUpgrade], because
      * that is the swap the addons' slowness has already made necessary.
      *
-     * A manifest answer goes out as it is. The playback data source recognizes
-     * it before opening its bytes and [replayAsManifest] re-prepares the item
-     * with the right source type before any audio is read.
+     * A manifest answer goes out as it is. It fails its first read and
+     * [replayAsManifest] re-prepares it with the type declared, which is a
+     * short cut before the first note rather than a YouTube start and a seam.
      */
     private suspend fun resolveDirect(videoId: String, target: TrackMatcher.Target): Resolved {
         val direct = runCatching { DirectSourceGate.lookup(videoId, target) }
@@ -8971,6 +8985,7 @@ class PlaybackService : MediaLibraryService() {
                 serviceLyrics = lines
                 if (player?.isPlaying == true) {
                     updateLyricSubtitle()
+                    startLyricsTicker()
                 }
             }
         }
@@ -8978,10 +8993,27 @@ class PlaybackService : MediaLibraryService() {
 
     private fun startLyricsTicker() {
         if (lyricsTickerJob?.isActive == true) return
+        if (!AppSettings.syncedLyrics.value) return
+        val initialLines = serviceLyrics
+        if (initialLines.isNullOrEmpty()) return
         lyricsTickerJob = scope.launch(Dispatchers.Main) {
+            val powerManager = getSystemService(android.os.PowerManager::class.java)
             while (isActive) {
+                if (!AppSettings.syncedLyrics.value || player?.isPlaying != true) break
+                val lines = serviceLyrics
+                if (lines.isNullOrEmpty()) break
                 updateLyricSubtitle()
-                delay(500L)
+                val exoPlayer = player ?: break
+                val pos = crossfade?.loopPositionMs() ?: exoPlayer.currentPosition
+                val nextLine = lines.firstOrNull { it.timeMs > pos }
+                val interactive = powerManager?.isInteractive ?: true
+                val waitMs = if (nextLine != null) {
+                    val delta = (nextLine.timeMs - pos).coerceIn(600L, 12_000L)
+                    if (interactive) delta else delta.coerceAtLeast(3_000L)
+                } else {
+                    if (interactive) 4_000L else 10_000L
+                }
+                delay(waitMs)
             }
         }
     }

@@ -146,6 +146,52 @@ private val LegacyTypography = Typography(
     labelSmall = TextStyle(fontWeight = FontWeight.W600, fontSize = 11.sp),
 ).withFamily(SFProDisplayLegacy)
 
+/** Applies [family] plus user letter spacing, font size scale, and weight offset. */
+private fun Typography.withCustomization(
+    family: FontFamily?,
+    letterSpacingDeltaSp: Float,
+    sizeScale: Float,
+    weightOffset: Int,
+): Typography {
+    fun TextStyle.customized(): TextStyle {
+        val baseSpacing = if (letterSpacing.isSp) letterSpacing.value else 0f
+        val newSpacing = if (letterSpacingDeltaSp != 0f) (baseSpacing + letterSpacingDeltaSp).sp else letterSpacing
+        val newSize = if (sizeScale != 1f && fontSize.isSp) (fontSize.value * sizeScale).sp else fontSize
+        val newLineHeight = if (sizeScale != 1f && lineHeight.isSp) (lineHeight.value * sizeScale).sp else lineHeight
+        val newWeight = if (weightOffset != 0) {
+            val baseW = (fontWeight ?: FontWeight.Normal).weight
+            val shifted = (baseW + weightOffset * 100).coerceIn(200, 900)
+            FontWeight(shifted)
+        } else {
+            fontWeight
+        }
+        return copy(
+            fontFamily = family ?: fontFamily,
+            letterSpacing = newSpacing,
+            fontSize = newSize,
+            lineHeight = newLineHeight,
+            fontWeight = newWeight,
+        )
+    }
+    return Typography(
+        displayLarge = displayLarge.customized(),
+        displayMedium = displayMedium.customized(),
+        displaySmall = displaySmall.customized(),
+        headlineLarge = headlineLarge.customized(),
+        headlineMedium = headlineMedium.customized(),
+        headlineSmall = headlineSmall.customized(),
+        titleLarge = titleLarge.customized(),
+        titleMedium = titleMedium.customized(),
+        titleSmall = titleSmall.customized(),
+        bodyLarge = bodyLarge.customized(),
+        bodyMedium = bodyMedium.customized(),
+        bodySmall = bodySmall.customized(),
+        labelLarge = labelLarge.customized(),
+        labelMedium = labelMedium.customized(),
+        labelSmall = labelSmall.customized(),
+    )
+}
+
 /** Applies [family] to every style in the scale, so nothing is left on Roboto. */
 private fun Typography.withFamily(family: FontFamily) = Typography(
     displayLarge = displayLarge.copy(fontFamily = family),
@@ -179,15 +225,11 @@ fun StormTheme(
     val glassChromaticAberration by AppSettings.glassChromaticAberration.collectAsStateWithLifecycle()
     val glassRefractionStrength by AppSettings.glassRefractionStrength.collectAsStateWithLifecycle()
     val glassBlurStrength by AppSettings.glassBlurStrength.collectAsStateWithLifecycle()
-    val convxBlurRadius by AppSettings.convxGlassBlurRadius.collectAsStateWithLifecycle()
-    val convxLensAmount by AppSettings.convxGlassLensAmount.collectAsStateWithLifecycle()
-    val convxChromatic by AppSettings.convxGlassChromaticAberration.collectAsStateWithLifecycle()
-    val convxSurfaceTint by AppSettings.convxGlassSurfaceTintColor.collectAsStateWithLifecycle()
-    val convxSurfaceOpacity by AppSettings.convxGlassSurfaceOpacity.collectAsStateWithLifecycle()
-    val convxStyle by AppSettings.convxGlassStyle.collectAsStateWithLifecycle()
-    val convxAdaptiveContrast by AppSettings.convxGlassAdaptiveContrast.collectAsStateWithLifecycle()
-    val convxTextColor by AppSettings.convxGlassTextColor.collectAsStateWithLifecycle()
+    val customGlassSurfaceTint by AppSettings.convxGlassSurfaceTintColor.collectAsStateWithLifecycle()
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val fontLetterSpacing by AppSettings.fontLetterSpacing.collectAsStateWithLifecycle()
+    val fontSizeScale by AppSettings.fontSizeScale.collectAsStateWithLifecycle()
+    val fontWeightOffset by AppSettings.fontWeightOffset.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(context) { StormFontRepository.init(context) }
     val activeFontId by StormFontRepository.activeFontId.collectAsStateWithLifecycle()
@@ -230,8 +272,23 @@ fun StormTheme(
         )
     }
     val baseTypography = StormTypography
-    val stormTypography = remember(baseTypography, displayedFontFamily) {
-        if (displayedFontFamily != null) baseTypography.withFamily(displayedFontFamily!!) else baseTypography
+    val stormTypography = remember(
+        baseTypography,
+        displayedFontFamily,
+        fontLetterSpacing,
+        fontSizeScale,
+        fontWeightOffset,
+    ) {
+        if (displayedFontFamily != null || fontLetterSpacing != 0f || fontSizeScale != 1f || fontWeightOffset != 0) {
+            baseTypography.withCustomization(
+                family = displayedFontFamily,
+                letterSpacingDeltaSp = fontLetterSpacing,
+                sizeScale = fontSizeScale,
+                weightOffset = fontWeightOffset,
+            )
+        } else {
+            baseTypography
+        }
     }
     val glasmioShapes = remember { GlasmioShapes() }
     val materialShapes = remember(glasmioShapes) {
@@ -247,36 +304,16 @@ fun StormTheme(
         isDark = darkTheme,
         accent = if (darkTheme) Color.White else Color.Black,
     )
-    val resolvedContainerBase = if (convxSurfaceTint != 0) Color(convxSurfaceTint) else baseGlassColors.container
-    val resolvedContainerAlpha = if (convxSurfaceTint != 0) {
-        convxSurfaceOpacity.coerceIn(0.08f, 0.95f)
-    } else {
-        (baseGlassColors.container.alpha * glassTintStrength.coerceIn(
-            AppSettings.MIN_GLASS_TINT_STRENGTH,
-            AppSettings.MAX_GLASS_TINT_STRENGTH,
-        )).coerceIn(0.08f, 0.92f)
-    }
-    val resolvedContentColor = if (!convxAdaptiveContrast && convxTextColor != 0) {
-        Color(convxTextColor)
-    } else {
-        baseGlassColors.content
-    }
+    val resolvedContainerBase = if (customGlassSurfaceTint != 0) Color(customGlassSurfaceTint) else baseGlassColors.container
+    val resolvedContainerAlpha = (baseGlassColors.container.alpha * glassTintStrength.coerceIn(
+        AppSettings.MIN_GLASS_TINT_STRENGTH,
+        AppSettings.MAX_GLASS_TINT_STRENGTH,
+    )).coerceIn(0.08f, 0.92f)
     val glassColors = baseGlassColors.copy(
         container = resolvedContainerBase.copy(alpha = resolvedContainerAlpha),
-        content = resolvedContentColor.copy(alpha = resolvedContentColor.alpha * textAlpha),
+        content = baseGlassColors.content.copy(alpha = baseGlassColors.content.alpha * textAlpha),
         secondaryContent = baseGlassColors.secondaryContent.copy(alpha = baseGlassColors.secondaryContent.alpha * textAlpha),
     )
-    val effectiveBlurStrength = normalizeGlassBlurStrength((convxBlurRadius / 3f).coerceIn(0.25f, 1.8f) * glassBlurStrength)
-    val effectiveRefraction = if (convxStyle == ConvxGlassStyle.LIQUID) {
-        normalizeGlassRefractionStrength((convxLensAmount / 0.69f).coerceIn(0f, 1.8f) * glassRefractionStrength)
-    } else {
-        0f
-    }
-    val effectiveChromatic = if (convxChromatic) {
-        normalizeGlassChromaticAberration(maxOf(glassChromaticAberration, 1f))
-    } else {
-        0f
-    }
     val fallbackBackdrop = remember { emptyBackdrop() }
     GlasmioTheme(
         isDark = darkTheme,
@@ -284,13 +321,13 @@ fun StormTheme(
         typography = stormTypography,
         colors = glassColors,
         appearance = GlassAppearance(
-            liquidGlassEnabled = liquidGlass && !reduceDynamicBlur && convxStyle != ConvxGlassStyle.TRANSPARENT,
-            reduceTransparency = reduceDynamicBlur || convxStyle == ConvxGlassStyle.TRANSPARENT,
-            adaptiveColorScheme = (glassAdaptiveColor || convxAdaptiveContrast) && liquidGlass && !reduceDynamicBlur,
+            liquidGlassEnabled = liquidGlass && !reduceDynamicBlur,
+            reduceTransparency = reduceDynamicBlur,
+            adaptiveColorScheme = glassAdaptiveColor && liquidGlass && !reduceDynamicBlur,
             glassDiffusion = normalizeGlassDiffusion(glassDiffusion),
-            chromaticAberration = effectiveChromatic,
-            refractionStrength = effectiveRefraction,
-            blurStrength = effectiveBlurStrength,
+            chromaticAberration = normalizeGlassChromaticAberration(glassChromaticAberration),
+            refractionStrength = normalizeGlassRefractionStrength(glassRefractionStrength),
+            blurStrength = normalizeGlassBlurStrength(glassBlurStrength),
         ),
         dimensions = GlassDimensions(),
         shapes = glasmioShapes,

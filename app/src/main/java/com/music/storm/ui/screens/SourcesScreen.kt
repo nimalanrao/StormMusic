@@ -164,7 +164,7 @@ fun SourcesScreen(
     // was any good, and the only place a manifest that fails validation gets to
     // say why.
     val probeKey = configs.filter { it.kind.needsServer }
-        .joinToString { "${it.id}@${it.baseUrl}:${!bypassOutputRestriction && it.requiresLosslessOutput && !losslessOutput.capable}" }
+        .joinToString { "${it.id}@${it.baseUrl}:${(it.isDownloadAndBypassBlacklisted || !bypassOutputRestriction) && it.requiresLosslessOutput && !losslessOutput.capable}" }
     LaunchedEffect(probeKey) {
         configs.filter { it.kind.needsServer && it.isComplete }.forEach { config ->
             val source = SourceRegistry.instance(config.id) ?: return@forEach
@@ -284,7 +284,7 @@ fun SourcesScreen(
                         // today".
                         skippedByQuality = config.enabled && !ceiling.permits(config.kind),
                         awaitingOutput = losslessOutput.takeIf {
-                            !bypassOutputRestriction && config.enabled && config.isComplete && config.requiresLosslessOutput && !it.capable
+                            (config.isDownloadAndBypassBlacklisted || !bypassOutputRestriction) && config.enabled && config.isComplete && config.requiresLosslessOutput && !it.capable
                         },
                         onMetered = metered == true,
                         ceiling = ceiling,
@@ -336,13 +336,19 @@ fun SourcesScreen(
             )
         }
 
+        val sereinActive = SourceRegistry.isSereinActive(configs)
         SettingsGroup(
             header = "Source Threads",
-            footer = "Choose how many concurrent downloads and source streams Storm runs at once (1 to 3 threads).",
+            footer = if (sereinActive) {
+                "Multi-concurrent threads are disabled while Serein is enabled."
+            } else {
+                "Choose how many concurrent downloads and source streams Storm runs at once (1 to 3 threads)."
+            },
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = if (sereinActive) 0.42f else 1f }
                     .padding(horizontal = ROW_INSET, vertical = 12.dp),
             ) {
                 Row(
@@ -363,8 +369,11 @@ fun SourcesScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = if (sourceThreads == 1) "1 thread (lightest battery & network)"
-                            else "$sourceThreads concurrent downloads & streams",
+                            text = when {
+                                sereinActive -> "Locked to 1 thread while using Serein"
+                                sourceThreads == 1 -> "1 thread (lightest battery & network)"
+                                else -> "$sourceThreads concurrent downloads & streams"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -373,8 +382,11 @@ fun SourcesScreen(
                 Spacer(Modifier.height(10.dp))
                 SegmentedControl(
                     options = listOf("1 Thread", "2 Threads", "3 Threads"),
-                    selectedIndex = (sourceThreads - 1).coerceIn(0, 2),
-                    onSelect = { idx -> AppSettings.setSourceThreads(idx + 1) },
+                    selectedIndex = if (sereinActive) 0 else (sourceThreads - 1).coerceIn(0, 2),
+                    enabled = !sereinActive,
+                    onSelect = { idx ->
+                        if (!sereinActive) AppSettings.setSourceThreads(idx + 1)
+                    },
                 )
             }
         }
@@ -1001,8 +1013,10 @@ private fun SourceRow(
             // Read off the stored manifest, so it holds while the server is
             // down too.
             if (config.kind == SourceKind.ADDON && config.isComplete) {
-                val downloadsEnabled = config.allowDownloads ||
-                    AppSettings.bypassStreamingOnlyRestriction.collectAsStateWithLifecycle().value
+                val downloadsEnabled = !config.isDownloadAndBypassBlacklisted && (
+                    config.allowDownloads ||
+                        AppSettings.bypassStreamingOnlyRestriction.collectAsStateWithLifecycle().value
+                    )
                 Row(
                     modifier = Modifier.padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,

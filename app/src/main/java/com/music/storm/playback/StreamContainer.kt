@@ -159,7 +159,7 @@ object StreamContainer {
      * hits.
      */
     fun hasProvenAudioBytes(url: String, bytes: Long, minimum: Long): Boolean =
-        !isManifest(url) && bytes >= minimum
+        isManifest(url) || bytes >= minimum
 
     /**
      * What each track was last actually served, keyed by media id.

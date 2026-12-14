@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -177,6 +179,10 @@ fun SongActionsMenu(
      * the player passes one only while Automix is on.
      */
     onAutomixOverview: (() -> Unit)? = null,
+    /** Opens the Cast receiver picker from players without a dedicated output drawer (e.g. Poster). */
+    onOpenCast: (() -> Unit)? = null,
+    /** Opens the Audio Pipeline inspector (including Hi-Res Authenticity) from Poster's 3-dot menu. */
+    onOpenAudioPipeline: (() -> Unit)? = null,
     /**
      * True while a lookup for this track's album/artist ids is still in
      * flight, so it isn't yet known whether "Open album" and "Open artist"
@@ -220,7 +226,7 @@ fun SongActionsMenu(
                     IosMenuQuickAction(
                         icon = if (liked) SfIcons.StarFill else SfIcons.Star,
                         label = stringResource(R.string.like),
-                        tint = if (liked) palette.accent else null,
+                        tint = if (liked) palette.onBackground else null,
                         onClick = onToggleLike,
                     )
                 }
@@ -386,8 +392,24 @@ fun SongActionsMenu(
 
         // The player's own: about the track playing right now rather than
         // about the song as a thing in a library.
-        if (showSleepTimer || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null) {
+        if (showSleepTimer || onOpenCast != null || onOpenAudioPipeline != null || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null) {
             if (startsGroup()) IosMenuSeparator()
+            onOpenCast?.let {
+                ActionRow(
+                    icon = Icons.Rounded.Cast,
+                    label = stringResource(R.string.cast_dialog_title),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
+            onOpenAudioPipeline?.let {
+                ActionRow(
+                    icon = SfIcons.GraphicEq,
+                    label = stringResource(R.string.audio_pipeline),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
             if (showSleepTimer) {
                 ActionRow(
                     icon = SfIcons.SleepTimer,
@@ -453,12 +475,8 @@ internal val LocalActionRowStyle = staticCompositionLocalOf { ActionRowStyle.She
 @Composable
 private fun neutralMenuPalette(): ArtworkPalette {
     val colors = iosMenuColors()
-    // Player 3-dot popovers render with `forceDark = true` even while the app
-    // itself is in Light Mode, where `MaterialTheme.colorScheme.primary` is
-    // `Color.Black`. Under dark glass (and especially `BlendMode.Plus`),
-    // `Color.Black` renders black or disappears completely. Use a luminous
-    // accent on dark menus and a crisp crimson/accent on light menus.
-    val accent = if (colors.dark) Color(0xFFFF375F) else Color(0xFFFA2D48)
+    // Clean neutral accent matching the menu's foreground (no light pink wash on dark glass).
+    val accent = if (colors.dark) Color.White else Color(0xFF1A1A1A)
     return remember(accent, colors) {
         ArtworkPalette(
             background = colors.fill,
@@ -528,8 +546,8 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
             // Indeterminate until the first response names a length; a
             // stuck "0%" reads as broken where a bare label reads as starting.
             value = if (state.fraction > 0f) "${(state.fraction * 100).toInt()}%" else null,
-            tint = palette.accent,
-            accent = palette.accent,
+            tint = null,
+            accent = palette.onBackgroundVariant,
         ) { Downloads.cancel(song.videoId) }
 
         is DownloadState.Failed -> ActionRow(

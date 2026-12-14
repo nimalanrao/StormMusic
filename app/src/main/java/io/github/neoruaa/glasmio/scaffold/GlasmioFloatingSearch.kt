@@ -1,15 +1,7 @@
 package io.github.neoruaa.glasmio.scaffold
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import com.music.storm.ui.components.convxglass.GlassComponent
-import com.music.storm.ui.components.convxglass.LocalConvxGlassConfig
-import com.music.storm.ui.components.convxglass.convxLiquidGlass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
@@ -244,9 +236,6 @@ private fun FloatingNavigationControl(
     content: @Composable () -> Unit,
 ) {
     val contact = LocalBottomControlContact.current
-    val convxConfig = LocalConvxGlassConfig.current
-    val colors = LocalGlassColors.current
-    val circleShape = remember { RoundedCornerShape(percent = 50) }
     Box(
         modifier.size(NavigationBarSurfaceHeight)
             .then(contact?.takeIf { it.capturesLensSource.value }?.neighborRecordingModifier ?: Modifier)
@@ -270,54 +259,17 @@ private fun FloatingNavigationControl(
             .onGloballyPositioned { coordinates ->
                 if (itemActive) onBoundsChanged?.invoke(coordinates.boundsInWindow())
             }
-        if (convxConfig.isEnabledFor(GlassComponent.NAV_BAR)) {
-            Box(
-                modifier = sizingModifier
-                    .convxLiquidGlass(
-                        config = convxConfig,
-                        shape = circleShape,
-                        highlightAlpha = 0.3f,
-                        outerShadow = false,
-                    )
-                    .clip(circleShape)
-                    .clickable(
-                        enabled = itemActive,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onClick,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                content()
-            }
-        } else if (!convxConfig.navBarEnabled) {
-            Box(
-                modifier = sizingModifier
-                    .clip(circleShape)
-                    .background(colors.container.copy(alpha = 0.94f))
-                    .clickable(
-                        enabled = itemActive,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onClick,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                content()
-            }
-        } else {
-            GlasmioIconButton(
-                onClick = onClick,
-                enabled = itemActive,
-                backdrop = backdrop,
-                style = GlassSurfaceStyle.Navigation,
-                nativeNavigationFlex = true,
-                modifier = sizingModifier,
-                morphProgress = compactProgress,
-                morphCaptureWidth = NavigationBarSurfaceHeight,
-            ) {
-                content()
-            }
+        GlasmioIconButton(
+            onClick = onClick,
+            enabled = itemActive,
+            backdrop = backdrop,
+            style = GlassSurfaceStyle.Navigation,
+            nativeNavigationFlex = true,
+            modifier = sizingModifier,
+            morphProgress = compactProgress,
+            morphCaptureWidth = NavigationBarSurfaceHeight,
+        ) {
+            content()
         }
     }
 }

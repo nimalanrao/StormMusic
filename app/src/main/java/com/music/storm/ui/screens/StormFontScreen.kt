@@ -62,7 +62,9 @@ import com.music.storm.ui.theme.SFProDisplayLegacy
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
+import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val FILTER_LABELS = listOf("All", "Mono", "Pixel", "Sans")
 
@@ -85,6 +87,9 @@ fun StormFontScreen(
     val activeFontFamily by StormFontRepository.activeFontFamily.collectAsStateWithLifecycle()
     val downloadingIds by StormFontRepository.downloadingIds.collectAsStateWithLifecycle()
     val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
+    val letterSpacing by AppSettings.fontLetterSpacing.collectAsStateWithLifecycle()
+    val fontSizeScale by AppSettings.fontSizeScale.collectAsStateWithLifecycle()
+    val fontWeightOffset by AppSettings.fontWeightOffset.collectAsStateWithLifecycle()
 
     var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -147,7 +152,99 @@ fun StormFontScreen(
         FontLivePreviewCard(
             activeName = previewLabel,
             fontFamily = previewFamily,
+            letterSpacingSp = letterSpacing,
+            sizeScale = fontSizeScale,
+            weightOffset = fontWeightOffset,
         )
+
+        // Font Customization (Character Spacing, Size, Weight)
+        val surfaceBg = MaterialTheme.colorScheme.surfaceVariant
+        val sliderBackdrop = rememberCanvasBackdrop { drawRect(surfaceBg) }
+        val isCustomized = letterSpacing != 0f || fontSizeScale != 1f || fontWeightOffset != 0
+        SettingsGroup(
+            header = "Customize Font",
+            footer = "Adjust character spacing, text size, and weight across the app.",
+            topSpacing = 14.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ROW_INSET, vertical = 12.dp),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        text = "Letter Spacing",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (letterSpacing == 0f) "Default" else "%+.1f sp".format(letterSpacing),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                GlasmioSlider(
+                    value = letterSpacing,
+                    onValueChange = { AppSettings.setFontLetterSpacing((it * 10f).roundToInt() / 10f) },
+                    valueRange = -1.5f..3.0f,
+                    backdrop = sliderBackdrop,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            RowDivider()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ROW_INSET, vertical = 12.dp),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        text = "Text Size",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "${(fontSizeScale * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                GlasmioSlider(
+                    value = fontSizeScale,
+                    onValueChange = { AppSettings.setFontSizeScale((it * 20f).roundToInt() / 20f) },
+                    valueRange = 0.85f..1.20f,
+                    backdrop = sliderBackdrop,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            RowDivider()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ROW_INSET, vertical = 12.dp),
+            ) {
+                Text(
+                    text = "Font Weight",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(10.dp))
+                SegmentedControl(
+                    options = listOf("Light", "Normal", "Medium", "Bold"),
+                    selectedIndex = (fontWeightOffset + 1).coerceIn(0, 3),
+                    onSelect = { idx -> AppSettings.setFontWeightOffset(idx - 1) },
+                )
+            }
+            if (isCustomized) {
+                RowDivider()
+                DestructiveRow(
+                    label = "Reset Font Style",
+                    onClick = { AppSettings.resetFontCustomization() },
+                )
+            }
+        }
 
         Spacer(Modifier.height(14.dp))
 
@@ -290,7 +387,12 @@ fun StormFontScreen(
 private fun FontLivePreviewCard(
     activeName: String,
     fontFamily: FontFamily,
+    letterSpacingSp: Float = 0f,
+    sizeScale: Float = 1f,
+    weightOffset: Int = 0,
 ) {
+    val headingWeight = FontWeight((600 + weightOffset * 100).coerceIn(200, 900))
+    val bodyWeight = FontWeight((400 + weightOffset * 100).coerceIn(200, 900))
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -321,17 +423,19 @@ private fun FontLivePreviewCard(
         Text(
             text = "Storm Music — The quick brown fox 0123",
             fontFamily = fontFamily,
-            fontWeight = FontWeight.W600,
-            fontSize = 20.sp,
-            lineHeight = 26.sp,
+            fontWeight = headingWeight,
+            fontSize = (20f * sizeScale).sp,
+            lineHeight = (26f * sizeScale).sp,
+            letterSpacing = letterSpacingSp.sp,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = "ABCDEFGHIJKLMNOPQRSTUVWXYZ · 0123456789",
             fontFamily = fontFamily,
-            fontWeight = FontWeight.W400,
-            fontSize = 12.sp,
+            fontWeight = bodyWeight,
+            fontSize = (12f * sizeScale).sp,
+            letterSpacing = letterSpacingSp.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

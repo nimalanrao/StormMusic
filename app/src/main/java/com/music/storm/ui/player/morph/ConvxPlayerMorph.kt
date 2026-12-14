@@ -417,9 +417,19 @@ fun Modifier.recordPlayerLayer(
     layer: () -> GraphicsLayer?,
     drawInPlace: () -> Boolean,
     markReady: () -> Unit = {},
+    shouldRecord: () -> Boolean = { true },
 ): Modifier = drawWithContent {
     val target = layer()
     if (target == null) {
+        drawContent()
+        return@drawWithContent
+    }
+    val needsCapture = shouldRecord() ||
+        target.size.width != size.width.toInt() ||
+        target.size.height != size.height.toInt() ||
+        target.size.width <= 0 ||
+        target.size.height <= 0
+    if (!needsCapture && drawInPlace()) {
         drawContent()
         return@drawWithContent
     }

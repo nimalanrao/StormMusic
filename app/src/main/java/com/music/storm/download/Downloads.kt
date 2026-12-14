@@ -446,7 +446,8 @@ object Downloads {
             _active.update { it + (song.videoId to DownloadState.Queued) }
             DownloadSession.queued(song, from)
         }
-        val slots = Semaphore(AppSettings.sourceThreads.value.coerceIn(1, 3))
+        val effectiveThreads = if (SourceRegistry.isSereinActive()) 1 else AppSettings.sourceThreads.value.coerceIn(1, 3)
+        val slots = Semaphore(effectiveThreads)
         try {
             coroutineScope {
                 claimed.forEach { song ->
@@ -1681,6 +1682,10 @@ object Downloads {
      * [SourceResolver.forDownloadOfRow] — or null to match it elsewhere.
      */
     private suspend fun fromRow(track: Song, configId: String, trackId: String, quality: DownloadQuality): Kept? {
+        if (SourceRegistry.config(configId)?.isDownloadAndBypassBlacklisted == true) {
+            Log.d(TAG, "${track.videoId}: source is download-blacklisted; matching it elsewhere")
+            return null
+        }
         val stream = try {
             SourceResolver.forDownloadOfRow(
                 configId,
@@ -1721,6 +1726,12 @@ object Downloads {
      *    over the track's — marked inferred, as an addon's tier-derived 320 is.
      */
     private suspend fun keepable(stream: SourceStream, durationSec: Int?): Kept? {
+        if (SourceRegistry.isBlacklistedDomainUrl(stream.url) ||
+            stream.sourceConfigId?.let { SourceRegistry.config(it)?.isDownloadAndBypassBlacklisted } == true
+        ) {
+            Log.d(TAG, "${stream.format.summary}: source/domain is download-blacklisted; passing")
+            return null
+        }
         val probe = Downloader.probe(stream.url, stream.headers, stream.format.codec)
         if (probe == null) {
             Log.d(TAG, "${stream.format.summary}: not a file a download can keep; passing")
