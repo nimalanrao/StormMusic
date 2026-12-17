@@ -322,6 +322,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.webkit:webkit:1.14.0")
     // Glasmio continuous-corner & capsule shapes (non-transitive so Compose stays pinned at 1.10).
     implementation("io.github.kyant0:capsule:2.1.3") {
         isTransitive = false
@@ -407,6 +408,10 @@ dependencies {
     // ---- Discord Rich Presence: the gateway is a WebSocket, so Ktor needs the plugin ----
     implementation("io.ktor:ktor-client-websockets:3.5.2")
 
+    // ---- Storm Connect: the phone is the WebSocket server the desktop app dials ----
+    implementation("io.ktor:ktor-server-cio:3.5.2")
+    implementation("io.ktor:ktor-server-websockets:3.5.2")
+
     // ---- YouTube stream extraction: live-benchmarked client catalog + cipher tiers ----
     implementation("com.github.MetrolistGroup.innertubex:innertubex-android:v0.7.0")
 
@@ -441,13 +446,10 @@ dependencies {
     // ---- SMB file shares: pure-Java SMB2/3 client (listing + streaming) ----
     implementation("com.hierynomus:smbj:0.15.0")
 
-    // ---- Automix: on-device beat/downbeat model (Beat This!, MIT-licensed) ----
-    // onnxruntime-android 1.28.0 with libonnxruntime.so rebuilt from the same
-    // tag holding only the operators Automix's two models use: ~25 MB less per
-    // ABI than the published AAR, which carries every operator plus the WebGPU,
-    // NNAPI and XNNPACK providers. Its Java API and JNI library are the official
-    // ones. Rebuilt by native/onnxruntime/build.sh; rerun it when a model changes.
-    implementation(files("libs/onnxruntime-android-1.28.0-automix.aar"))
+    // ---- Automix & Karaoke ONNX Runtime (full operator set for Beat This!, SCNet, & BS-RoFormer) ----
+    // Official onnxruntime-android carries every ONNX opset operator so both the 4-stem SCNet
+    // model and the optional Mel-Band RoFormer voice-only ONNX model run natively on device.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
 
     // ---- Casting: Google Cast sender + the route discovery it sits on ----
     // The framework and the router only. media3-cast is left out on purpose:

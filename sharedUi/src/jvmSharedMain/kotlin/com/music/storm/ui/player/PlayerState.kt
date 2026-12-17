@@ -33,6 +33,7 @@ import com.music.storm.data.model.artworkAt
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import com.music.storm.ui.rememberIsForeground
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -228,6 +229,7 @@ internal fun rememberPlayerArtwork(remoteArt: String?): PlayerArtwork {
     val art = remember(artUrl) {
         PlayerArtwork(artUrl, context, last[0]?.lastCover).also { last[0] = it }
     }
+    val foreground = rememberIsForeground()
     LaunchedEffect(artUrl, art.failed) {
         // A track with no artwork at all fails immediately and would fail
         // identically three more times: there is no request to make, so there is
@@ -235,6 +237,11 @@ internal fun rememberPlayerArtwork(remoteArt: String?): PlayerArtwork {
         if (artUrl == null || !art.failed || art.attempt >= ART_RETRIES) return@LaunchedEffect
         delay(ART_RETRY_DELAY_MS)
         art.retry()
+    }
+    LaunchedEffect(foreground, artUrl) {
+        if (foreground && artUrl != null && !art.loaded) {
+            art.retry()
+        }
     }
     return art
 }

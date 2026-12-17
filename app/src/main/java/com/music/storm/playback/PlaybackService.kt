@@ -637,10 +637,12 @@ class PlaybackService : MediaLibraryService() {
             // would be a picker that had quietly broken the obvious behaviour.
             AudioRouting.forget()
             requestOutputReconfiguration()
+            resumeAfterBluetoothAudioConnects(addedDevices)
         }
         override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) {
             queueUndoRouteRevision++
             invalidateQueueUndo()
+            removedDevices.forEach { connectedBluetoothSinks.remove(it.id) }
             // A chosen output that has been unplugged is no longer a choice.
             // Left set, its id matches nothing — and ids are reused, so it
             // would eventually match whatever device the framework hands that
@@ -701,6 +703,79 @@ class PlaybackService : MediaLibraryService() {
      */
     private val loudnessA = LoudnessProcessor().apply { gainFor = ::loudnessGainFor }
     private val loudnessB = LoudnessProcessor().apply { gainFor = ::loudnessGainFor }
+    private val karaokeA = KaraokeProcessor()
+    private val karaokeB = KaraokeProcessor()
+    private val karaokeMasks by lazy { com.music.storm.playback.karaoke.KaraokeMasks(this) }
+    private var karaokeTrack: com.music.storm.playback.karaoke.TrackMasks? = null
+    private var karaokeSilentTicks = 0
+    private var karaokeSongId: String? = null
+    private val connectedBluetoothSinks = HashSet<Int>()
+
+    private fun isBluetoothAudioOutput(info: AudioDeviceInfo): Boolean =
+        info.isSink && AudioRouting.kindOf(info.type) == AudioRouting.Kind.BLUETOOTH
+
+    private fun resumeAfterBluetoothAudioConnects(added: Array<out AudioDeviceInfo>) {
+        val fresh = added.filter { isBluetoothAudioOutput(it) && connectedBluetoothSinks.add(it.id) }
+        if (fresh.isEmpty()) return
+        if (!AppSettings.autoPlayOnBluetoothConnection.value) return
+        val p = mediaSession?.player ?: return
+        if (p.currentMediaItem == null) return
+        if (!p.isPlaying && p.playbackState != Player.STATE_ENDED) p.play()
+    }
+
+    private fun activeKaraoke(): KaraokeProcessor =
+        if (activeFilter === transitionFilterA) karaokeA else karaokeB
+
+    private fun syncKaraoke() {
+        val exoPlayer = player ?: return
+        val on = AppSettings.karaokeEnabled.value
+        val active = activeKaraoke()
+        val spare = if (active === karaokeA) karaokeB else karaokeA
+        spare.enabled = false
+        spare.setSources(null, null)
+        active.enabled = on
+        if (!on) {
+            active.setSources(null, null)
+            karaokeTrack = null
+            karaokeSongId = null
+            karaokeMasks.stop()
+            return
+        }
+        val item = exoPlayer.currentMediaItem
+        if (karaokeSongId == null) karaokeSongId = item?.mediaId
+        active.levels = AppSettings.karaokeMix.value.stemLevels()
+        val (current, upcoming) = karaokeMasks.follow(item?.karaokeItem(exoPlayer.duration), null)
+        karaokeTrack = current
+        active.setSources(current, upcoming)
+    }
+
+    private fun com.music.storm.ui.player.KaraokeMix.stemLevels(): FloatArray =
+        FloatArray(com.music.storm.playback.karaoke.StemSeparator.STEMS).also {
+            it[com.music.storm.playback.karaoke.StemSeparator.DRUMS] = drums
+            it[com.music.storm.playback.karaoke.StemSeparator.BASS] = bass
+            it[com.music.storm.playback.karaoke.StemSeparator.OTHER] = other
+            it[com.music.storm.playback.karaoke.StemSeparator.VOCALS] = vocals
+        }
+
+    private fun MediaItem.karaokeItem(durationMs: Long): com.music.storm.playback.karaoke.KaraokeMasks.Item? {
+        val uri = localConfiguration?.uri ?: return null
+        val seconds = durationMs.takeIf { it != C.TIME_UNSET && it > 0 }?.div(1000.0) ?: 0.0
+        return com.music.storm.playback.karaoke.KaraokeMasks.Item(mediaId, uri, seconds)
+    }
+
+    private fun publishKaraoke() {
+        val exoPlayer = player ?: return
+        val track = karaokeTrack
+        track?.playheadAt(exoPlayer.currentPosition / 1000.0)
+        karaokeSilentTicks = if (exoPlayer.isPlaying && !activeKaraoke().running) karaokeSilentTicks + 1 else 0
+        AppSettings.karaokeProgress.value = track?.progress ?: 0f
+        AppSettings.karaokeStatus.value = when {
+            track?.failed == true -> com.music.storm.ui.player.KaraokeStatus.Failed
+            karaokeSilentTicks > 2 -> com.music.storm.ui.player.KaraokeStatus.NotOnThisOutput
+            track?.ready == true && !karaokeMasks.awaitingModel -> com.music.storm.ui.player.KaraokeStatus.Singing
+            else -> com.music.storm.ui.player.KaraokeStatus.Preparing
+        }
+    }
     private var loudnessRetryJob: Job? = null
 
     /** The platform audio session currently advertised to system audio tools. */
@@ -1300,6 +1375,7 @@ class PlaybackService : MediaLibraryService() {
             // session is currently pointed at.
             val exoPlayer = player ?: return
             checkQueueUndoValidity()
+            syncKaraoke()
             // Whether or not it is playing: a held video buffers until this answers.
             convertVideosAround(exoPlayer)
             if (exoPlayer.isPlaying) prefetchAround(exoPlayer)
@@ -1499,6 +1575,44 @@ class PlaybackService : MediaLibraryService() {
                 setForegroundServiceTimeoutMs(
                     if (onWatch) WATCH_SESSION_FOREGROUND_MS else DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS,
                 )
+            }
+        }
+        // Karaoke stem mix levels update the live processor directly without restarting separation.
+        scope.launch {
+            AppSettings.karaokeMix.collect { mix ->
+                if (AppSettings.karaokeEnabled.value) {
+                    activeKaraoke().levels = mix.stemLevels()
+                }
+            }
+        }
+        // Karaoke on/off, engine mode, and device support gate.
+        scope.launch {
+            var lastEngineMode = AppSettings.karaokeEngineMode.value
+            combine(
+                AppSettings.karaokeEnabled,
+                AppSettings.karaokeEngineMode,
+            ) { enabled, engineMode -> enabled to engineMode }.collectLatest { (enabled, engineMode) ->
+                if (engineMode != lastEngineMode) {
+                    lastEngineMode = engineMode
+                    karaokeMasks.resetTracks()
+                }
+                syncKaraoke()
+                if (!enabled) {
+                    AppSettings.karaokeProgress.value = 0f
+                    AppSettings.karaokeStatus.value = com.music.storm.ui.player.KaraokeStatus.Off
+                    return@collectLatest
+                }
+                while (AppSettings.karaokeEnabled.value) {
+                    publishKaraoke()
+                    delay(200L)
+                }
+                AppSettings.karaokeProgress.value = 0f
+                AppSettings.karaokeStatus.value = com.music.storm.ui.player.KaraokeStatus.Off
+            }
+        }
+        scope.launch {
+            com.music.storm.playback.karaoke.KaraokeDevice.unsupported.collect { unsupported ->
+                if (unsupported) AppSettings.karaokeEnabled.value = false
             }
         }
         // Signing in or out adds or removes Like everywhere at once.
@@ -1941,6 +2055,7 @@ class PlaybackService : MediaLibraryService() {
             equalizerProcessorA,
             transitionFilterA,
             loudnessA,
+            karaokeA,
             ownsSession = true,
         )
         val sparePlayer = buildPlayer(
@@ -1948,6 +2063,7 @@ class PlaybackService : MediaLibraryService() {
             equalizerProcessorB,
             transitionFilterB,
             loudnessB,
+            karaokeB,
             ownsSession = false,
         )
         player = exoPlayer
@@ -2039,6 +2155,7 @@ class PlaybackService : MediaLibraryService() {
         val initialSessionPlayer = newSessionPlayer(exoPlayer, controller)
         val facade = StableSessionPlayer(initialSessionPlayer)
         sessionFacade = facade
+        StableSessionPlayer.running = facade
         mediaSession = MediaLibrarySession.Builder(
             this,
             facade,
@@ -2100,6 +2217,7 @@ class PlaybackService : MediaLibraryService() {
         } else {
             val replacement = StableSessionPlayer(next)
             sessionFacade = replacement
+            StableSessionPlayer.running = replacement
             mediaSession?.player = replacement
         }
     }
@@ -4228,9 +4346,10 @@ class PlaybackService : MediaLibraryService() {
         equalizer: EqualizerProcessor,
         filter: TransitionFilterProcessor,
         loudness: LoudnessProcessor,
+        karaoke: KaraokeProcessor,
         ownsSession: Boolean,
     ): ExoPlayer = ExoPlayer.Builder(this)
-        .setRenderersFactory(silenceSkippingRenderers(spatial, equalizer, filter, loudness))
+        .setRenderersFactory(silenceSkippingRenderers(spatial, equalizer, filter, loudness, karaoke))
         .setMediaSourceFactory(requireNotNull(mediaSourceFactory))
         .setLoadControl(farBufferingLoadControl())
         .setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ ownsSession)
@@ -4430,6 +4549,10 @@ class PlaybackService : MediaLibraryService() {
             saveBoundedContextSnapshot(exoPlayer)
         }
         currentAudioInputFormat = null
+        if (AppSettings.karaokeEnabled.value && karaokeSongId != null && mediaItem?.mediaId != karaokeSongId) {
+            AppSettings.karaokeEnabled.value = false
+        }
+        syncKaraoke()
         NerdStats.onTrackTransition(mediaItem?.mediaId)
         // A rendition discarded and fetched again comes back under the same
         // URI, so a size measured for the last track isn't kept past it.
@@ -7768,6 +7891,7 @@ class PlaybackService : MediaLibraryService() {
         equalizer: EqualizerProcessor,
         transition: TransitionFilterProcessor,
         loudness: LoudnessProcessor,
+        karaoke: KaraokeProcessor,
     ) = object : FfmpegFallbackRenderersFactory(this) {
         init {
             // Do not force PCM_FLOAT onto an OEM speaker mixer merely because
@@ -7858,7 +7982,7 @@ class PlaybackService : MediaLibraryService() {
             // them for the same reason: it belongs to the listener and
             // the whole session, while the transition filter belongs to
             // one handoff and has to have the last word on it.
-            val dspChain = DspChain(spatial, equalizer, transition, loudness)
+            val dspChain = DspChain(spatial, equalizer, transition, loudness, karaoke)
             val precision = PrecisionAudioSink(
                 delegate = defaultSink,
                 dspChain = dspChain,
@@ -8114,6 +8238,7 @@ class PlaybackService : MediaLibraryService() {
             equalizerProcessorA,
             transitionFilterA,
             loudnessA,
+            karaokeA,
             ownsSession = true,
         )
         val newSpare = buildPlayer(
@@ -8121,6 +8246,7 @@ class PlaybackService : MediaLibraryService() {
             equalizerProcessorB,
             transitionFilterB,
             loudnessB,
+            karaokeB,
             ownsSession = false,
         )
         player = newActive
@@ -8139,6 +8265,7 @@ class PlaybackService : MediaLibraryService() {
             // listening, so the ordinary setup path in [onTrackBecameCurrent]
             // never runs for the track the rebuild resumes on.
             setupLoudness(items.getOrNull(index.coerceIn(items.indices))?.mediaId)
+            syncKaraoke()
         }
         newActive.addListener(playbackListener)
         newActive.addAnalyticsListener(formatListener)
@@ -8827,6 +8954,7 @@ class PlaybackService : MediaLibraryService() {
 
 
     override fun onDestroy() {
+        if (StableSessionPlayer.running === sessionFacade) StableSessionPlayer.running = null
         crossfade?.cancelAutoMixVisual()
         invalidateQueueUndo()
         queueUndoRestoreBatch = null

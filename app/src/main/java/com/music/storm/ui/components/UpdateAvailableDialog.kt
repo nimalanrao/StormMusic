@@ -423,7 +423,19 @@ internal fun AlertAction(
     onClick: () -> Unit,
     enabled: Boolean = true,
     destructive: Boolean = false,
+    holdToConfirm: Boolean = destructive || isDestructiveOrResetLabel(label),
 ) {
+    if (holdToConfirm) {
+        HoldToConfirmRow(
+            label = label,
+            onConfirmed = onClick,
+            enabled = enabled,
+            tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            centered = true,
+            minHeight = ACTION_HEIGHT,
+        )
+        return
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     Box(

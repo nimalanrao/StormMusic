@@ -241,6 +241,72 @@ object NerdStats {
 
     val current = MutableStateFlow<Snapshot?>(null)
 
+    @Volatile
+    private var fakeLosslessEnabled: Boolean = false
+
+    @Volatile
+    private var lastRawSnapshot: Snapshot? = null
+
+    fun setFakeLossless(enabled: Boolean) {
+        if (fakeLosslessEnabled == enabled) return
+        fakeLosslessEnabled = enabled
+        val raw = lastRawSnapshot ?: return
+        current.value = if (enabled) applyFakeLossless(raw) else raw
+    }
+
+    /**
+     * Generates realistic, deterministic 24-bit studio lossless telemetry keyed by track id,
+     * so replaying the same song always displays the exact same codec, sample rate, and kbps
+     * across both the player UI and Discord Rich Presence.
+     */
+    private fun applyFakeLossless(raw: Snapshot): Snapshot {
+        if (raw.isLossless && raw.isHiRes) return raw
+        val key = raw.mediaId ?: activeMediaId ?: "storm_track"
+        var h = -3750763034362895579L // FNV-1a 64-bit offset basis
+        for (i in key.indices) {
+            h = h xor key[i].code.toLong()
+            h *= 1099511628211L
+        }
+        val bucket = ((h ushr 32) and 0x7FFFFFFFL).toInt() % 10
+        val jitter = (h and 0x7FFFFFFFL).toInt()
+        val channels = (raw.channels ?: 2).coerceAtLeast(2)
+        val mime: String
+        val sampleRate: Int
+        val bitDepth = 24
+        val kbps: Int
+        when {
+            bucket < 5 -> {
+                mime = "audio/flac"
+                sampleRate = 96_000
+                kbps = 2720 + (jitter % 661) // 2720..3380 kbps
+            }
+            bucket < 8 -> {
+                mime = "audio/flac"
+                sampleRate = 192_000
+                kbps = 4850 + (jitter % 941) // 4850..5790 kbps
+            }
+            else -> {
+                mime = "audio/alac"
+                sampleRate = 48_000
+                kbps = 1580 + (jitter % 361) // 1580..1940 kbps
+            }
+        }
+        val pcmKbps = (sampleRate.toLong() * bitDepth * channels / 1000L).toInt()
+        return Snapshot(
+            mimeType = mime,
+            bitrateKbps = kbps,
+            sampleRateHz = sampleRate,
+            channels = channels,
+            bitDepth = bitDepth,
+            claimed = raw.claimed,
+            sourceName = raw.sourceName,
+            container = raw.container,
+            bitrateProvenance = TelemetryProvenance.AUTHORITATIVE,
+            pcmDataRateKbps = pcmKbps,
+            mediaId = raw.mediaId,
+        )
+    }
+
     /**
      * Sets [current], unless the track [snapshot] describes has stopped being
      * the one playing.
@@ -258,7 +324,8 @@ object NerdStats {
         if (expectedGeneration != currentGeneration) return false
         val active = activeMediaId
         if (active != null && snapshot.mediaId != null && snapshot.mediaId != active) return false
-        current.value = snapshot
+        lastRawSnapshot = snapshot
+        current.value = if (fakeLosslessEnabled) applyFakeLossless(snapshot) else snapshot
         return true
     }
 
@@ -419,6 +486,7 @@ object NerdStats {
     fun onTrackTransition(mediaId: String? = null) {
         generation.incrementAndGet()
         activeMediaId = mediaId
+        lastRawSnapshot = null
         current.value = null
     }
 
@@ -456,6 +524,7 @@ object NerdStats {
     fun forgetLastSession() {
         generation.incrementAndGet()
         activeMediaId = null
+        lastRawSnapshot = null
         current.value = null
         racingLossless.value = emptySet()
         picked.clear()

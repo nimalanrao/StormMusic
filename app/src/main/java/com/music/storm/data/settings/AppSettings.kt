@@ -14,11 +14,21 @@ import com.music.storm.data.scrobbling.ScrobbleRetry
 import com.music.storm.data.canvas.SpotifyToken
 import com.music.storm.data.innertube.StreamResolver
 import com.music.storm.data.lyrics.LyricsSource
+import com.music.storm.data.model.HomeLayout
+import com.music.storm.data.proxy.ProxyConfig
+import com.music.storm.data.proxy.ProxyProtocol
+import com.music.storm.data.proxy.ProxyRouter
 import com.music.storm.data.sources.SourceKind
 import com.music.storm.playback.AutoMixVisualFeed
 import com.music.storm.playback.EqLayout
 import com.music.storm.playback.EqualizerPreset
+import com.music.storm.ui.haptics.HapticsSettings
 import com.music.storm.ui.player.AutoMixArtworkPreferences
+import com.music.storm.ui.player.KaraokeMix
+import com.music.storm.ui.player.KaraokeStatus
+import com.music.storm.ui.player.KaraokeStem
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import io.github.neoruaa.glasmio.core.DefaultGlassBlurStrength
 import io.github.neoruaa.glasmio.core.DefaultGlassChromaticAberration
 import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
@@ -323,6 +333,7 @@ object AppSettings {
      * See [com.music.storm.playback.smart.TransitionPlanner].
      */
     val smartFadeEnabled = MutableStateFlow(false)
+    val automixCooling = MutableStateFlow(false)
     private val _autoMixArtwork = MutableStateFlow(AutoMixArtworkPreferences())
     val autoMixArtwork = _autoMixArtwork.asStateFlow()
     val sleepTimerFadeOut = MutableStateFlow(true)
@@ -567,7 +578,7 @@ object AppSettings {
     val hideVolumeBar = MutableStateFlow(false)
 
     /** Hides the device status bar (clock, battery, notifications) while the main player is open. */
-    val hideStatusBarInPlayer = MutableStateFlow(false)
+    val hideStatusBarInPlayer = MutableStateFlow(true)
 
     /** Hides the "Playing from" / "Played by" caption at the top of the main player. */
     val hideSongStatus = MutableStateFlow(false)
@@ -663,7 +674,7 @@ object AppSettings {
 
     // 1:1 Convx Liquid Glass engine customization settings
     val convxGlassVibrancy = MutableStateFlow(2.0f)
-    val convxGlassBlurRadius = MutableStateFlow(3f)
+    val convxGlassBlurRadius = MutableStateFlow(5.5f)
     val convxMenuBackdropResolution = MutableStateFlow(1.0f)
     val convxGlassLensHeight = MutableStateFlow(0.60f)
     val convxGlassLensAmount = MutableStateFlow(0.69f)
@@ -682,15 +693,17 @@ object AppSettings {
     val convxGlassNavBarEnabled = MutableStateFlow(true)
     val convxGlassSidePanelEnabled = MutableStateFlow(true)
     val convxGlassSidePanelVibrancy = MutableStateFlow(1.2f)
-    val convxGlassSidePanelBlurRadius = MutableStateFlow(2f)
+    val convxGlassSidePanelBlurRadius = MutableStateFlow(4f)
     val convxGlassSidePanelLensHeight = MutableStateFlow(0.4f)
     val convxGlassSidePanelLensAmount = MutableStateFlow(0.6f)
     val convxGlassSidePanelColor = MutableStateFlow(0)
     val convxGlassSidePanelSurfaceOpacity = MutableStateFlow(0.75f)
     val convxGlassSidePanelTextColor = MutableStateFlow(0)
     val topBarBlurStyle = MutableStateFlow(TopBarBlurStyle.HAZE_PROGRESSIVE)
-    /** How far down the top progressive blur bleeds (0.15f..1.5f, default 0.45f). */
+    /** How strong the top progressive blur radius is (0.15f..1.5f, default 0.45f). */
     val progressiveBlurDepth = MutableStateFlow(0.45f)
+    /** How far down the top progressive blur extends vertically (0.5f..3.0f, default 1.0f). */
+    val progressiveBlurLength = MutableStateFlow(1.0f)
 
     /** Master toggle for custom per-format audio decoder priority list under Playback. */
     /** Custom per-format audio decoder priority (enabled by default; includes Rust Symphonia codecs). */
@@ -823,13 +836,113 @@ object AppSettings {
      * where a mesh is drawn once per track and then composited).
      */
     val playerTheme = MutableStateFlow(PlayerTheme.DEFAULT)
-    val classicPodColor = MutableStateFlow("SILVER")
-    val classicPodClickSound = MutableStateFlow(true)
-    val classicPodHaptics = MutableStateFlow("LIGHT")
     val posterVisualizer = MutableStateFlow(true)
     val posterVisualizerScale = MutableStateFlow(1.0f)
     val posterBackground = MutableStateFlow(PosterBackgroundStyle.COVER_GRADIENT)
     val posterSeekArc = MutableStateFlow(true)
+
+    // ── BitChord v1.11 features ─────────────────────────────────────────────
+
+    private val homeLayoutJson = Json { ignoreUnknownKeys = true }
+
+    /** Global haptic feedback switch. */
+    val hapticFeedbackEnabled = MutableStateFlow(true)
+
+    /** Karaoke is on for the current session only; starts off at launch. */
+    val karaokeEnabled = MutableStateFlow(false)
+
+    /** Karaoke feature opt-in from Playback settings. */
+    val karaokeFeature = MutableStateFlow(false)
+
+    /** Developer Options bypass that allows Karaoke on every device regardless of hardware/speed checks. */
+    val bypassKaraokeDeviceSupport = MutableStateFlow(false)
+
+    /** Karaoke's four stem levels (vocals, drums, bass, other). */
+    val karaokeMix = MutableStateFlow(KaraokeMix())
+
+    /** Live Karaoke status reported by PlaybackService for the player UI. */
+    val karaokeStatus = MutableStateFlow(KaraokeStatus.Off)
+
+    /** Live Karaoke separation progress (0f..1f) for the currently playing song. */
+    val karaokeProgress = MutableStateFlow(0f)
+
+    /** Enable multi-threaded ONNX inference for Karaoke stem separation. */
+    val karaokeMultiThreadEnabled = MutableStateFlow(true)
+
+    /** Number of ONNX intra-op CPU threads for Karaoke (1..8). */
+    val karaokeThreads = MutableStateFlow(2)
+
+    /** Karaoke worker thread CPU priority: 0 = Background (no UI lag), 1 = Balanced, 2 = Fast. */
+    val karaokeCpuPriority = MutableStateFlow(0)
+
+    /** Number of ~7.3s windows to separate ahead of the playhead (1..4). */
+    val karaokeAheadWindows = MutableStateFlow(2)
+
+    /** Low-memory mode for Karaoke ONNX runtime (disables CPU arena allocator). */
+    val karaokeLowMemoryMode = MutableStateFlow(true)
+
+    /** Karaoke engine mode: 0 = Storm (4-stem SCNet), 1 = ONNX (BS-RoFormer voice-only). */
+    val karaokeEngineMode = MutableStateFlow(0)
+
+    /** Fake Lossless ("Lossless LARP"): displays realistic, persistent 24-bit studio hi-res metadata per song. */
+    val fakeLosslessEnabled = MutableStateFlow(false)
+
+    /** Player Styles Edit mode customizations (persisted and applied to Now Playing). */
+    val playerPlayButtonScale = MutableStateFlow(1.0f)
+    val playerSkipButtonScale = MutableStateFlow(1.0f)
+    val playerSeekBarThicknessDp = MutableStateFlow(7.0f)
+    val playerVolumeBarThicknessDp = MutableStateFlow(6.0f)
+    val playerLayoutCustomization = MutableStateFlow(com.music.storm.ui.player.PlayerLayoutCustomization.Default)
+
+    /** Auto-resume playback when a Bluetooth audio output connects. */
+    val autoPlayOnBluetoothConnection = MutableStateFlow(false)
+
+    /** Keep the screen awake while Now Playing is open. */
+    val keepScreenOn = MutableStateFlow(false)
+
+    /** Hide the drag handle dash at the top of the main player. */
+    val hidePlayerHandle = MutableStateFlow(false)
+
+    /** Show YouTube's Listen again as a Speed dial grid at the top of Home. */
+    val homeSpeedDial = MutableStateFlow(false)
+
+    /** Hide category filter chips on Home. */
+    val hideHomeChips = MutableStateFlow(false)
+
+    /** User-customized Home section visibility and order. */
+    val homeLayout = MutableStateFlow(HomeLayout.Default)
+
+    /** Show a still photo instead of looping artist videos on artist pages and Home top picks. */
+    val disableArtistVideo = MutableStateFlow(false)
+
+    /** Display 4:3 portrait cover art in the main player when available. */
+    val portraitCoverArt = MutableStateFlow(false)
+
+    /** App-wide proxy configuration handed to [ProxyRouter]. */
+    val proxyEnabled = MutableStateFlow(false)
+    val proxyProtocol = MutableStateFlow(ProxyProtocol.HTTP)
+    val proxyHost = MutableStateFlow("")
+    val proxyPort = MutableStateFlow(0)
+    val proxyUsername = MutableStateFlow("")
+    val proxyPassword = MutableStateFlow("")
+
+    /** Resonance scrobbling settings. */
+    val resonanceEnabled = MutableStateFlow(false)
+    val resonanceServer = MutableStateFlow("")
+    val resonanceUsername = MutableStateFlow("")
+    val resonanceApiKey = MutableStateFlow("")
+    val resonancePrimaryArtistOnly = MutableStateFlow(false)
+    val resonanceThresholdPercent = MutableStateFlow(50)
+
+    val proxyConfig: ProxyConfig
+        get() = ProxyConfig(
+            enabled = proxyEnabled.value,
+            protocol = proxyProtocol.value,
+            host = proxyHost.value,
+            port = proxyPort.value,
+            username = proxyUsername.value,
+            password = proxyPassword.value,
+        )
 
     /** Restores the expanded player to the surface the listener left open. */
     val lastPlayerScreen = MutableStateFlow(LastPlayerScreen.MAIN)
@@ -1297,7 +1410,7 @@ object AppSettings {
         )
         stopOnTaskRemoved.value = prefs.getBoolean(KEY_STOP_ON_TASK_REMOVED, true)
         hideVolumeBar.value = prefs.getBoolean(KEY_HIDE_VOLUME_BAR, false)
-        hideStatusBarInPlayer.value = prefs.getBoolean(KEY_HIDE_STATUS_BAR_IN_PLAYER, false)
+        hideStatusBarInPlayer.value = prefs.getBoolean(KEY_HIDE_STATUS_BAR_IN_PLAYER, true)
         hideSongStatus.value = prefs.getBoolean(KEY_HIDE_SONG_STATUS, false)
         hideLyricsPreview.value = prefs.getBoolean(KEY_HIDE_LYRICS_PREVIEW, false)
         lyricsCardLogo.value = prefs.getBoolean(KEY_LYRICS_CARD_LOGO, true)
@@ -1371,6 +1484,7 @@ object AppSettings {
             TopBarBlurStyle.valueOf(prefs.getString(KEY_TOP_BAR_BLUR_STYLE, TopBarBlurStyle.HAZE_PROGRESSIVE.name) ?: TopBarBlurStyle.HAZE_PROGRESSIVE.name)
         }.getOrDefault(TopBarBlurStyle.HAZE_PROGRESSIVE)
         progressiveBlurDepth.value = prefs.getFloat(KEY_PROGRESSIVE_BLUR_DEPTH, 0.45f).coerceIn(0.15f, 1.5f)
+        progressiveBlurLength.value = prefs.getFloat(KEY_PROGRESSIVE_BLUR_LENGTH, 1.0f).coerceIn(0.5f, 3.0f)
         customAudioDecodersEnabled.value = prefs.getBoolean(KEY_CUSTOM_AUDIO_DECODERS_ENABLED, true)
         sourceThreads.value = prefs.getInt(KEY_SOURCE_THREADS, 2).coerceIn(1, 3)
         showFpsCounter.value = prefs.getBoolean(KEY_SHOW_FPS_COUNTER, false)
@@ -1413,15 +1527,62 @@ object AppSettings {
         playerTheme.value = runCatching {
             PlayerTheme.valueOf(prefs.getString(KEY_PLAYER_THEME, null).orEmpty())
         }.getOrDefault(PlayerTheme.DEFAULT)
-        classicPodColor.value = prefs.getString(KEY_CLASSIC_POD_COLOR, "SILVER") ?: "SILVER"
-        classicPodClickSound.value = prefs.getBoolean(KEY_CLASSIC_POD_CLICK_SOUND, true)
-        classicPodHaptics.value = prefs.getString(KEY_CLASSIC_POD_HAPTICS, "LIGHT") ?: "LIGHT"
         posterVisualizer.value = prefs.getBoolean(KEY_POSTER_VISUALIZER, true)
         posterVisualizerScale.value = prefs.getFloat(KEY_POSTER_VISUALIZER_SCALE, 1.0f).coerceIn(0.4f, 1.8f)
         posterBackground.value = runCatching {
             PosterBackgroundStyle.valueOf(prefs.getString(KEY_POSTER_BACKGROUND, null).orEmpty())
         }.getOrDefault(PosterBackgroundStyle.COVER_GRADIENT)
         posterSeekArc.value = prefs.getBoolean(KEY_POSTER_SEEK_ARC, true)
+        hapticFeedbackEnabled.value = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true)
+        HapticsSettings.enabled = hapticFeedbackEnabled.value
+        karaokeFeature.value = prefs.getBoolean(KEY_KARAOKE_FEATURE, false)
+        bypassKaraokeDeviceSupport.value = prefs.getBoolean(KEY_BYPASS_KARAOKE_DEVICE_SUPPORT, false)
+        karaokeMix.value = KaraokeMix(
+            vocals = prefs.getFloat(KEY_KARAOKE_LEVEL, KaraokeMix().vocals).coerceIn(0f, 1f),
+            drums = prefs.getFloat(KEY_KARAOKE_DRUMS, KaraokeMix().drums).coerceIn(0f, 1f),
+            bass = prefs.getFloat(KEY_KARAOKE_BASS, KaraokeMix().bass).coerceIn(0f, 1f),
+            other = prefs.getFloat(KEY_KARAOKE_OTHER, KaraokeMix().other).coerceIn(0f, 1f),
+        )
+        karaokeMultiThreadEnabled.value = prefs.getBoolean(KEY_KARAOKE_MULTI_THREAD, true)
+        karaokeThreads.value = prefs.getInt(KEY_KARAOKE_THREADS, 2).coerceIn(1, 8)
+        karaokeCpuPriority.value = prefs.getInt(KEY_KARAOKE_CPU_PRIORITY, 0).coerceIn(0, 2)
+        karaokeAheadWindows.value = prefs.getInt(KEY_KARAOKE_AHEAD_WINDOWS, 2).coerceIn(1, 4)
+        karaokeLowMemoryMode.value = prefs.getBoolean(KEY_KARAOKE_LOW_MEMORY, true)
+        karaokeEngineMode.value = prefs.getInt(KEY_KARAOKE_ENGINE_MODE, 0).coerceIn(0, 1)
+        fakeLosslessEnabled.value = prefs.getBoolean(KEY_FAKE_LOSSLESS_ENABLED, false)
+        com.music.storm.data.NerdStats.setFakeLossless(fakeLosslessEnabled.value)
+        playerPlayButtonScale.value = prefs.getFloat(KEY_PLAYER_PLAY_BUTTON_SCALE, 1.0f).coerceIn(0.7f, 1.4f)
+        playerSkipButtonScale.value = prefs.getFloat(KEY_PLAYER_SKIP_BUTTON_SCALE, 1.0f).coerceIn(0.7f, 1.4f)
+        playerSeekBarThicknessDp.value = prefs.getFloat(KEY_PLAYER_SEEK_BAR_THICKNESS_DP, 7.0f).coerceIn(3.5f, 14.0f)
+        playerVolumeBarThicknessDp.value = prefs.getFloat(KEY_PLAYER_VOLUME_BAR_THICKNESS_DP, 6.0f).coerceIn(3.5f, 14.0f)
+        playerLayoutCustomization.value = com.music.storm.ui.player.PlayerLayoutCustomization.decode(
+            prefs.getString(KEY_PLAYER_LAYOUT_CUSTOMIZATION, null),
+        )
+        autoPlayOnBluetoothConnection.value = prefs.getBoolean(KEY_AUTO_PLAY_ON_BLUETOOTH_CONNECTION, false)
+        keepScreenOn.value = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
+        hidePlayerHandle.value = prefs.getBoolean(KEY_HIDE_PLAYER_HANDLE, false)
+        homeSpeedDial.value = prefs.getBoolean(KEY_HOME_SPEED_DIAL, false)
+        hideHomeChips.value = prefs.getBoolean(KEY_HIDE_HOME_CHIPS, false)
+        homeLayout.value = prefs.getString(KEY_HOME_LAYOUT, null)
+            ?.let { raw -> runCatching { homeLayoutJson.decodeFromString<HomeLayout>(raw) }.getOrNull() }
+            ?: HomeLayout.Default
+        disableArtistVideo.value = prefs.getBoolean(KEY_DISABLE_ARTIST_VIDEO, false)
+        portraitCoverArt.value = prefs.getBoolean(KEY_PORTRAIT_COVER_ART, false)
+        proxyEnabled.value = prefs.getBoolean(KEY_PROXY_ENABLED, false)
+        proxyProtocol.value = runCatching {
+            ProxyProtocol.valueOf(prefs.getString(KEY_PROXY_PROTOCOL, null).orEmpty())
+        }.getOrDefault(ProxyProtocol.HTTP)
+        proxyHost.value = prefs.getString(KEY_PROXY_HOST, "").orEmpty()
+        proxyPort.value = prefs.getInt(KEY_PROXY_PORT, 0)
+        proxyUsername.value = prefs.getString(KEY_PROXY_USERNAME, "").orEmpty()
+        proxyPassword.value = secret(KEY_PROXY_PASSWORD)
+        ProxyRouter.setGlobal(proxyConfig)
+        resonanceEnabled.value = prefs.getBoolean(KEY_RESONANCE_ENABLED, false)
+        resonanceServer.value = prefs.getString(KEY_RESONANCE_SERVER, "").orEmpty()
+        resonanceUsername.value = prefs.getString(KEY_RESONANCE_USERNAME, "").orEmpty()
+        resonanceApiKey.value = secret(KEY_RESONANCE_API_KEY)
+        resonancePrimaryArtistOnly.value = prefs.getBoolean(KEY_RESONANCE_PRIMARY_ARTIST_ONLY, false)
+        resonanceThresholdPercent.value = prefs.getInt(KEY_RESONANCE_THRESHOLD_PERCENT, 50).coerceIn(10, 95)
         lastPlayerScreen.value = runCatching {
             LastPlayerScreen.valueOf(
                 prefs.getString(KEY_LAST_PLAYER_SCREEN, null) ?: LastPlayerScreen.MAIN.name,
@@ -2046,12 +2207,19 @@ object AppSettings {
         setConvxGlassSidePanelTextColor(0)
         setTopBarBlurStyle(TopBarBlurStyle.HAZE_PROGRESSIVE)
         setProgressiveBlurDepth(0.45f)
+        setProgressiveBlurLength(1.0f)
     }
 
     fun setProgressiveBlurDepth(value: Float) {
         val c = value.coerceIn(0.15f, 1.5f)
         progressiveBlurDepth.value = c
         prefs.edit().putFloat(KEY_PROGRESSIVE_BLUR_DEPTH, c).apply()
+    }
+
+    fun setProgressiveBlurLength(value: Float) {
+        val c = value.coerceIn(0.5f, 3.0f)
+        progressiveBlurLength.value = c
+        prefs.edit().putFloat(KEY_PROGRESSIVE_BLUR_LENGTH, c).apply()
     }
 
     fun setCustomAudioDecodersEnabled(value: Boolean) {
@@ -2440,21 +2608,6 @@ object AppSettings {
         prefs.edit().putString(KEY_PLAYER_THEME, value.name).apply()
     }
 
-    fun setClassicPodColor(value: String) {
-        classicPodColor.value = value
-        prefs.edit().putString(KEY_CLASSIC_POD_COLOR, value).apply()
-    }
-
-    fun setClassicPodClickSound(value: Boolean) {
-        classicPodClickSound.value = value
-        prefs.edit().putBoolean(KEY_CLASSIC_POD_CLICK_SOUND, value).apply()
-    }
-
-    fun setClassicPodHaptics(value: String) {
-        classicPodHaptics.value = value
-        prefs.edit().putString(KEY_CLASSIC_POD_HAPTICS, value).apply()
-    }
-
     fun setPosterVisualizer(value: Boolean) {
         posterVisualizer.value = value
         prefs.edit().putBoolean(KEY_POSTER_VISUALIZER, value).apply()
@@ -2474,6 +2627,294 @@ object AppSettings {
     fun setPosterSeekArc(value: Boolean) {
         posterSeekArc.value = value
         prefs.edit().putBoolean(KEY_POSTER_SEEK_ARC, value).apply()
+    }
+
+    fun setHapticFeedbackEnabled(value: Boolean) {
+        hapticFeedbackEnabled.value = value
+        HapticsSettings.enabled = value
+        prefs.edit().putBoolean(KEY_HAPTIC_FEEDBACK, value).apply()
+    }
+
+    fun setKaraokeFeature(value: Boolean) {
+        karaokeFeature.value = value
+        if (!value) karaokeEnabled.value = false
+        prefs.edit().putBoolean(KEY_KARAOKE_FEATURE, value).apply()
+        if (value) com.music.storm.playback.smart.AutomixModels.downloadKaraoke()
+    }
+
+    fun setBypassKaraokeDeviceSupport(value: Boolean) {
+        bypassKaraokeDeviceSupport.value = value
+        prefs.edit().putBoolean(KEY_BYPASS_KARAOKE_DEVICE_SUPPORT, value).apply()
+        com.music.storm.playback.karaoke.KaraokeDevice.setBypass(value)
+    }
+
+    fun setKaraokeMultiThreadEnabled(value: Boolean) {
+        karaokeMultiThreadEnabled.value = value
+        prefs.edit().putBoolean(KEY_KARAOKE_MULTI_THREAD, value).apply()
+    }
+
+    fun setKaraokeThreads(value: Int) {
+        val clamped = value.coerceIn(1, 8)
+        karaokeThreads.value = clamped
+        prefs.edit().putInt(KEY_KARAOKE_THREADS, clamped).apply()
+    }
+
+    fun setKaraokeCpuPriority(value: Int) {
+        val clamped = value.coerceIn(0, 2)
+        karaokeCpuPriority.value = clamped
+        prefs.edit().putInt(KEY_KARAOKE_CPU_PRIORITY, clamped).apply()
+    }
+
+    fun setKaraokeAheadWindows(value: Int) {
+        val clamped = value.coerceIn(1, 4)
+        karaokeAheadWindows.value = clamped
+        prefs.edit().putInt(KEY_KARAOKE_AHEAD_WINDOWS, clamped).apply()
+    }
+
+    fun setKaraokeLowMemoryMode(value: Boolean) {
+        karaokeLowMemoryMode.value = value
+        prefs.edit().putBoolean(KEY_KARAOKE_LOW_MEMORY, value).apply()
+    }
+
+    fun setKaraokeEngineMode(value: Int) {
+        val clamped = value.coerceIn(0, 1)
+        karaokeEngineMode.value = clamped
+        prefs.edit().putInt(KEY_KARAOKE_ENGINE_MODE, clamped).apply()
+    }
+
+    fun setFakeLosslessEnabled(value: Boolean) {
+        fakeLosslessEnabled.value = value
+        com.music.storm.data.NerdStats.setFakeLossless(value)
+        prefs.edit().putBoolean(KEY_FAKE_LOSSLESS_ENABLED, value).apply()
+    }
+
+    fun setPlayerPlayButtonScale(value: Float) {
+        val clamped = value.coerceIn(0.7f, 1.4f)
+        playerPlayButtonScale.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_PLAY_BUTTON_SCALE, clamped).apply()
+    }
+
+    fun setPlayerSkipButtonScale(value: Float) {
+        val clamped = value.coerceIn(0.7f, 1.4f)
+        playerSkipButtonScale.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_SKIP_BUTTON_SCALE, clamped).apply()
+    }
+
+    fun setPlayerSeekBarThicknessDp(value: Float) {
+        val clamped = value.coerceIn(3.5f, 14.0f)
+        playerSeekBarThicknessDp.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_SEEK_BAR_THICKNESS_DP, clamped).apply()
+    }
+
+    fun setPlayerVolumeBarThicknessDp(value: Float) {
+        val clamped = value.coerceIn(3.5f, 14.0f)
+        playerVolumeBarThicknessDp.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_VOLUME_BAR_THICKNESS_DP, clamped).apply()
+    }
+
+    fun setPlayerBackdropBlurDp(value: Float) {
+        val clamped = value.coerceIn(0f, 100f)
+        val next = playerLayoutCustomization.value.copy(backdropBlurDp = clamped)
+        playerLayoutCustomization.value = next
+        prefs.edit().putString(KEY_PLAYER_LAYOUT_CUSTOMIZATION, next.encode()).apply()
+    }
+
+    fun setPlayerElementOffset(
+        element: com.music.storm.ui.player.PlayerEditableElement,
+        offsetX: Float,
+        offsetY: Float,
+    ) {
+        val cur = playerLayoutCustomization.value[element]
+        val next = playerLayoutCustomization.value.withElement(
+            element,
+            cur.copy(offsetX = offsetX, offsetY = offsetY),
+        )
+        playerLayoutCustomization.value = next
+        prefs.edit().putString(KEY_PLAYER_LAYOUT_CUSTOMIZATION, next.encode()).apply()
+    }
+
+    fun setPlayerElementScale(
+        element: com.music.storm.ui.player.PlayerEditableElement,
+        scale: Float,
+    ) {
+        val cur = playerLayoutCustomization.value[element]
+        val next = playerLayoutCustomization.value.withElement(element, cur.copy(scale = scale))
+        playerLayoutCustomization.value = next
+        prefs.edit().putString(KEY_PLAYER_LAYOUT_CUSTOMIZATION, next.encode()).apply()
+    }
+
+    fun resetPlayerElement(element: com.music.storm.ui.player.PlayerEditableElement) {
+        when (element) {
+            com.music.storm.ui.player.PlayerEditableElement.BACKDROP_BLUR ->
+                setPlayerBackdropBlurDp(com.music.storm.ui.player.PlayerLayoutCustomization.DEFAULT_BACKDROP_BLUR)
+            com.music.storm.ui.player.PlayerEditableElement.PLAY_BUTTON -> {
+                setPlayerPlayButtonScale(1.0f)
+                setPlayerElementOffset(element, 0f, 0f)
+            }
+            com.music.storm.ui.player.PlayerEditableElement.SKIP_BUTTONS -> {
+                setPlayerSkipButtonScale(1.0f)
+                setPlayerElementOffset(element, 0f, 0f)
+            }
+            com.music.storm.ui.player.PlayerEditableElement.SEEK_BAR -> {
+                setPlayerSeekBarThicknessDp(7.0f)
+                val next = playerLayoutCustomization.value.withElement(element, com.music.storm.ui.player.ElementTransform())
+                playerLayoutCustomization.value = next
+                prefs.edit().putString(KEY_PLAYER_LAYOUT_CUSTOMIZATION, next.encode()).apply()
+            }
+            com.music.storm.ui.player.PlayerEditableElement.VOLUME_BAR -> {
+                setPlayerVolumeBarThicknessDp(6.0f)
+                val next = playerLayoutCustomization.value.withElement(element, com.music.storm.ui.player.ElementTransform())
+                playerLayoutCustomization.value = next
+                prefs.edit().putString(KEY_PLAYER_LAYOUT_CUSTOMIZATION, next.encode()).apply()
+            }
+            else -> {
+                val next = playerLayoutCustomization.value.withElement(element, com.music.storm.ui.player.ElementTransform())
+                playerLayoutCustomization.value = next
+                prefs.edit().putString(KEY_PLAYER_LAYOUT_CUSTOMIZATION, next.encode()).apply()
+            }
+        }
+    }
+
+    fun resetPlayerControlCustomization() {
+        setPlayerPlayButtonScale(1.0f)
+        setPlayerSkipButtonScale(1.0f)
+        setPlayerSeekBarThicknessDp(7.0f)
+        setPlayerVolumeBarThicknessDp(6.0f)
+        setHidePlayerHandle(false)
+        playerLayoutCustomization.value = com.music.storm.ui.player.PlayerLayoutCustomization.Default
+        prefs.edit().remove(KEY_PLAYER_LAYOUT_CUSTOMIZATION).apply()
+    }
+
+    fun setKaraokeLevel(stem: KaraokeStem, value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        karaokeMix.value = karaokeMix.value.with(stem, clamped)
+        val key = when (stem) {
+            KaraokeStem.Vocals -> KEY_KARAOKE_LEVEL
+            KaraokeStem.Drums -> KEY_KARAOKE_DRUMS
+            KaraokeStem.Bass -> KEY_KARAOKE_BASS
+            KaraokeStem.Other -> KEY_KARAOKE_OTHER
+        }
+        prefs.edit().putFloat(key, clamped).apply()
+    }
+
+    fun setAutoPlayOnBluetoothConnection(value: Boolean) {
+        autoPlayOnBluetoothConnection.value = value
+        prefs.edit().putBoolean(KEY_AUTO_PLAY_ON_BLUETOOTH_CONNECTION, value).apply()
+    }
+
+    fun setKeepScreenOn(value: Boolean) {
+        keepScreenOn.value = value
+        prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
+    }
+
+    fun setHidePlayerHandle(value: Boolean) {
+        hidePlayerHandle.value = value
+        prefs.edit().putBoolean(KEY_HIDE_PLAYER_HANDLE, value).apply()
+    }
+
+    fun setHomeSpeedDial(value: Boolean) {
+        homeSpeedDial.value = value
+        prefs.edit().putBoolean(KEY_HOME_SPEED_DIAL, value).apply()
+    }
+
+    fun setHideHomeChips(value: Boolean) {
+        hideHomeChips.value = value
+        prefs.edit().putBoolean(KEY_HIDE_HOME_CHIPS, value).apply()
+    }
+
+    fun setHomeLayout(value: HomeLayout) {
+        homeLayout.value = value
+        prefs.edit().putString(KEY_HOME_LAYOUT, homeLayoutJson.encodeToString(value)).apply()
+    }
+
+    fun resetHomeLayout() {
+        homeLayout.value = HomeLayout.Default
+        prefs.edit().remove(KEY_HOME_LAYOUT).apply()
+    }
+
+    fun setDisableArtistVideo(value: Boolean) {
+        disableArtistVideo.value = value
+        prefs.edit().putBoolean(KEY_DISABLE_ARTIST_VIDEO, value).apply()
+    }
+
+    fun setPortraitCoverArt(value: Boolean) {
+        portraitCoverArt.value = value
+        prefs.edit().putBoolean(KEY_PORTRAIT_COVER_ART, value).apply()
+    }
+
+    fun setProxyConfig(config: ProxyConfig) {
+        val normalized = config.normalized()
+        proxyEnabled.value = normalized.enabled
+        proxyProtocol.value = normalized.protocol
+        proxyHost.value = normalized.host
+        proxyPort.value = normalized.port
+        proxyUsername.value = normalized.username
+        proxyPassword.value = normalized.password
+        prefs.edit()
+            .putBoolean(KEY_PROXY_ENABLED, normalized.enabled)
+            .putString(KEY_PROXY_PROTOCOL, normalized.protocol.name)
+            .putString(KEY_PROXY_HOST, normalized.host)
+            .putInt(KEY_PROXY_PORT, normalized.port)
+            .putString(KEY_PROXY_USERNAME, normalized.username)
+            .apply()
+        putSecret(KEY_PROXY_PASSWORD, normalized.password)
+        ProxyRouter.setGlobal(normalized)
+        com.music.storm.data.Http.evictConnections()
+    }
+
+    fun clearProxy() = setProxyConfig(ProxyConfig())
+
+    fun setResonanceEnabled(value: Boolean) {
+        resonanceEnabled.value = value
+        prefs.edit().putBoolean(KEY_RESONANCE_ENABLED, value).apply()
+    }
+
+    fun setResonanceCredentials(server: String, username: String, apiKey: String) {
+        setResonanceServer(server)
+        setResonanceUsername(username)
+        setResonanceApiKey(apiKey)
+    }
+
+    fun setResonanceServer(server: String) {
+        val cleanServer = server.trim().trimEnd('/')
+        resonanceServer.value = cleanServer
+        prefs.edit().putString(KEY_RESONANCE_SERVER, cleanServer).apply()
+    }
+
+    fun setResonanceUsername(username: String) {
+        val cleanUser = username.trim()
+        resonanceUsername.value = cleanUser
+        prefs.edit().putString(KEY_RESONANCE_USERNAME, cleanUser).apply()
+    }
+
+    fun setResonanceApiKey(apiKey: String) {
+        val cleanKey = apiKey.trim()
+        resonanceApiKey.value = cleanKey
+        putSecret(KEY_RESONANCE_API_KEY, cleanKey)
+    }
+
+    fun setResonancePrimaryArtistOnly(value: Boolean) {
+        resonancePrimaryArtistOnly.value = value
+        prefs.edit().putBoolean(KEY_RESONANCE_PRIMARY_ARTIST_ONLY, value).apply()
+    }
+
+    fun setResonanceThresholdPercent(value: Int) {
+        val c = value.coerceIn(10, 95)
+        resonanceThresholdPercent.value = c
+        prefs.edit().putInt(KEY_RESONANCE_THRESHOLD_PERCENT, c).apply()
+    }
+
+    fun clearResonance() {
+        resonanceEnabled.value = false
+        resonanceServer.value = ""
+        resonanceUsername.value = ""
+        resonanceApiKey.value = ""
+        prefs.edit()
+            .putBoolean(KEY_RESONANCE_ENABLED, false)
+            .remove(KEY_RESONANCE_SERVER)
+            .remove(KEY_RESONANCE_USERNAME)
+            .apply()
+        putSecret(KEY_RESONANCE_API_KEY, "")
     }
 
     fun setLastPlayerScreen(value: LastPlayerScreen) {
@@ -3225,6 +3666,7 @@ object AppSettings {
     private const val KEY_CONVX_GLASS_SIDE_PANEL_TEXT_COLOR = "convx_glass_side_panel_text_color"
     private const val KEY_TOP_BAR_BLUR_STYLE = "top_bar_blur_style"
     private const val KEY_PROGRESSIVE_BLUR_DEPTH = "progressive_blur_depth"
+    private const val KEY_PROGRESSIVE_BLUR_LENGTH = "progressive_blur_length"
     private const val KEY_CUSTOM_AUDIO_DECODERS_ENABLED = "custom_audio_decoders_enabled"
     private const val KEY_SOURCE_THREADS = "source_threads"
     private const val KEY_SHOW_FPS_COUNTER = "show_fps_counter"
@@ -3250,9 +3692,6 @@ object AppSettings {
     private const val KEY_FULL_BLEED_DETAIL_ARTWORK = "full_bleed_detail_artwork"
     private const val KEY_SHOW_TOTAL_DURATION = "show_total_duration"
     private const val KEY_PLAYER_THEME = "player_theme"
-    private const val KEY_CLASSIC_POD_COLOR = "classic_pod_color"
-    private const val KEY_CLASSIC_POD_CLICK_SOUND = "classic_pod_click_sound"
-    private const val KEY_CLASSIC_POD_HAPTICS = "classic_pod_haptics"
     private const val KEY_POSTER_VISUALIZER = "poster_visualizer"
     private const val KEY_POSTER_VISUALIZER_SCALE = "poster_visualizer_scale"
     private const val KEY_POSTER_BACKGROUND = "poster_background"
@@ -3315,6 +3754,46 @@ object AppSettings {
     private const val KEY_DISCORD_BUTTON_2_VISIBLE = "discord_button_2_visible"
     private const val KEY_DISCORD_INFO_DISMISSED = "discord_info_dismissed"
     private const val KEY_LAST_VERSION_CODE = "last_version_code"
+
+    private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback_enabled"
+    private const val KEY_KARAOKE_FEATURE = "karaoke_feature"
+    private const val KEY_BYPASS_KARAOKE_DEVICE_SUPPORT = "bypass_karaoke_device_support"
+    private const val KEY_KARAOKE_LEVEL = "karaoke_vocal_level"
+    private const val KEY_KARAOKE_DRUMS = "karaoke_drums_level"
+    private const val KEY_KARAOKE_BASS = "karaoke_bass_level"
+    private const val KEY_KARAOKE_OTHER = "karaoke_other_level"
+    private const val KEY_KARAOKE_MULTI_THREAD = "karaoke_multi_thread"
+    private const val KEY_KARAOKE_THREADS = "karaoke_threads"
+    private const val KEY_KARAOKE_CPU_PRIORITY = "karaoke_cpu_priority"
+    private const val KEY_KARAOKE_AHEAD_WINDOWS = "karaoke_ahead_windows"
+    private const val KEY_KARAOKE_LOW_MEMORY = "karaoke_low_memory"
+    private const val KEY_KARAOKE_ENGINE_MODE = "karaoke_engine_mode"
+    private const val KEY_FAKE_LOSSLESS_ENABLED = "fake_lossless_enabled"
+    private const val KEY_PLAYER_PLAY_BUTTON_SCALE = "player_play_button_scale"
+    private const val KEY_PLAYER_SKIP_BUTTON_SCALE = "player_skip_button_scale"
+    private const val KEY_PLAYER_SEEK_BAR_THICKNESS_DP = "player_seek_bar_thickness_dp"
+    private const val KEY_PLAYER_VOLUME_BAR_THICKNESS_DP = "player_volume_bar_thickness_dp"
+    private const val KEY_PLAYER_LAYOUT_CUSTOMIZATION = "player_layout_customization"
+    private const val KEY_AUTO_PLAY_ON_BLUETOOTH_CONNECTION = "auto_play_on_bluetooth_connection"
+    private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+    private const val KEY_HIDE_PLAYER_HANDLE = "hide_player_handle"
+    private const val KEY_HOME_SPEED_DIAL = "home_speed_dial"
+    private const val KEY_HIDE_HOME_CHIPS = "hide_home_chips"
+    private const val KEY_HOME_LAYOUT = "home_layout"
+    private const val KEY_DISABLE_ARTIST_VIDEO = "disable_artist_video"
+    private const val KEY_PORTRAIT_COVER_ART = "portrait_cover_art"
+    private const val KEY_PROXY_ENABLED = "proxy_enabled"
+    private const val KEY_PROXY_PROTOCOL = "proxy_protocol"
+    private const val KEY_PROXY_HOST = "proxy_host"
+    private const val KEY_PROXY_PORT = "proxy_port"
+    private const val KEY_PROXY_USERNAME = "proxy_username"
+    private const val KEY_PROXY_PASSWORD = "proxy_password"
+    private const val KEY_RESONANCE_ENABLED = "resonance_enabled"
+    private const val KEY_RESONANCE_SERVER = "resonance_server"
+    private const val KEY_RESONANCE_USERNAME = "resonance_username"
+    private const val KEY_RESONANCE_API_KEY = "resonance_api_key"
+    private const val KEY_RESONANCE_PRIMARY_ARTIST_ONLY = "resonance_primary_artist_only"
+    private const val KEY_RESONANCE_THRESHOLD_PERCENT = "resonance_threshold_percent"
 }
 
 

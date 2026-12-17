@@ -298,7 +298,7 @@ fun GlasmioSlider(
     backdrop: Backdrop = LocalGlassBackdrop.current,
     onValueChangeFinished: (() -> Unit)? = null,
 ) {
-    require(value.isFinite()) { "Slider value must be finite." }
+    val safeValue = if (value.isFinite()) value.coerceIn(valueRange) else valueRange.start
     require(valueRange.start.isFinite() && valueRange.endInclusive.isFinite() &&
         valueRange.start < valueRange.endInclusive &&
         (valueRange.endInclusive - valueRange.start).isFinite()) {
@@ -317,21 +317,21 @@ fun GlasmioSlider(
     }
     val trackBackdrop = rememberLayerBackdrop()
     val currentEnabled by rememberUpdatedState(enabled)
-    val currentValue by rememberUpdatedState(value.coerceIn(valueRange))
+    val currentValue by rememberUpdatedState(safeValue)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
     var dragValue by remember(valueRange, enabled) {
-        mutableFloatStateOf(value.coerceIn(valueRange))
+        mutableFloatStateOf(safeValue)
     }
     var dragging by remember(valueRange, enabled) { mutableStateOf(false) }
     val displayedValue = if (dragging) dragValue else currentValue
-    val targetFraction = (displayedValue - valueRange.start) / (valueRange.endInclusive - valueRange.start)
+    val targetFraction = ((displayedValue - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 460f),
         label = "glasmioSliderFraction",
     )
-    val displayedFraction = if (dragging) targetFraction else animatedFraction
+    val displayedFraction = (if (dragging) targetFraction else animatedFraction).coerceIn(0f, 1f)
     val updateValue by rememberUpdatedState<(Float) -> Unit> { next ->
         val target = next.coerceIn(valueRange)
         val previous = if (dragging) dragValue else currentValue
@@ -375,7 +375,7 @@ fun GlasmioSlider(
         val animation = remember(scope, valueRange, enabled) {
             DampedDragAnimation(
                 animationScope = scope,
-                initialValue = value.fastCoerceIn(valueRange.start, valueRange.endInclusive),
+                initialValue = safeValue,
                 valueRange = valueRange,
                 visibilityThreshold = (valueRange.endInclusive - valueRange.start) / 1000f,
                 initialScale = 1f,
@@ -399,7 +399,20 @@ fun GlasmioSlider(
             dragging = false
             animation.release()
         }
+        val isLifted by remember(animation) { derivedStateOf { animation.pressProgress > 0.0001f } }
         val thumbBackdrop = rememberCombinedBackdrop(backdrop, trackBackdrop)
+        val restingThumbModifier = remember {
+            Modifier.drawBehind {
+                val radius = CornerRadius(size.height / 2f)
+                drawRoundRect(Color.Black.copy(alpha = 0.14f), cornerRadius = radius)
+                drawRoundRect(Color.White, cornerRadius = radius)
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.10f),
+                    cornerRadius = radius,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.75.dp.toPx()),
+                )
+            }
+        }
         val thumbGlassModifier = remember(thumbBackdrop, animation, appearance, colors.isDark, accent) {
             Modifier.drawPlainBackdrop(
                 backdrop = if (appearance.usesRefraction) thumbBackdrop else emptyBackdrop(),
@@ -427,7 +440,7 @@ fun GlasmioSlider(
             )
         }
         Box(
-            Modifier.then(if (appearance.usesRefraction) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
+            Modifier.then(if (appearance.usesRefraction && isLifted) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
                 .fillMaxWidth(),
         ) {
             Box(
@@ -444,8 +457,10 @@ fun GlasmioSlider(
                     .height(6.dp)
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
-                        val width = (constraints.maxWidth * progress()).fastRoundToInt()
-                        layout(width, placeable.height) { placeable.place(0, 0) }
+                        val width = (constraints.maxWidth * progress().coerceIn(0f, 1f))
+                            .fastRoundToInt()
+                            .coerceIn(0, constraints.maxWidth.coerceAtLeast(0))
+                        layout(width, placeable.height.coerceAtLeast(0)) { placeable.place(0, 0) }
                     },
             )
         }
@@ -453,7 +468,7 @@ fun GlasmioSlider(
             Modifier
                 .graphicsLayer {
                     // Position follows the pointer directly; springs only deform the glass.
-                    translationX = (trackWidth - size.width).coerceAtLeast(0f) * progress() * if (ltr) 1f else -1f
+                    translationX = (trackWidth - size.width).coerceAtLeast(0f) * progress().coerceIn(0f, 1f) * if (ltr) 1f else -1f
                     alpha = if (enabled) 1f else 0.45f
                 }
                 .size(width = 37.dp, height = 24.dp)
@@ -461,7 +476,7 @@ fun GlasmioSlider(
                     NativeControlLensStyle.SliderThumb,
                     horizontalProgress = { if (appearance.usesRefraction) animation.pressProgress else 0f },
                 )
-                .then(thumbGlassModifier),
+                .then(if (appearance.usesRefraction && isLifted) thumbGlassModifier else restingThumbModifier),
         )
         // Use a stationary input surface. Measuring deltas in the translated thumb's
         // coordinates subtracts its own movement and makes dragging feel damped.

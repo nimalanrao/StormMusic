@@ -45,6 +45,7 @@ fun DriveBackupAlertsHost(
     onRestoreStarted: () -> Unit,
 ) {
     val context = LocalContext.current
+    KaraokeAlertHost(hazeState)
 
     if (alerts.disconnect) {
         ConfirmationAlert(

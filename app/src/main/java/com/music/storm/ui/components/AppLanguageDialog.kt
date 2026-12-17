@@ -78,6 +78,8 @@ val SUPPORTED_LANGUAGES = listOf(
     AppLanguage("th", R.string.thai),
     AppLanguage("vi", R.string.vietnamese),
     AppLanguage("ko", R.string.korean),
+    AppLanguage("sv", R.string.swedish),
+    AppLanguage("fa", R.string.persian),
 )
 
 fun languageDisplayNameRes(languageTag: String): Int {
@@ -122,7 +124,7 @@ fun AppLanguageDialog(
         return
     }
 
-    val shape = ALERT_SHAPE
+    val shape = RoundedCornerShape(ALERT_CORNER)
     // Full script tag (zh-Hant / zh-Hans preserved); legacy bare "zh" reads as Simplified.
     val currentLanguage = com.music.storm.data.LocaleTags.normalizeAppTag(
         AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag()

@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -77,7 +78,9 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MicExternalOn
 import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Extension
@@ -104,9 +107,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import com.kyant.shapes.Capsule
 import com.music.storm.data.settings.PosterBackgroundStyle
+import com.music.storm.ui.components.HoldToConfirmRow
+import com.music.storm.ui.components.HoldToConfirmSheet
 import com.music.storm.ui.components.IosSwitch
 import com.music.storm.ui.player.poster.PosterMiniPreview
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -212,10 +216,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.shadow
 import com.music.storm.data.stats.Backup
 import com.music.storm.playback.AudioCache
-import com.music.storm.ui.player.classicpod.ClassicPodColor
-import com.music.storm.ui.player.classicpod.ClassicPodHaptics
-import com.music.storm.ui.player.classicpod.ClassicPodMiniPreview
-import com.music.storm.ui.player.classicpod.performPodHaptic
 import com.music.storm.ui.player.fullBleedArtworkAvailable
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -250,6 +250,8 @@ fun SettingsScreen(
     onSpotifyCanvasAuth: () -> Unit,
     onAppLanguage: () -> Unit,
     onEditSignatureApi: () -> Unit,
+    onCustomizeHome: () -> Unit = {},
+    onEditProxy: () -> Unit = {},
     /**
      * Asks before [mode] is turned on: it hands volume to the DAC at full
      * scale. Shown in the app's frosted alert, which needs the app's blur.
@@ -286,6 +288,29 @@ fun SettingsScreen(
     val crossfade by AppSettings.crossfadeSeconds.collectAsStateWithLifecycle()
     val smartFade by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
     val automixModels by AutomixModels.state.collectAsStateWithLifecycle()
+    val karaokeModelState by AutomixModels.karaokeState.collectAsStateWithLifecycle()
+    val roformerModelState by AutomixModels.roformerState.collectAsStateWithLifecycle()
+    val karaokeFeature by AppSettings.karaokeFeature.collectAsStateWithLifecycle()
+    val karaokeUnsupported by com.music.storm.playback.karaoke.KaraokeDevice.unsupported.collectAsStateWithLifecycle()
+    val bypassKaraokeDeviceSupport by AppSettings.bypassKaraokeDeviceSupport.collectAsStateWithLifecycle()
+    val karaokeMultiThread by AppSettings.karaokeMultiThreadEnabled.collectAsStateWithLifecycle()
+    val karaokeThreads by AppSettings.karaokeThreads.collectAsStateWithLifecycle()
+    val karaokeCpuPriority by AppSettings.karaokeCpuPriority.collectAsStateWithLifecycle()
+    val karaokeAheadWindows by AppSettings.karaokeAheadWindows.collectAsStateWithLifecycle()
+    val karaokeLowMemory by AppSettings.karaokeLowMemoryMode.collectAsStateWithLifecycle()
+    val karaokeEngineMode by AppSettings.karaokeEngineMode.collectAsStateWithLifecycle()
+    val fakeLossless by AppSettings.fakeLosslessEnabled.collectAsStateWithLifecycle()
+    val hapticFeedback by AppSettings.hapticFeedbackEnabled.collectAsStateWithLifecycle()
+    val autoPlayOnBluetooth by AppSettings.autoPlayOnBluetoothConnection.collectAsStateWithLifecycle()
+    val homeSpeedDial by AppSettings.homeSpeedDial.collectAsStateWithLifecycle()
+    val hideHomeChips by AppSettings.hideHomeChips.collectAsStateWithLifecycle()
+    val disableArtistVideo by AppSettings.disableArtistVideo.collectAsStateWithLifecycle()
+    val portraitCoverArt by AppSettings.portraitCoverArt.collectAsStateWithLifecycle()
+    val keepScreenOn by AppSettings.keepScreenOn.collectAsStateWithLifecycle()
+    val proxyEnabled by AppSettings.proxyEnabled.collectAsStateWithLifecycle()
+    val proxyProtocol by AppSettings.proxyProtocol.collectAsStateWithLifecycle()
+    val proxyHost by AppSettings.proxyHost.collectAsStateWithLifecycle()
+    val proxyPort by AppSettings.proxyPort.collectAsStateWithLifecycle()
     val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
@@ -321,9 +346,6 @@ fun SettingsScreen(
     val fullBleedDetailArtwork by AppSettings.fullBleedDetailArtwork.collectAsStateWithLifecycle()
     val showTotalDuration by AppSettings.showTotalDuration.collectAsStateWithLifecycle()
     val playerTheme by AppSettings.playerTheme.collectAsStateWithLifecycle()
-    val classicPodColorName by AppSettings.classicPodColor.collectAsStateWithLifecycle()
-    val classicPodClickSound by AppSettings.classicPodClickSound.collectAsStateWithLifecycle()
-    val classicPodHapticsName by AppSettings.classicPodHaptics.collectAsStateWithLifecycle()
     val posterVisualizer by AppSettings.posterVisualizer.collectAsStateWithLifecycle()
     val posterVisualizerScale by AppSettings.posterVisualizerScale.collectAsStateWithLifecycle()
     val posterBackground by AppSettings.posterBackground.collectAsStateWithLifecycle()
@@ -451,10 +473,14 @@ fun SettingsScreen(
     var importStatus by remember { mutableStateOf<String?>(null) }
     var confirmImport by remember { mutableStateOf(false) }
     var confirmClearSongCache by remember { mutableStateOf(false) }
+    var confirmClearImageCache by remember { mutableStateOf(false) }
+    var confirmClearLyricsCache by remember { mutableStateOf(false) }
     var showCachedLyricsDialog by remember { mutableStateOf(false) }
     val cachedLyricsEntries by com.music.storm.data.lyrics.LyricsDiskCache.entries.collectAsStateWithLifecycle()
     val cachedLyricsBytes by com.music.storm.data.lyrics.LyricsDiskCache.totalBytes.collectAsStateWithLifecycle()
     var confirmDeleteAutomixModel by remember { mutableStateOf(false) }
+    var confirmDeleteKaraokeModel by remember { mutableStateOf(false) }
+    var confirmDeleteRoformerModel by remember { mutableStateOf(false) }
     var showPerformanceWarning by remember { mutableStateOf(false) }
     var showPerformanceConfirmation by remember { mutableStateOf(false) }
     val backupScope = rememberCoroutineScope()
@@ -518,25 +544,38 @@ fun SettingsScreen(
             )
         }
     }
-    var showBitChordMigrationDialog by remember { mutableStateOf(false) }
+    var activeMigrationDialog by remember { mutableStateOf<Backup.MigrationSource?>(null) }
     var bitChordMigrationStatus by remember { mutableStateOf<String?>(null) }
-    val bitChordImportPicker = rememberLauncherForActivityResult(
+    var reChordMigrationStatus by remember { mutableStateOf<String?>(null) }
+    var pendingMigrationSource by remember { mutableStateOf<Backup.MigrationSource?>(null) }
+    var pendingMigrationUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingMigrationPreview by remember { mutableStateOf<Backup.Preview?>(null) }
+    var migrationIncludeListening by remember { mutableStateOf(true) }
+    var migrationIncludeSettings by remember { mutableStateOf(true) }
+    var migrationImporting by remember { mutableStateOf(false) }
+
+    val migrationImportPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { source ->
+        val expected = pendingMigrationSource ?: return@rememberLauncherForActivityResult
         if (source == null) return@rememberLauncherForActivityResult
         backupScope.launch {
-            bitChordMigrationStatus = Backup.importBitChordFrom(context, source).fold(
-                onSuccess = {
-                    "Migrated ${context.countOfMonths(it.months)} & ${it.settings} settings from BitChord"
+            Backup.inspectFrom(context, source, expected = expected).fold(
+                onSuccess = { preview ->
+                    pendingMigrationUri = source
+                    pendingMigrationPreview = preview
+                    migrationIncludeListening = preview.months > 0
+                    migrationIncludeSettings = preview.settingsCount > 0
                 },
-                onFailure = {
-                    context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
+                onFailure = { err ->
+                    val msg = context.getString(R.string.import_failed, err.message ?: context.getString(R.string.unknown_error))
+                    if (expected == Backup.MigrationSource.RECHORD) reChordMigrationStatus = msg else bitChordMigrationStatus = msg
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 },
             )
         }
     }
     var showListenBrainzTokenDialog by remember { mutableStateOf(false) }
-    var showLastfmLoginDialog by remember { mutableStateOf(false) }
     val scrobbleScope = rememberCoroutineScope()
 
     val version = remember(context) {
@@ -1030,14 +1069,12 @@ fun SettingsScreen(
             row(automixModelTitle, "automix", "model", "download", "storage", "free space") {
                 val modelMb = (AutomixModels.totalBytes / 1_000_000).toInt()
                 when (val model = automixModels) {
-                    is AutomixModels.State.Downloading -> SettingsRow(
+                    is AutomixModels.State.Downloading -> ModelDownloadProgressRow(
                         icon = SfIcons.Download,
                         title = automixModelTitle,
-                        subtitle = stringResource(
-                            R.string.automix_models_downloading,
-                            modelMb,
-                            (model.fraction * 100).toInt(),
-                        ),
+                        fraction = model.fraction,
+                        downloadedBytes = model.downloadedBytes,
+                        totalBytes = model.totalBytes.takeIf { it > 0L } ?: AutomixModels.totalBytes,
                     )
                     // The action sits under the description rather than on the
                     // right, where it squeezed the title and the text.
@@ -1179,6 +1216,50 @@ fun SettingsScreen(
                     )
                 }
             }
+            row("Fake Lossless", "fake", "lossless", "larp", "24-bit", "studio", "hi-res", "kbps", "discord", "flac") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = "Fake Lossless",
+                    subtitle = "Display realistic 24-bit studio lossless specs per song (remembered per track, synced to Discord)",
+                    trailing = {
+                        IosSwitch(
+                            checked = fakeLossless,
+                            onCheckedChange = AppSettings::setFakeLosslessEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setFakeLosslessEnabled(!fakeLossless) },
+                )
+            }
+            val hapticFeedbackTitle = stringResource(R.string.haptic_feedback)
+            row(hapticFeedbackTitle, "haptic", "vibrate", "vibration", "feedback", "touch") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = hapticFeedbackTitle,
+                    subtitle = stringResource(R.string.haptic_feedback_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = hapticFeedback,
+                            onCheckedChange = AppSettings::setHapticFeedbackEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setHapticFeedbackEnabled(!hapticFeedback) },
+                )
+            }
+            val autoPlayBtTitle = stringResource(R.string.auto_play_on_bluetooth_connection)
+            row(autoPlayBtTitle, "bluetooth", "auto", "play", "resume", "headphones") {
+                SettingsRow(
+                    icon = SfIcons.Bluetooth,
+                    title = autoPlayBtTitle,
+                    subtitle = stringResource(R.string.auto_play_on_bluetooth_connection_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = autoPlayOnBluetooth,
+                            onCheckedChange = AppSettings::setAutoPlayOnBluetoothConnection,
+                        )
+                    },
+                    onClick = { AppSettings.setAutoPlayOnBluetoothConnection(!autoPlayOnBluetooth) },
+                )
+            }
         }
 
         // Per-format Audio Decoders (BitChord PR #2308, incl. Rust/Symphonia in-process decoders) under Playback.
@@ -1282,10 +1363,9 @@ fun SettingsScreen(
                         footer = stringResource(R.string.flac_decoder_list_order),
                     ) {
                         row(stringResource(R.string.reset_to_default), "decoder", "reset", "default", divided = false) {
-                            SettingsRow(
-                                title = stringResource(R.string.reset_to_default),
+                            DestructiveRow(
+                                label = stringResource(R.string.reset_to_default),
                                 onClick = AppSettings::resetAudioDecoderSettings,
-                                trailing = {},
                             )
                         }
                     }
@@ -1293,7 +1373,297 @@ fun SettingsScreen(
             }
         }
 
+        if (shows(SettingsCategory.KARAOKE)) {
+            SearchableSettingsGroup(search, header = "Karaoke") {
+                val karaokeTitle = stringResource(R.string.karaoke_setting)
+                row(karaokeTitle, "karaoke", "vocals", "stems", "sing", "mic", "instrumental") {
+                    val blocked = karaokeUnsupported && !bypassKaraokeDeviceSupport
+                    SettingsRow(
+                        icon = Icons.Rounded.MicExternalOn,
+                        title = karaokeTitle,
+                        subtitle = stringResource(
+                            if (blocked) R.string.karaoke_setting_unsupported else R.string.karaoke_setting_subtitle,
+                        ),
+                        enabled = !blocked,
+                        trailing = {
+                            IosSwitch(
+                                checked = karaokeFeature && !blocked,
+                                enabled = !blocked,
+                                onCheckedChange = { on ->
+                                    if (on) KaraokeAlert.asking = true else AppSettings.setKaraokeFeature(false)
+                                },
+                            )
+                        },
+                        onClick = if (blocked) null else {
+                            {
+                                if (!karaokeFeature) KaraokeAlert.asking = true else AppSettings.setKaraokeFeature(false)
+                            }
+                        },
+                    )
+                }
+                row("Download Karaoke Model", "karaoke", "model", "download", "scnet", "onnx", "stems", "storage") {
+                    val karaokeMb = (AutomixModels.karaokeModelBytes / 1_000_000).toInt().coerceAtLeast(1)
+                    when (val model = karaokeModelState) {
+                        is AutomixModels.State.Downloading -> ModelDownloadProgressRow(
+                            icon = SfIcons.Download,
+                            title = "Karaoke Stem Model",
+                            fraction = model.fraction,
+                            downloadedBytes = model.downloadedBytes,
+                            totalBytes = model.totalBytes.takeIf { it > 0L } ?: AutomixModels.karaokeModelBytes,
+                        )
+                        AutomixModels.State.Failed -> SettingsRow(
+                            icon = SfIcons.Download,
+                            title = "Karaoke Stem Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Download failed ($karaokeMb MB)",
+                                    stringResource(R.string.retry),
+                                )
+                            },
+                            onClick = AutomixModels::downloadKaraoke,
+                            trailing = {},
+                        )
+                        AutomixModels.State.Ready -> SettingsRow(
+                            icon = SfIcons.Downloaded,
+                            title = "Karaoke Stem Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Downloaded ($karaokeMb MB · SCNet 4-stem)",
+                                    stringResource(R.string.delete),
+                                    actionColor = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = { confirmDeleteKaraokeModel = true },
+                            trailing = {},
+                        )
+                        AutomixModels.State.Missing -> SettingsRow(
+                            icon = SfIcons.Download,
+                            title = "Karaoke Stem Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Required for real-time vocal & stem separation",
+                                    "Download ($karaokeMb MB)",
+                                )
+                            },
+                            onClick = AutomixModels::downloadKaraoke,
+                            trailing = {},
+                        )
+                    }
+                }
+                row("Karaoke Engine Mode", "karaoke", "storm", "onnx", "roformer", "bs-roformer", "voice", "vocal", "engine") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ROW_INSET, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Vocal Removal Engine",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Storm separates 4 stems fast; ONNX uses BS-RoFormer for ultra-detailed voice-only removal",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        SegmentedControl(
+                            options = listOf("Storm (4-Stem)", "ONNX (BS-RoFormer)"),
+                            selectedIndex = karaokeEngineMode.coerceIn(0, 1),
+                            onSelect = AppSettings::setKaraokeEngineMode,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                row("Download BS-RoFormer ONNX Model", "karaoke", "roformer", "bs-roformer", "onnx", "download", "model", "voice") {
+                    val rfMb = (AutomixModels.roformerModelBytes / 1_000_000).toInt().coerceAtLeast(1)
+                    when (val model = roformerModelState) {
+                        is AutomixModels.State.Downloading -> ModelDownloadProgressRow(
+                            icon = SfIcons.Download,
+                            title = "BS-RoFormer ONNX Model",
+                            fraction = model.fraction,
+                            downloadedBytes = model.downloadedBytes,
+                            totalBytes = model.totalBytes.takeIf { it > 0L } ?: AutomixModels.roformerModelBytes,
+                        )
+                        AutomixModels.State.Failed -> SettingsRow(
+                            icon = SfIcons.Download,
+                            title = "BS-RoFormer ONNX Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Download failed ($rfMb MB · Voice-Only)",
+                                    stringResource(R.string.retry),
+                                )
+                            },
+                            onClick = AutomixModels::downloadRoformer,
+                            trailing = {},
+                        )
+                        AutomixModels.State.Ready -> SettingsRow(
+                            icon = SfIcons.Downloaded,
+                            title = "BS-RoFormer ONNX Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Downloaded ($rfMb MB · Mel-Band RoFormer MIT)",
+                                    stringResource(R.string.delete),
+                                    actionColor = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = { confirmDeleteRoformerModel = true },
+                            trailing = {},
+                        )
+                        AutomixModels.State.Missing -> SettingsRow(
+                            icon = SfIcons.Download,
+                            title = "BS-RoFormer ONNX Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Ultra-detailed voice-only removal (port-bs-roformer-onnx)",
+                                    "Download ($rfMb MB)",
+                                )
+                            },
+                            onClick = AutomixModels::downloadRoformer,
+                            trailing = {},
+                        )
+                    }
+                }
+            }
+            SearchableSettingsGroup(search, header = "Multi-Threading & Performance") {
+                val maxCores = remember { Runtime.getRuntime().availableProcessors().coerceIn(2, 8) }
+                row("Multi-Thread Karaoke", "karaoke", "thread", "multi", "cpu", "parallel", "fast") {
+                    SettingsRow(
+                        icon = SfIcons.Tune,
+                        title = "Multi-Thread Separation",
+                        subtitle = "Use multiple CPU threads for faster real-time stem separation",
+                        trailing = {
+                            IosSwitch(
+                                checked = karaokeMultiThread,
+                                onCheckedChange = AppSettings::setKaraokeMultiThreadEnabled,
+                            )
+                        },
+                        onClick = { AppSettings.setKaraokeMultiThreadEnabled(!karaokeMultiThread) },
+                    )
+                }
+                if (karaokeMultiThread) {
+                    row("Karaoke CPU Threads", "karaoke", "threads", "cores", "cpu", "allocation") {
+                        SliderRow(
+                            icon = SfIcons.Tune,
+                            title = "Worker Threads",
+                            subtitle = "More threads separate faster; 2–4 threads keeps UI smooth on most phones",
+                            value = "$karaokeThreads / $maxCores cores",
+                            sliderValue = karaokeThreads.coerceIn(1, maxCores).toFloat(),
+                            onSliderValue = { AppSettings.setKaraokeThreads(it.roundToInt()) },
+                            valueRange = 1f..maxCores.toFloat(),
+                            steps = (maxCores - 2).coerceAtLeast(0),
+                        )
+                    }
+                }
+            }
+            SearchableSettingsGroup(search, header = "Advanced Allocation") {
+                row("CPU Allocation Priority", "karaoke", "cpu", "allocation", "priority", "lag", "smooth", "background") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ROW_INSET, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "CPU Allocation",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Background keeps scrolling and animations lag-free while separating",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        SegmentedControl(
+                            options = listOf("Background", "Balanced", "Fast"),
+                            selectedIndex = karaokeCpuPriority.coerceIn(0, 2),
+                            onSelect = AppSettings::setKaraokeCpuPriority,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                row("Lookahead Buffer", "karaoke", "buffer", "ahead", "windows", "stutter", "precompute") {
+                    SliderRow(
+                        icon = SfIcons.Storage,
+                        title = "Lookahead Buffer",
+                        subtitle = "Higher buffer prevents audio cutouts; lower buffer uses less RAM",
+                        value = "${karaokeAheadWindows}× (~${(karaokeAheadWindows * 7.3f).roundToInt()}s)",
+                        sliderValue = karaokeAheadWindows.coerceIn(1, 4).toFloat(),
+                        onSliderValue = { AppSettings.setKaraokeAheadWindows(it.roundToInt()) },
+                        valueRange = 1f..4f,
+                        steps = 2,
+                    )
+                }
+                row("Low-Memory Mode", "karaoke", "memory", "ram", "arena", "onnx", "allocation") {
+                    SettingsRow(
+                        icon = SfIcons.Storage,
+                        title = "Low-Memory Allocation",
+                        subtitle = "Keep peak RAM lower (~0.85 GB) by disabling ONNX CPU arena caching",
+                        trailing = {
+                            IosSwitch(
+                                checked = karaokeLowMemory,
+                                onCheckedChange = AppSettings::setKaraokeLowMemoryMode,
+                            )
+                        },
+                        onClick = { AppSettings.setKaraokeLowMemoryMode(!karaokeLowMemory) },
+                    )
+                }
+                row("Force Enable Karaoke", "karaoke", "stems", "device", "ram", "cores", "bypass", "force") {
+                    SettingsRow(
+                        icon = SfIcons.Artist,
+                        title = "Force Enable Karaoke",
+                        subtitle = "Allow Karaoke stem separation on any device regardless of RAM, cores, or speed checks",
+                        trailing = {
+                            IosSwitch(
+                                checked = bypassKaraokeDeviceSupport,
+                                onCheckedChange = AppSettings::setBypassKaraokeDeviceSupport,
+                            )
+                        },
+                        onClick = { AppSettings.setBypassKaraokeDeviceSupport(!bypassKaraokeDeviceSupport) },
+                    )
+                }
+            }
+        }
+
         if (shows(SettingsCategory.CONTENT_PREFERENCES)) SearchableSettingsGroup(search, header = stringResource(R.string.content_preferences)) {
+            val customizeHomeTitle = stringResource(R.string.customize_home)
+            row(customizeHomeTitle, "home", "layout", "sections", "reorder", "hide", "customize") {
+                SettingsRow(
+                    icon = SfIcons.DragHandle,
+                    title = customizeHomeTitle,
+                    subtitle = stringResource(R.string.customize_home_subtitle),
+                    onClick = onCustomizeHome,
+                )
+            }
+            val speedDialTitle = stringResource(R.string.speed_dial)
+            row(speedDialTitle, "speed dial", "listen again", "grid", "home") {
+                SettingsRow(
+                    icon = SfIcons.Apps,
+                    title = speedDialTitle,
+                    subtitle = stringResource(R.string.speed_dial_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = homeSpeedDial,
+                            onCheckedChange = AppSettings::setHomeSpeedDial,
+                        )
+                    },
+                    onClick = { AppSettings.setHomeSpeedDial(!homeSpeedDial) },
+                )
+            }
+            val hideHomeChipsTitle = stringResource(R.string.hide_home_chips)
+            row(hideHomeChipsTitle, "chips", "categories", "mood", "filter", "home") {
+                SettingsRow(
+                    icon = SfIcons.VisibilityOff,
+                    title = hideHomeChipsTitle,
+                    trailing = {
+                        IosSwitch(
+                            checked = hideHomeChips,
+                            onCheckedChange = AppSettings::setHideHomeChips,
+                        )
+                    },
+                    onClick = { AppSettings.setHideHomeChips(!hideHomeChips) },
+                )
+            }
             val preferMusicOnlyTitle = stringResource(R.string.prefer_music_only)
             row(preferMusicOnlyTitle, "video", "audio", "music video", "convert", "song") {
                 SettingsRow(
@@ -1386,7 +1756,7 @@ fun SettingsScreen(
         if (shows(SettingsCategory.APPEARANCE)) {
             SearchableSettingsGroup(search, header = stringResource(R.string.player_theme)) {
                 val playerThemeTitle = stringResource(R.string.player_theme)
-                row(playerThemeTitle, "background", "player", "classic", "pod", "ipod", "default") {
+                row(playerThemeTitle, "background", "player", "poster", "default") {
                     SettingsRow(
                         icon = SfIcons.MusicNote,
                         title = playerThemeTitle,
@@ -1397,7 +1767,6 @@ fun SettingsScreen(
                         ThemeMode.LIGHT -> false
                         ThemeMode.SYSTEM -> isSystemInDarkTheme()
                     }
-                    val activeShell = ClassicPodColor.fromName(classicPodColorName)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1414,19 +1783,12 @@ fun SettingsScreen(
                     ) {
                         val cardShape = ContinuousRoundedRectangle(22.dp)
                         when (playerTheme) {
-                            PlayerTheme.CLASSIC_POD -> ClassicPodMiniPreview(
-                                shellColor = activeShell,
-                                darkLcd = previewDark,
-                                customShellStyle = ClassicPodColor.parseCustomColor(classicPodColorName)
-                                    ?.let(ClassicPodColor::styleForCustomColor),
-                                currentSong = currentSong,
-                            )
                             PlayerTheme.POSTER -> PosterMiniPreview(
                                 currentSong = currentSong,
                                 visualizerEnabled = posterVisualizer,
                                 backgroundStyle = posterBackground,
                             )
-                            PlayerTheme.DEFAULT -> {
+                            PlayerTheme.DEFAULT, PlayerTheme.SIMPLE, PlayerTheme.LEGACY -> {
                                 // 1:1 miniature mirror of Storm's Default NowPlayingScreen
                                 val artPalette = com.music.storm.ui.theme.rememberArtworkPalette(
                                     imageUrl = currentSong?.thumbnailUrl,
@@ -1687,141 +2049,6 @@ fun SettingsScreen(
                         modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                     )
                 }
-                if (playerTheme == PlayerTheme.CLASSIC_POD) {
-                    val activeShell = ClassicPodColor.fromName(classicPodColorName)
-                    val customShellColor = ClassicPodColor.parseCustomColor(classicPodColorName)
-                    val isCustomShell = customShellColor != null
-                    var showShellColorPicker by remember { mutableStateOf(false) }
-                    val shellColorTitle = stringResource(R.string.classic_pod_shell_color)
-                    row(shellColorTitle, "classic", "pod", "color", "shell", "silver", "black", "picker", "custom", divided = false) {
-                        SettingsRow(
-                            icon = SfIcons.Gradient,
-                            title = shellColorTitle,
-                            value = ClassicPodColor.resolveLabel(classicPodColorName),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            ClassicPodColor.entries.forEach { swatch ->
-                                val selected = !isCustomShell && swatch == activeShell
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            androidx.compose.ui.graphics.Brush.verticalGradient(swatch.style.frameGradient),
-                                        )
-                                        .border(
-                                            width = if (selected) 2.5.dp else 1.dp,
-                                            color = if (selected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            },
-                                            shape = CircleShape,
-                                        )
-                                        .clickable {
-                                            showShellColorPicker = false
-                                            AppSettings.setClassicPodColor(swatch.name)
-                                        },
-                                )
-                            }
-                            // Custom color picker swatch
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        androidx.compose.ui.graphics.Brush.sweepGradient(
-                                            listOf(
-                                                Color(0xFFFF3B30),
-                                                Color(0xFFFFCC00),
-                                                Color(0xFF34C759),
-                                                Color(0xFF00C7BE),
-                                                Color(0xFF007AFF),
-                                                Color(0xFFAF52DE),
-                                                Color(0xFFFF2D55),
-                                                Color(0xFFFF3B30),
-                                            ),
-                                        ),
-                                    )
-                                    .border(
-                                        width = if (isCustomShell || showShellColorPicker) 2.5.dp else 1.dp,
-                                        color = if (isCustomShell || showShellColorPicker) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        },
-                                        shape = CircleShape,
-                                    )
-                                    .clickable {
-                                        showShellColorPicker = true
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (customShellColor != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(customShellColor)
-                                            .border(1.dp, Color.White, CircleShape),
-                                    )
-                                }
-                            }
-                        }
-                        if (showShellColorPicker) {
-                            com.music.storm.ui.components.IosColorPickerDialog(
-                                title = shellColorTitle,
-                                initialColor = customShellColor ?: activeShell.style.frameGradient.first(),
-                                onDismiss = { showShellColorPicker = false },
-                                onConfirm = { argb ->
-                                    AppSettings.setClassicPodColor(
-                                        ClassicPodColor.formatCustomColor(Color(argb)),
-                                    )
-                                    showShellColorPicker = false
-                                },
-                                onReset = {
-                                    AppSettings.setClassicPodColor(ClassicPodColor.SILVER.name)
-                                    showShellColorPicker = false
-                                },
-                                resetLabel = "Silver",
-                            )
-                        }
-                    }
-                    val clickSoundTitle = stringResource(R.string.classic_pod_click_sound)
-                    row(clickSoundTitle, "classic", "pod", "click", "wheel", "sound", divided = false) {
-                        SettingsSubRow(
-                            title = clickSoundTitle,
-                            checked = classicPodClickSound,
-                            onCheckedChange = AppSettings::setClassicPodClickSound,
-                        )
-                    }
-                    val hapticsTitle = stringResource(R.string.classic_pod_haptics)
-                    val activeHaptics = ClassicPodHaptics.fromName(classicPodHapticsName)
-                    val settingsView = androidx.compose.ui.platform.LocalView.current
-                    row(hapticsTitle, "classic", "pod", "haptics", "light", "tactile", "wheel", divided = false) {
-                        SettingsRow(
-                            icon = SfIcons.AutoAwesome,
-                            title = hapticsTitle,
-                            value = activeHaptics.label,
-                        )
-                        LiquidGlassFourPointSlider(
-                            selectedIndex = ClassicPodHaptics.entries.indexOf(activeHaptics),
-                            labels = ClassicPodHaptics.entries.map { it.label },
-                            onSelect = { idx ->
-                                val picked = ClassicPodHaptics.entries[idx]
-                                AppSettings.setClassicPodHaptics(picked.name)
-                                performPodHaptic(settingsView, picked, isPrimaryClick = true)
-                            },
-                            modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 16.dp),
-                        )
-                    }
-                }
                 if (playerTheme == PlayerTheme.POSTER) {
                     val visualizerTitle = stringResource(R.string.poster_visualizer)
                     row(visualizerTitle, "poster", "visualizer", "spectrum", "bars", "dots", divided = false) {
@@ -1979,6 +2206,22 @@ fun SettingsScreen(
                             onClick = { AppSettings.setFullBleedArtwork(!fullBleedArtwork) },
                         )
                     }
+                    if (fullBleedArtwork) {
+                        row("3:4 Cover Art", "4:3", "3:4", "portrait", "cover", "artwork", divided = false) {
+                            SettingsRow(
+                                icon = AspectRatio34Icon,
+                                title = "3:4 Cover Art",
+                                subtitle = "Display full-screen album artwork in a taller 3:4 portrait frame",
+                                trailing = {
+                                    IosSwitch(
+                                        checked = portraitCoverArt,
+                                        onCheckedChange = AppSettings::setPortraitCoverArt,
+                                    )
+                                },
+                                onClick = { AppSettings.setPortraitCoverArt(!portraitCoverArt) },
+                            )
+                        }
+                    }
                 }
                 val fullScreenDetailCoverTitle = stringResource(R.string.full_screen_detail_cover)
                 row(fullScreenDetailCoverTitle, "artwork", "album", "playlist", "cover") {
@@ -2034,6 +2277,21 @@ fun SettingsScreen(
             // plays, so on cellular this is not a one-time video cost but
             // that cost repeated on every loop — see AppSettings.canvasOverCellular.
             if (animatedCanvas) {
+                val disableArtistVideoTitle = stringResource(R.string.disable_artist_video)
+                row(disableArtistVideoTitle, "artist", "video", "loop", "canvas", "still", divided = false) {
+                    SettingsRow(
+                        icon = SfIcons.VisibilityOff,
+                        title = disableArtistVideoTitle,
+                        subtitle = stringResource(R.string.disable_artist_video_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = disableArtistVideo,
+                                onCheckedChange = AppSettings::setDisableArtistVideo,
+                            )
+                        },
+                        onClick = { AppSettings.setDisableArtistVideo(!disableArtistVideo) },
+                    )
+                }
                 val coverCellularTitle = stringResource(R.string.animated_cover_cellular)
                 row(coverCellularTitle, "canvas", "cellular", divided = false) {
                     SettingsSubRow(
@@ -2277,12 +2535,16 @@ fun SettingsScreen(
                     icon = SfIcons.DeleteSweep,
                     title = clearImageCacheTitle,
                     subtitle = stringResource(R.string.clear_image_cache_subtitle),
-                    onClick = {
-                        val loader = SingletonImageLoader.get(context)
-                        loader.memoryCache?.clear()
-                        loader.diskCache?.clear()
-                        Toast.makeText(context, context.getString(R.string.image_cache_cleared), Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = { confirmClearImageCache = true },
+                )
+            }
+            val clearLyricsCacheTitle = stringResource(R.string.clear_lyrics_cache)
+            row(clearLyricsCacheTitle, "lyrics", "cache", "delete", "clear", "free space") {
+                SettingsRow(
+                    icon = SfIcons.DeleteSweep,
+                    title = clearLyricsCacheTitle,
+                    subtitle = stringResource(R.string.clear_lyrics_cache_subtitle),
+                    onClick = { confirmClearLyricsCache = true },
                 )
             }
             val cachedLyricsTitle = stringResource(R.string.cached_lyrics)
@@ -2298,16 +2560,22 @@ fun SettingsScreen(
                     onClick = { showCachedLyricsDialog = true },
                 )
             }
-            val clearLyricsCacheTitle = stringResource(R.string.clear_lyrics_cache)
-            row(clearLyricsCacheTitle, "lyrics", "cache", "delete", "clear", "free space") {
+        }
+
+        if (shows(SettingsCategory.NETWORK)) SearchableSettingsGroup(search, header = stringResource(R.string.network)) {
+            val proxyTitle = stringResource(R.string.proxy)
+            val proxySubtitle = when {
+                !proxyEnabled -> stringResource(R.string.proxy_off)
+                proxyHost.isBlank() || proxyPort == 0 -> stringResource(R.string.proxy_not_configured)
+                else -> "${proxyProtocol.name} · $proxyHost:$proxyPort"
+            }
+            row(proxyTitle, "proxy", "http", "https", "socks", "socks5", "network", "vpn") {
                 SettingsRow(
-                    icon = SfIcons.DeleteSweep,
-                    title = clearLyricsCacheTitle,
-                    subtitle = stringResource(R.string.clear_lyrics_cache_subtitle),
-                    onClick = {
-                        com.music.storm.data.lyrics.LyricsDiskCache.clearAll()
-                        Toast.makeText(context, context.getString(R.string.lyrics_cache_cleared), Toast.LENGTH_SHORT).show()
-                    },
+                    icon = SfIcons.Wifi,
+                    title = proxyTitle,
+                    subtitle = proxySubtitle,
+                    value = stringResource(if (proxyEnabled) R.string.proxy_on else R.string.off),
+                    onClick = onEditProxy,
                 )
             }
         }
@@ -2376,8 +2644,25 @@ fun SettingsScreen(
                         )
                     },
                     title = "Migrate from BitChord",
-                    subtitle = bitChordMigrationStatus ?: "Import & format your BitChord backup automatically",
-                    onClick = { showBitChordMigrationDialog = true },
+                    subtitle = bitChordMigrationStatus ?: "Import & preview your BitChord backup automatically",
+                    onClick = { activeMigrationDialog = Backup.MigrationSource.BITCHORD },
+                )
+            }
+            row("Migrate from ReChord", "rechord", "migrate", "import", "backup", "restore") {
+                SettingsRow(
+                    iconContent = {
+                        androidx.compose.foundation.Image(
+                            painter = painterResource(R.drawable.ic_rechord_logo),
+                            contentDescription = "ReChord",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier
+                                .size(ICON_SIZE)
+                                .clip(RoundedCornerShape(7.dp)),
+                        )
+                    },
+                    title = "Migrate from ReChord",
+                    subtitle = reChordMigrationStatus ?: "Import & preview your ReChord backup automatically",
+                    onClick = { activeMigrationDialog = Backup.MigrationSource.RECHORD },
                 )
             }
         }
@@ -2385,6 +2670,21 @@ fun SettingsScreen(
         // No footer: it only restated the stop-on-close row's own subtitle,
         // which sits four rows above it and says the same thing in fewer words.
         if (shows(SettingsCategory.MISCELLANEOUS)) SearchableSettingsGroup(search, header = stringResource(R.string.miscellaneous)) {
+            val keepScreenOnTitle = stringResource(R.string.keep_screen_on)
+            row(keepScreenOnTitle, "screen", "awake", "timeout", "display", "player") {
+                SettingsRow(
+                    icon = SfIcons.Brightness,
+                    title = keepScreenOnTitle,
+                    subtitle = stringResource(R.string.keep_screen_on_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = keepScreenOn,
+                            onCheckedChange = AppSettings::setKeepScreenOn,
+                        )
+                    },
+                    onClick = { AppSettings.setKeepScreenOn(!keepScreenOn) },
+                )
+            }
             val playNextOnSwipeTitle = stringResource(R.string.play_next_on_swipe)
             row(playNextOnSwipeTitle, "swipe", "queue") {
                 SettingsRow(
@@ -2839,20 +3139,6 @@ fun SettingsScreen(
                     },
                 )
             }
-            row("gaury", "serein", "serein music", "source", "credits") {
-                CreditProfileRow(
-                    name = "gaury",
-                    handle = "serein.gaury.dev",
-                    avatarRes = R.drawable.ic_serein_music,
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://serein.gaury.dev/")),
-                            )
-                        }
-                    },
-                )
-            }
             row("nxfu", "gaurav", "dash", "lossless", "github", "credits") {
                 CreditProfileRow(
                     name = "nxfu",
@@ -2891,56 +3177,93 @@ fun SettingsScreen(
     }
 
     if (confirmClearSongCache) {
-        AlertDialog(
-            onDismissRequest = { confirmClearSongCache = false },
-            title = { Text(stringResource(R.string.clear_song_cache_title)) },
-            text = { Text(stringResource(R.string.clear_song_cache_warning)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClearSongCache = false
-                    AudioCache.clear {
-                        Toast.makeText(context, context.getString(R.string.song_cache_cleared), Toast.LENGTH_SHORT).show()
-                    }
-                }) {
-                    Text(stringResource(R.string.clear))
+        HoldToConfirmSheet(
+            title = stringResource(R.string.clear_song_cache_title),
+            description = stringResource(R.string.clear_song_cache_warning),
+            holdActionLabel = "Hold to Clear Song Cache",
+            icon = SfIcons.DeleteSweep,
+            onConfirmed = {
+                AudioCache.clear {
+                    Toast.makeText(context, context.getString(R.string.song_cache_cleared), Toast.LENGTH_SHORT).show()
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { confirmClearSongCache = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
+            onDismiss = { confirmClearSongCache = false },
+        )
+    }
+
+    if (confirmClearImageCache) {
+        HoldToConfirmSheet(
+            title = stringResource(R.string.clear_image_cache),
+            description = stringResource(R.string.clear_image_cache_subtitle),
+            holdActionLabel = "Hold to Clear Image Cache",
+            icon = SfIcons.DeleteSweep,
+            onConfirmed = {
+                val loader = SingletonImageLoader.get(context)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+                Toast.makeText(context, context.getString(R.string.image_cache_cleared), Toast.LENGTH_SHORT).show()
             },
+            onDismiss = { confirmClearImageCache = false },
+        )
+    }
+
+    if (confirmClearLyricsCache) {
+        HoldToConfirmSheet(
+            title = stringResource(R.string.clear_lyrics_cache),
+            description = stringResource(R.string.clear_lyrics_cache_subtitle),
+            holdActionLabel = "Hold to Clear Lyrics Cache",
+            icon = SfIcons.DeleteSweep,
+            onConfirmed = {
+                com.music.storm.data.lyrics.LyricsDiskCache.clearAll()
+                Toast.makeText(context, context.getString(R.string.lyrics_cache_cleared), Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { confirmClearLyricsCache = false },
         )
     }
 
     // Deleting also turns Automix off: left on, its next analysis pass would
     // simply download the model again.
     if (confirmDeleteAutomixModel) {
-        AlertDialog(
-            onDismissRequest = { confirmDeleteAutomixModel = false },
-            title = { Text(stringResource(R.string.automix_model_delete_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.automix_model_delete_warning,
-                        (AutomixModels.totalBytes / 1_000_000).toInt(),
-                    ),
-                )
+        HoldToConfirmSheet(
+            title = stringResource(R.string.automix_model_delete_title),
+            description = stringResource(
+                R.string.automix_model_delete_warning,
+                (AutomixModels.totalBytes / 1_000_000).toInt(),
+            ),
+            holdActionLabel = "Hold to Delete Model",
+            icon = SfIcons.DeleteSweep,
+            onConfirmed = {
+                AppSettings.setSmartFadeEnabled(false)
+                AutomixModels.delete()
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDeleteAutomixModel = false
-                    AppSettings.setSmartFadeEnabled(false)
-                    AutomixModels.delete()
-                }) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
+            onDismiss = { confirmDeleteAutomixModel = false },
+        )
+    }
+
+    if (confirmDeleteKaraokeModel) {
+        val karaokeMb = (AutomixModels.karaokeModelBytes / 1_000_000).toInt().coerceAtLeast(1)
+        HoldToConfirmSheet(
+            title = "Delete Karaoke Stem Model?",
+            description = "Removes the $karaokeMb MB SCNet 4-stem model and turns Karaoke off until downloaded again.",
+            holdActionLabel = "Hold to Delete Model",
+            icon = SfIcons.DeleteSweep,
+            onConfirmed = {
+                AppSettings.setKaraokeFeature(false)
+                AutomixModels.deleteKaraoke()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmDeleteAutomixModel = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { confirmDeleteKaraokeModel = false },
+        )
+    }
+
+    if (confirmDeleteRoformerModel) {
+        val rfMb = (AutomixModels.roformerModelBytes / 1_000_000).toInt().coerceAtLeast(1)
+        HoldToConfirmSheet(
+            title = "Delete BS-RoFormer ONNX Model?",
+            description = "Frees $rfMb MB of storage. You can download it again anytime.",
+            holdActionLabel = "Hold to Delete Model",
+            icon = SfIcons.DeleteSweep,
+            onConfirmed = { AutomixModels.deleteRoformer() },
+            onDismiss = { confirmDeleteRoformerModel = false },
         )
     }
 
@@ -2948,70 +3271,248 @@ fun SettingsScreen(
     // thing being confirmed is that this device's own history is about to be
     // thrown away, and that is true whichever file gets picked.
     if (confirmImport) {
-        AlertDialog(
-            onDismissRequest = { confirmImport = false },
-            title = { Text(stringResource(R.string.import_backup_title)) },
-            text = {
-                Text(stringResource(R.string.import_backup_warning))
+        HoldToConfirmSheet(
+            title = stringResource(R.string.import_backup_title),
+            description = stringResource(R.string.import_backup_warning),
+            holdActionLabel = "Hold to Choose Backup File",
+            icon = SfIcons.FileDownload,
+            onConfirmed = {
+                importPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmImport = false
-                    importPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
-                }) {
-                    Text(stringResource(R.string.choose_file))
+            onDismiss = { confirmImport = false },
+        )
+    }
+
+    activeMigrationDialog?.let { source ->
+        val logoRes = if (source == Backup.MigrationSource.RECHORD) R.drawable.ic_rechord_logo else R.drawable.ic_bitchord_logo
+        AlertDialog(
+            onDismissRequest = { activeMigrationDialog = null },
+            icon = {
+                androidx.compose.foundation.Image(
+                    painter = painterResource(logoRes),
+                    contentDescription = source.label,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                )
+            },
+            title = { Text("Migrate from ${source.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Follow these steps to bring your ${source.label} data into Storm:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "1. Open ${source.label} → Settings → Backup & Restore → Export data.\n\n" +
+                            "2. Save the ${source.fileHint} file to your device.\n\n" +
+                            "3. Tap Select Backup below — Storm shows you an exact breakdown of everything before importing.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            if (!Backup.launchExternalApp(context, source)) {
+                                Toast.makeText(context, "${source.label} is not installed on this device", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Open ${source.label} App")
+                    }
                 }
             },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingMigrationSource = source
+                        activeMigrationDialog = null
+                        migrationImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                ) { Text("Select Backup") }
+            },
             dismissButton = {
-                TextButton(onClick = { confirmImport = false }) {
+                TextButton(onClick = { activeMigrationDialog = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
         )
     }
 
-    if (showBitChordMigrationDialog) {
+    val previewToConfirm = pendingMigrationPreview
+    val uriToConfirm = pendingMigrationUri
+    val sourceToConfirm = pendingMigrationSource
+    if (previewToConfirm != null && uriToConfirm != null && sourceToConfirm != null) {
+        val logoRes = if (sourceToConfirm == Backup.MigrationSource.RECHORD) R.drawable.ic_rechord_logo else R.drawable.ic_bitchord_logo
+        val hours = previewToConfirm.listeningMinutes / 60L
+        val mins = previewToConfirm.listeningMinutes % 60L
+        val timeLabel = if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+        val dateShort = previewToConfirm.exportedAt.take(10).ifBlank { "Unknown date" }
         AlertDialog(
-            onDismissRequest = { showBitChordMigrationDialog = false },
+            onDismissRequest = {
+                if (!migrationImporting) {
+                    pendingMigrationPreview = null
+                    pendingMigrationUri = null
+                }
+            },
             icon = {
                 androidx.compose.foundation.Image(
-                    painter = painterResource(R.drawable.ic_bitchord_logo),
-                    contentDescription = "BitChord",
+                    painter = painterResource(logoRes),
+                    contentDescription = previewToConfirm.sourceApp,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier
                         .size(44.dp)
                         .clip(RoundedCornerShape(11.dp)),
                 )
             },
-            title = { Text("Migrate from BitChord") },
+            title = { Text("Import from ${previewToConfirm.sourceApp}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
-                        text = "Follow these steps to bring your BitChord data into Storm:",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = buildString {
+                            append(previewToConfirm.sourceApp)
+                            if (previewToConfirm.versionName.isNotBlank()) append(" v${previewToConfirm.versionName}")
+                            append(" · Exported $dateShort")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = "1. Open BitChord → Settings → Backup & Restore → Export data.\n\n" +
-                            "2. Save the bitchord-backup.json file to your device.\n\n" +
-                            "3. Tap Select Backup below — Storm automatically converts and formats your listening stats, search history, and settings.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    // Toggle 1: Listening history breakdown
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                            .clickable(enabled = previewToConfirm.months > 0 && !migrationImporting) {
+                                migrationIncludeListening = !migrationIncludeListening
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Listening History & Replay",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (previewToConfirm.months > 0) {
+                                    "${context.countOfMonths(previewToConfirm.months)} · ${previewToConfirm.totalPlays} plays · ${previewToConfirm.uniqueTracks} tracks · ${previewToConfirm.uniqueArtists} artists ($timeLabel)"
+                                } else {
+                                    "No listening history in this backup"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IosSwitch(
+                            checked = migrationIncludeListening && previewToConfirm.months > 0,
+                            enabled = previewToConfirm.months > 0 && !migrationImporting,
+                            onCheckedChange = { migrationIncludeListening = it },
+                        )
+                    }
+                    // Toggle 2: Settings & preferences breakdown
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                            .clickable(enabled = previewToConfirm.settingsCount > 0 && !migrationImporting) {
+                                migrationIncludeSettings = !migrationIncludeSettings
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Settings & Preferences (${previewToConfirm.settingsCount})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val detail = buildString {
+                                if (previewToConfirm.categories.isNotEmpty()) {
+                                    append(previewToConfirm.categories.joinToString(" · "))
+                                } else {
+                                    append("No settings in this backup")
+                                }
+                                if (previewToConfirm.pinnedPlaylistsCount > 0) {
+                                    append(" · ${previewToConfirm.pinnedPlaylistsCount} pinned playlists")
+                                }
+                            }
+                            Text(
+                                text = detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IosSwitch(
+                            checked = migrationIncludeSettings && previewToConfirm.settingsCount > 0,
+                            enabled = previewToConfirm.settingsCount > 0 && !migrationImporting,
+                            onCheckedChange = { migrationIncludeSettings = it },
+                        )
+                    }
+                    if (previewToConfirm.skippedSettingsCount > 0) {
+                        Text(
+                            text = "${previewToConfirm.skippedSettingsCount} incompatible ${previewToConfirm.sourceApp}-only settings will be skipped automatically.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             confirmButton = {
+                val canConfirm = !migrationImporting && (
+                    (migrationIncludeListening && previewToConfirm.months > 0) ||
+                        (migrationIncludeSettings && previewToConfirm.settingsCount > 0)
+                    )
                 TextButton(
+                    enabled = canConfirm,
                     onClick = {
-                        showBitChordMigrationDialog = false
-                        bitChordImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        migrationImporting = true
+                        backupScope.launch {
+                            val result = Backup.importMigrationFrom(
+                                context = context,
+                                source = uriToConfirm,
+                                expected = sourceToConfirm,
+                                includeListening = migrationIncludeListening,
+                                includeSettings = migrationIncludeSettings,
+                            )
+                            migrationImporting = false
+                            pendingMigrationPreview = null
+                            pendingMigrationUri = null
+                            val msg = result.fold(
+                                onSuccess = {
+                                    "Migrated ${context.countOfMonths(it.months)} & ${it.settings} settings from ${sourceToConfirm.label}"
+                                },
+                                onFailure = {
+                                    context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
+                                },
+                            )
+                            if (sourceToConfirm == Backup.MigrationSource.RECHORD) {
+                                reChordMigrationStatus = msg
+                            } else {
+                                bitChordMigrationStatus = msg
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
                     },
-                ) { Text("Select Backup") }
+                ) { Text(if (migrationImporting) "Importing…" else "Confirm & Import") }
             },
             dismissButton = {
-                TextButton(onClick = { showBitChordMigrationDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
+                TextButton(
+                    enabled = !migrationImporting,
+                    onClick = {
+                        pendingMigrationPreview = null
+                        pendingMigrationUri = null
+                    },
+                ) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -3092,83 +3593,6 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showListenBrainzTokenDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
-
-    if (showLastfmLoginDialog) {
-        var usernameInput by remember { mutableStateOf("") }
-        var passwordInput by remember { mutableStateOf("") }
-        var lastfmError by remember { mutableStateOf<String?>(null) }
-        var lastfmLoading by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { if (!lastfmLoading) showLastfmLoginDialog = false },
-            title = { Text(stringResource(R.string.lastfm_login)) },
-            text = {
-                Column {
-                    if (lastfmError != null) {
-                        Text(
-                            text = lastfmError!!,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = usernameInput,
-                        onValueChange = { usernameInput = it },
-                        label = { Text(stringResource(R.string.username)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = passwordInput,
-                        onValueChange = { passwordInput = it },
-                        label = { Text(stringResource(R.string.password)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        lastfmLoading = true
-                        lastfmError = null
-                        scrobbleScope.launch {
-                            try {
-                                // Use the credentials supplied for this build.
-                                LastFM.initialize(
-                                    apiKey = AppSettings.lastfmApiKey.value,
-                                    secret = AppSettings.lastfmSecret.value,
-                                )
-                                LastFM.getMobileSession(usernameInput.trim(), passwordInput)
-                                    .onSuccess { auth ->
-                                        AppSettings.setLastfmSessionKey(auth.session.key)
-                                        AppSettings.setLastfmUsername(auth.session.name)
-                                        AppSettings.setLastfmEnabled(true)
-                                        showLastfmLoginDialog = false
-                                    }
-                                    .onFailure { e ->
-                                        lastfmError = e.message ?: context.getString(R.string.login_failed)
-                                    }
-                            } catch (e: Exception) {
-                                lastfmError = e.message ?: context.getString(R.string.login_failed)
-                            } finally {
-                                lastfmLoading = false
-                            }
-                        }
-                    },
-                    enabled = !lastfmLoading && usernameInput.isNotBlank() && passwordInput.isNotBlank(),
-                ) {
-                    Text(stringResource(if (lastfmLoading) R.string.signing_in else R.string.sign_in))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLastfmLoginDialog = false }, enabled = !lastfmLoading) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -3372,14 +3796,16 @@ private fun CreditProfileRow(
 @Composable
 private fun PlayerTheme.localizedLabel(): String = when (this) {
     PlayerTheme.DEFAULT -> stringResource(R.string.player_theme_default)
-    PlayerTheme.CLASSIC_POD -> stringResource(R.string.player_theme_classic_pod)
+    PlayerTheme.SIMPLE -> stringResource(R.string.player_theme_simple)
+    PlayerTheme.LEGACY -> stringResource(R.string.player_theme_legacy)
     PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster)
 }
 
 @Composable
 private fun PlayerTheme.description(): String = when (this) {
     PlayerTheme.DEFAULT -> stringResource(R.string.player_theme_default_subtitle)
-    PlayerTheme.CLASSIC_POD -> stringResource(R.string.player_theme_classic_pod_subtitle)
+    PlayerTheme.SIMPLE -> stringResource(R.string.player_theme_simple_subtitle)
+    PlayerTheme.LEGACY -> stringResource(R.string.player_theme_legacy_subtitle)
     PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster_subtitle)
 }
 
@@ -4143,25 +4569,102 @@ internal fun SliderRow(
     }
 }
 
-/** Sign out: centered, accent-coloured, no glyph — the shape of a real one. */
+/** Destructive / Reset row with smooth multi-second Hold-to-Confirm animation. */
 @Composable
 internal fun DestructiveRow(
     label: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    Box(
+    HoldToConfirmRow(
+        label = label,
+        enabled = enabled,
+        tint = MaterialTheme.colorScheme.error,
+        centered = true,
+        minHeight = 52.dp,
+        onConfirmed = onClick,
+    )
+}
+
+/** Liquid Glass model download row with live animated progress bar and MB readout. */
+@Composable
+private fun ModelDownloadProgressRow(
+    icon: ImageVector,
+    title: String,
+    fraction: Float,
+    downloadedBytes: Long,
+    totalBytes: Long,
+) {
+    val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction.coerceIn(0.02f, 1f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 260f),
+        label = "modelDlProgress",
+    )
+    val dlMb = (downloadedBytes / 1_000_000.0)
+    val totMb = (totalBytes / 1_000_000.0).coerceAtLeast(1.0)
+    val subtitleText = if (downloadedBytes > 0L) {
+        "Downloading · $pct% (${"%.1f".format(dlMb)} / ${"%.0f".format(totMb)} MB)"
+    } else {
+        "Downloading · $pct% (${"%.0f".format(totMb)} MB)"
+    }
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 15.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = ROW_INSET, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(ICON_SIZE),
+            )
+            Spacer(Modifier.width(ICON_GAP))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "$pct%",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = ICON_SIZE + ICON_GAP)
+                .height(8.dp)
+                .clip(Capsule())
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                .border(0.6.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f), Capsule()),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animatedFraction)
+                    .fillMaxHeight()
+                    .clip(Capsule())
+                    .background(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                                MaterialTheme.colorScheme.primary,
+                            ),
+                        ),
+                    ),
+            )
+        }
     }
 }
 
@@ -4231,10 +4734,12 @@ internal fun SegmentedControl(
 enum class SettingsCategory(@param:StringRes val title: Int) {
     DOWNLOADS(R.string.downloads),
     PLAYBACK(R.string.playback),
+    KARAOKE(R.string.karaoke_setting),
     CONTENT_PREFERENCES(R.string.content_preferences),
     APPEARANCE(R.string.appearance),
     LOCAL_MUSIC(R.string.local_music),
     STORAGE(R.string.storage),
+    NETWORK(R.string.network),
     YOUR_DATA(R.string.your_data),
     MISCELLANEOUS(R.string.miscellaneous),
     LANGUAGE(R.string.language),
@@ -4246,10 +4751,12 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
         get() = when (this) {
             DOWNLOADS -> SfIcons.Download
             PLAYBACK -> SfIcons.PlayCircle
+            KARAOKE -> Icons.Rounded.MicExternalOn
             CONTENT_PREFERENCES -> SfIcons.Video
             APPEARANCE -> SfIcons.Appearance
             LOCAL_MUSIC -> SfIcons.LibraryMusic
             STORAGE -> SfIcons.Storage
+            NETWORK -> SfIcons.Wifi
             YOUR_DATA -> SfIcons.YourData
             MISCELLANEOUS -> SfIcons.Miscellaneous
             LANGUAGE -> SfIcons.Language
@@ -4484,30 +4991,27 @@ private fun StormChangelogDialog(
 ) {
     val entries = remember {
         listOf(
-            "Liquid Glass Engine & Customization" to listOf(
-                "Unified 1-layer Convx Liquid Glass engine across both Mini Player and Bottom Navigation Bar + Search circle.",
-                "Glasmio Liquid Glass sliders, Liquid / Blur / Transparent / Crystal presets, and iOS 3-tab Color Picker (Grid, Spectrum, Sliders).",
-                "Isolated Refraction Test with normal album covers that never collapses the real bottom bar.",
-                "Progressive Blur moved into Liquid Glass with customizable bleed depth slider.",
-                "Clean SF-style monochrome iOS icons across every Liquid Glass option.",
+            "Flagship Player Editor & Liquid Glass" to listOf(
+                "Rebuilt the Flagship Player Editor as a Glasmio Liquid Glass sheet with smooth morph animations, real measured element outlines, and isolated touch layers.",
+                "Restricted Style Editing to Flagship only, moved Hide Player Handle into Flagship Overview, and upgraded Background Blur to full 0%–100% removal and extra bloom.",
+                "Top-only drag coordinates banner with smooth fade and blur-fade animations on both pill and text, plus Hold-to-Reset confirmation.",
+                "Thick Glasmio Liquid Glass sheets for Audio Output, Karaoke Mixer, and Cached Lyrics, plus hold-to-slide Home & 3-dot menus.",
             ),
-            "Player Styles, Previews & Transitions" to listOf(
-                "Mochy Styles selector with 1:1 animations, accidental-tap guard until animation settles, and zero-overhead snapshot mirroring.",
-                "Fixed Appearance player theme preview cutoff with exact aspect-ratio fit mirroring.",
-                "Smooth small-to-big shared-element album cover transitions across Home, Search, Library, Radio, and Detail screens.",
-                "Removed Turntable theme to focus on Default, Classic Pod, and Poster.",
+            "Karaoke & Lyrics Fixes" to listOf(
+                "Fixed Lyrics open/close crashes and Karaoke sheet crashes, plus fixed Karaoke 4-stem & BS-RoFormer separation pipeline, downloads/cache lookup, and cold-start detection.",
+                "Added `[bg:]` background vocal rows and fixed double-stamped syllable splitting in Enhanced LRC & LRCLIB lyrics (BitChord v1.11.1).",
+                "Added playback-synced lyrics strip marquee, HTML entity decoding, duet `v1:`/`v2:` tag stripping, and RTL Arabic/Hebrew lyrics support (BitChord v1.11).",
             ),
-            "Performance & Navigation" to listOf(
-                "Eliminated tab-switching frame drops by removing full-screen tab blur and bounding Coil 3 concurrent image decodes.",
-                "Smoother Home scrolling, 3-dot menus, and Video Canvas playback with zero FPS drops.",
-                "Glasmio Liquid Glass segmented filter slider in Search (All, Songs, Videos, Albums, Artists, Playlists).",
+            "Playback & Stream Recovery (BitChord v1.11 & v1.11.1)" to listOf(
+                "Added YouTube stream refusal recovery: PlayabilityLog diagnostics, per-network IPv4 dual-stack fallback, signed-in WEB_REMIX priority with backoff, 1.5s hedged audio asks, visionOS audio & video fallbacks, and NewPipe video-only fallback.",
+                "Fixed shared OkHttp dispatcher shutdown on Ktor client close and moved connection eviction off the main thread.",
+                "Added Queue Playback Redesign with smooth header transitions, AutoMix toggle, AC-4 Dolby Atmos platform decoding, LDAC suggestion, and Auto-play on Bluetooth connection.",
             ),
-            "Audio Decoders, Sources & Listen Together" to listOf(
-                "Per-format Audio Decoders (incl. Rust Symphonia in-process codecs) with master morph toggle, Liquid Glass switches, and spring drag-reorder.",
-                "Source Threads (1–3 concurrent downloads/streams) and spring drag-reorder in Sources, plus Serein Music featured source.",
-                "Listen Together Direct IP-to-IP mode (peer-to-peer with no relay protection) with security warning.",
-                "Developer Options: real-time FPS counter, Bypass Sources Output Restriction, and Bypass Streaming-Only Restriction.",
-                "Storm Fonts hosted directly on GitHub with smooth crossfade transitions and strict .ttf/.otf file picking.",
+            "Home, Sources, Scrobbling & Android Auto (BitChord v1.11)" to listOf(
+                "Added Home Speed Dial grid with skeleton, YouTube category chips, customizable Home section layout, and Keep Screen On in Now Playing.",
+                "Added Resonance scrobbling, configurable addon proxy & local-network plain-HTTP addons, Replace Videos with Tracks, and credited artist picker.",
+                "Overhauled Android Auto (4 root tabs, sharp inline covers, Listen Together in the car) and fixed Spotify sign-in, Last.fm sign-in, Cast volume, Discord preview, and History removal.",
+                "Added in-app haptic feedback switch, playlist song suggestions, and Swedish & Persian translations.",
             ),
         )
     }
@@ -4648,4 +5152,38 @@ private fun StormDiscordCard(
             }
         }
     }
+}
+
+/** Custom 3:4 portrait box icon for the 3:4 Cover Art appearance setting. */
+private val AspectRatio34Icon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "AspectRatio34",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        // 3:4 portrait frame (width 14, height 18.6 -> 3:4 ratio), centered at (12, 12)
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+                "M7,2.5 H17 A2,2 0 0 1 19,4.5 V19.5 A2,2 0 0 1 17,21.5 H7 A2,2 0 0 1 5,19.5 V4.5 A2,2 0 0 1 7,2.5 Z",
+            ).toNodes(),
+            fill = null,
+            stroke = androidx.compose.ui.graphics.SolidColor(Color.White),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+        // Small inner corner brackets representing 3:4 framing
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+                "M8.5,8.5 V6.5 H10.5 M15.5,15.5 V17.5 H13.5",
+            ).toNodes(),
+            fill = null,
+            stroke = androidx.compose.ui.graphics.SolidColor(Color.White),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+    }.build()
 }

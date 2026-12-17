@@ -41,20 +41,23 @@ internal val StudioSpring: AnimationSpec<Float> = spring(dampingRatio = 0.88f, s
 class Motion internal constructor(private val scope: CoroutineScope, initial: Float = 0f) {
     private val state = mutableFloatStateOf(initial)
     private var job: Job? = null
+    private var isSettling by mutableStateOf(false)
 
     var value: Float
         get() = state.floatValue
         set(v) {
             job?.cancel()
             job = null
+            isSettling = false
             state.floatValue = v
         }
 
-    val settling: Boolean get() = job?.isActive == true
+    val settling: Boolean get() = isSettling
 
     fun stop() {
         job?.cancel()
         job = null
+        isSettling = false
     }
 
     fun animateTo(
@@ -66,13 +69,22 @@ class Motion internal constructor(private val scope: CoroutineScope, initial: Fl
         job?.cancel()
         val from = state.floatValue
         if (abs(from - target) < 0.0005f && abs(velocity) < 0.01f) {
+            job = null
+            isSettling = false
             state.floatValue = target
             onEnd?.invoke()
             return
         }
+        isSettling = true
         job = scope.launch {
-            animate(from, target, velocity, spec) { v, _ -> state.floatValue = v }
-            onEnd?.invoke()
+            try {
+                animate(from, target, velocity, spec) { v, _ -> state.floatValue = v }
+                onEnd?.invoke()
+            } finally {
+                if (job === coroutineContext[Job]) {
+                    isSettling = false
+                }
+            }
         }
     }
 }
@@ -96,6 +108,11 @@ class PlayerStudioState internal constructor(
 
     /** Index of the currently active live player style. */
     var livePage by mutableIntStateOf(0)
+
+    /** Smooth Edit-mode camera focus zoom & pan shared by live player & preview cards. */
+    var editFocusScale by mutableFloatStateOf(1f)
+    var editFocusPanX by mutableFloatStateOf(0f)
+    var editFocusPanY by mutableFloatStateOf(0f)
 
     val engaged: Boolean
         get() = stage != StudioStage.PLAYER || selector.value > 0.0005f
@@ -134,6 +151,9 @@ class PlayerStudioState internal constructor(
         stage = target
         when (target) {
             StudioStage.PLAYER -> {
+                editFocusScale = 1f
+                editFocusPanX = 0f
+                editFocusPanY = 0f
                 if (handoff.value > 0f) {
                     handoff.animateTo(
                         0f,
@@ -159,6 +179,9 @@ class PlayerStudioState internal constructor(
         selector.value = 0f
         handoff.value = 0f
         page.value = livePage.toFloat()
+        editFocusScale = 1f
+        editFocusPanX = 0f
+        editFocusPanY = 0f
     }
 }
 

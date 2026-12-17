@@ -184,6 +184,29 @@ interface PlayerHost {
      */
     @Composable
     fun LyricsShareSheet(hazeState: HazeState, request: LyricsShareRequest, onDismiss: () -> Unit) = Unit
+
+    @Composable
+    fun AudioOutputSheet(
+        hazeState: HazeState,
+        accountName: String?,
+        onDismiss: () -> Unit,
+        onOpenPipeline: () -> Unit,
+        onOpenCast: () -> Unit,
+        modifier: Modifier,
+    ) = DefaultAudioOutputSheet(
+        hazeState = hazeState,
+        accountName = accountName,
+        onDismiss = onDismiss,
+        onOpenPipeline = onOpenPipeline,
+        onOpenCast = onOpenCast,
+        modifier = modifier,
+    )
+
+    @Composable
+    fun KaraokeSheet(
+        onDismiss: () -> Unit,
+        onTouch: () -> Unit,
+    ) = DefaultKaraokeSheet(onDismiss = onDismiss, onTouch = onTouch)
 }
 
 private val NoCast = MutableStateFlow(CastUi())
@@ -263,16 +286,22 @@ object PlayerPlatform {
 /** The settings the player reads, named and typed as the phone's AppSettings has them. */
 interface PlayerSettingsSource {
     val animatedCanvas: StateFlow<Boolean>
+    val disableArtistVideo: StateFlow<Boolean>
     val audioQualityCellular: StateFlow<AudioQuality>
     val audioQualityWifi: StateFlow<AudioQuality>
     val canvasOverCellular: StateFlow<Boolean>
     val fullBleedArtwork: StateFlow<Boolean>
+    val portraitCoverArt: StateFlow<Boolean>
     val showTotalDuration: StateFlow<Boolean>
     val hideSongStatus: StateFlow<Boolean>
     /** Hides the lyrics preview strip on the main and mini player screens. */
     val hideLyricsPreview: StateFlow<Boolean>
     val showQueueHistory: StateFlow<Boolean>
     val hideVolumeBar: StateFlow<Boolean>
+    /** Hides the drag handle at the top of the main player. */
+    val hidePlayerHandle: StateFlow<Boolean>
+    /** Keeps the screen awake while Now Playing is open. */
+    val keepScreenOn: StateFlow<Boolean>
     /** Hide the device status bar while the player is up. Always false where there is none. */
     val hideStatusBar: StateFlow<Boolean>
     val lastPlayerScreen: StateFlow<LastPlayerScreen>
@@ -302,6 +331,7 @@ interface PlayerSettingsSource {
      * there is nothing to say beyond [smartAnalysis].
      */
     val automixDetail: StateFlow<String?>
+    val automixCooling: StateFlow<Boolean>
     val smartFadeEnabled: StateFlow<Boolean>
     val autoMixArtwork: StateFlow<AutoMixArtworkPreferences> get() = defaultAutoMixArtwork
     /** True only while an analysed Automix transition is audibly mixing two tracks. */
@@ -319,9 +349,24 @@ interface PlayerSettingsSource {
     val syncedLyrics: StateFlow<Boolean>
     val translationLanguage: StateFlow<String>
     val versionAlignmentInProgress: StateFlow<Boolean>
+    val karaokeFeature: StateFlow<Boolean>
+    val karaokeEnabled: StateFlow<Boolean>
+    val karaokeMix: StateFlow<KaraokeMix>
+    val karaokeStatus: StateFlow<KaraokeStatus>
+    val karaokeProgress: StateFlow<Float> get() = defaultZeroFloat
+    val karaokeEngineMode: StateFlow<Int> get() = defaultZeroInt
+    val karaokeUnsupported: StateFlow<Boolean>
+    val playerPlayButtonScale: StateFlow<Float> get() = defaultOneFloat
+    val playerSkipButtonScale: StateFlow<Float> get() = defaultOneFloat
+    val playerSeekBarThicknessDp: StateFlow<Float> get() = defaultSeekThicknessFloat
+    val playerVolumeBarThicknessDp: StateFlow<Float> get() = defaultVolumeThicknessFloat
+    val playerLayoutCustomization: StateFlow<PlayerLayoutCustomization> get() = defaultPlayerLayoutCustomization
 
     fun setLastPlayerScreen(value: LastPlayerScreen)
     fun setLyricsOffsetMs(value: Int)
+    fun setKaraokeEnabled(on: Boolean)
+    fun setKaraokeLevel(stem: KaraokeStem, value: Float)
+    fun setKaraokeEngineMode(mode: Int) {}
     /** Whether the mix popup is up, so the host lays out [smartMixPreview] for it. */
     fun setMixViewOpen(open: Boolean)
 }
@@ -331,6 +376,13 @@ internal val PlayerSettings: PlayerSettingsSource
     get() = PlayerPlatform.host.settings
 
 private val defaultAutoMixArtwork: StateFlow<AutoMixArtworkPreferences> = MutableStateFlow(AutoMixArtworkPreferences())
+private val defaultZeroFloat: StateFlow<Float> = MutableStateFlow(0f)
+private val defaultZeroInt: StateFlow<Int> = MutableStateFlow(0)
+private val defaultOneFloat: StateFlow<Float> = MutableStateFlow(1f)
+private val defaultSeekThicknessFloat: StateFlow<Float> = MutableStateFlow(7f)
+private val defaultVolumeThicknessFloat: StateFlow<Float> = MutableStateFlow(6f)
+private val defaultPlayerLayoutCustomization: StateFlow<PlayerLayoutCustomization> =
+    MutableStateFlow(PlayerLayoutCustomization.Default)
 
 /** The lyric offset sheet's range, in milliseconds either way. */
 const val MIN_LYRICS_OFFSET_MS = -5_000

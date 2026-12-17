@@ -52,6 +52,8 @@ AGENTS.md
 .claude/
 
 # Local reference repos & non-mobile targets (excluded from mobile repo)
+BitChord-main/
+rust rework/
 Classipod-master/
 Convx-main/
 /Glasmio/

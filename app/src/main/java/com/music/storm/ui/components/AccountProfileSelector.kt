@@ -110,6 +110,7 @@ internal object AccountAvatarAnchor {
     @JvmField var bounds: Rect? = null
     var morphing: Boolean by mutableStateOf(false)
     var morphProgress: Float by mutableFloatStateOf(0f)
+    val dragSelection: GlasmioMenuDragSelection = GlasmioMenuDragSelection()
 }
 
 /**
@@ -166,7 +167,7 @@ fun AccountProfileSelector(
     }
 
     val liquidMotion = remember { LiquidMenuMorphMotion() }
-    val menuDrag = remember { GlasmioMenuDragSelection() }
+    val menuDrag = AccountAvatarAnchor.dragSelection
     val interactiveHighlight = remember(scope) { InteractiveHighlight(scope) }
     val scrimAlpha = remember { Animatable(0f) }
     // 0f = avatar crisp & visible, 1f = avatar blurred & hidden while menu is open.
@@ -518,8 +519,19 @@ private fun ProfileRow(
     onRemove: () -> Unit,
 ) {
     val description = stringResource(if (selected) R.string.selected_account else R.string.switch_account)
+    if (managing) {
+        HoldToConfirmRow(
+            label = "${stringResource(R.string.sign_out)} · ${profile.name}",
+            onConfirmed = onRemove,
+            tint = MaterialTheme.colorScheme.error,
+            centered = false,
+            minHeight = 56.dp,
+            modifier = Modifier.clip(Capsule()),
+        )
+        return
+    }
     val highlight = rememberMenuItemHighlight()
-    val action = if (managing) onRemove else onClick
+    val action = onClick
     Row(
         Modifier
             .fillMaxWidth()

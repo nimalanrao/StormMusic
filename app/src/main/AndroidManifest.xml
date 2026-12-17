@@ -3,6 +3,14 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Package visibility for "Open BitChord App" and "Open ReChord App" migration shortcuts. -->
+    <queries>
+        <package android:name="com.music.bitchord" />
+        <package android:name="com.music.bitchord.dev" />
+        <package android:name="com.music.rechord" />
+        <package android:name="com.rechord.preview" />
+    </queries>
     <!-- Tells Wi-Fi from mobile data, so the matching quality ceiling applies. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -73,7 +81,7 @@
         android:allowBackup="true"
         android:appCategory="audio"
         android:hardwareAccelerated="true"
-        android:usesCleartextTraffic="false"
+        android:usesCleartextTraffic="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

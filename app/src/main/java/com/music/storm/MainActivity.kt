@@ -21,12 +21,8 @@ import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import com.music.storm.ui.components.LocalNavAnimatedVisibilityScope
-import com.music.storm.ui.components.LocalSharedTransitionScope
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -284,9 +280,11 @@ import com.music.storm.ui.launch.launchRise
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.glassBackdropSource
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop as glasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
+import io.github.neoruaa.glasmio.ui.LocalPlayerGlasmioBackdrop
 import com.music.storm.ui.components.SongActionsMenu
 import com.music.storm.ui.components.HeldContextMenu
 import com.music.storm.ui.components.HeldItem
@@ -379,9 +377,6 @@ import com.music.storm.ui.player.studio.holdAnywhere
 import com.music.storm.ui.player.studio.playHoldRamp
 import com.music.storm.ui.player.studio.rememberPlayerStudioState
 import com.music.storm.ui.player.studio.studioSheetLayer
-import com.music.storm.ui.player.classicpod.ClassicPodColor
-import com.music.storm.ui.player.classicpod.ClassicPodHaptics
-import com.music.storm.ui.player.classicpod.ClassicPodPlayerScreen
 import com.music.storm.ui.player.poster.PosterPlayerScreen
 import com.music.storm.ui.player.rememberMiniAutoMixArtwork
 import com.music.storm.ui.player.QueueBulkAction
@@ -811,6 +806,10 @@ private fun StormApp(
     }
     var editingPartyServer by remember { mutableStateOf(false) }
     var editingSignatureApi by remember { mutableStateOf(false) }
+    var showCustomizeHome by remember { mutableStateOf(false) }
+    var showProxyEditor by remember { mutableStateOf(false) }
+    var showResonanceLogin by remember { mutableStateOf(false) }
+    val homeLayout by AppSettings.homeLayout.collectAsStateWithLifecycle()
     var librarySortMenuOpen by remember { mutableStateOf(false) }
     var showLyricsSources by remember { mutableStateOf(false) }
     var showAppLanguage by remember { mutableStateOf(false) }
@@ -994,15 +993,29 @@ private fun StormApp(
         if (reorderTarget?.browseId != detail?.browseId) reorderTarget = null
     }
 
+    val hideStatusBarInPlayer by AppSettings.hideStatusBarInPlayer.collectAsStateWithLifecycle()
     SystemBarIcons(
         dark = !darkTheme && !showNowPlaying && route != AppRoute.Replay && replayStory == null && !onboardingVisible,
     )
+    com.music.storm.ui.theme.HideStatusBar(showNowPlaying && hideStatusBarInPlayer)
 
     val homeState by viewModel.home.collectAsStateWithLifecycle()
+    val homeChips by viewModel.homeChips.collectAsStateWithLifecycle()
+    val selectedHomeChip by viewModel.selectedHomeChip.collectAsStateWithLifecycle()
+    val homeChipFeed by viewModel.homeChipFeed.collectAsStateWithLifecycle()
+    val homeChipLoadingMore by viewModel.homeChipLoadingMore.collectAsStateWithLifecycle()
     val hideRecents by AppSettings.hideRecents.collectAsStateWithLifecycle()
     val hideHomeVideos by AppSettings.hideHomeVideos.collectAsStateWithLifecycle()
     val hideTopPicks by AppSettings.hideTopPicks.collectAsStateWithLifecycle()
     val hideHomeMoods by AppSettings.hideHomeMoods.collectAsStateWithLifecycle()
+    val hideHomeChips by AppSettings.hideHomeChips.collectAsStateWithLifecycle()
+    LaunchedEffect(hideHomeChips) {
+        if (hideHomeChips && viewModel.selectedHomeChip.value != null) viewModel.selectHomeChip(null)
+    }
+    val visibleHomeChipFeed = remember(homeChipFeed, hideHomeVideos) {
+        val loaded = homeChipFeed as? UiState.Success
+        if (loaded != null && hideHomeVideos) UiState.Success(loaded.data.withoutVideos()) else homeChipFeed
+    }
     // Only what Home draws: Top Picks reads the unfiltered feed from the view model.
     val visibleHomeState = remember(homeState, hideHomeVideos, hideRecents) {
         val loaded = homeState as? UiState.Success
@@ -2766,78 +2779,12 @@ private fun StormApp(
             }
         val storedPlayerTheme by AppSettings.playerTheme.collectAsStateWithLifecycle()
         val activePlayerTheme = themeOverride ?: storedPlayerTheme
-        val activePodColorName by AppSettings.classicPodColor.collectAsStateWithLifecycle()
-        val activePodClickSound by AppSettings.classicPodClickSound.collectAsStateWithLifecycle()
-        val activePodHapticsName by AppSettings.classicPodHaptics.collectAsStateWithLifecycle()
         val posterVisualizer by AppSettings.posterVisualizer.collectAsStateWithLifecycle()
         val posterVisualizerScale by AppSettings.posterVisualizerScale.collectAsStateWithLifecycle()
         val posterBackground by AppSettings.posterBackground.collectAsStateWithLifecycle()
         val posterSeekArc by AppSettings.posterSeekArc.collectAsStateWithLifecycle()
         var posterSubScreen by remember(activePlayerTheme) { mutableStateOf<com.music.storm.data.settings.LastPlayerScreen?>(null) }
-        if (activePlayerTheme == PlayerTheme.CLASSIC_POD) {
-            ClassicPodPlayerScreen(
-                song = displayedSong,
-                isPlaying = player.isPlaying,
-                positionMs = player.position.positionMs,
-                durationMs = player.durationMs,
-                queue = player.queue,
-                queueIndex = player.queueIndex,
-                repeatMode = player.repeatMode,
-                shuffleEnabled = shuffleEnabled,
-                isLiked = likeStatusOf(displayedSong) == LikeStatus.LIKE,
-                lyrics = lyrics,
-                darkLcd = darkTheme,
-                shellColor = ClassicPodColor.fromName(activePodColorName),
-                customShellStyle = ClassicPodColor.parseCustomColor(activePodColorName)
-                    ?.let(ClassicPodColor::styleForCustomColor),
-                clickSoundEnabled = activePodClickSound,
-                haptics = ClassicPodHaptics.fromName(activePodHapticsName),
-                onShellColorChange = { AppSettings.setClassicPodColor(it.name) },
-                onPlayPause = { togglePlayPause() },
-                onNext = { controller?.seekToNextMediaItem() },
-                onPrevious = { controller?.seekToPrevious() },
-                onSeekFraction = { fraction ->
-                    controller?.let { p ->
-                        val duration = p.duration
-                        if (duration > 0) {
-                            p.seekTo(
-                                (fraction * duration).toLong()
-                                    .coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L)),
-                            )
-                        }
-                    }
-                },
-                onJumpToQueueIndex = { index ->
-                    controller?.let { c ->
-                        val historySong = player.queue.getOrNull(index)
-                            ?.takeIf { index < c.currentMediaItemIndex }
-                        if (historySong == null) {
-                            c.seekTo(index, 0L)
-                            c.play()
-                        } else {
-                            scope.launch {
-                                if (!c.replayFromHistory(index, historySong)) c.seekTo(index, 0L)
-                                c.play()
-                            }
-                        }
-                    }
-                },
-                onToggleShuffle = { controller?.toggleShuffle() },
-                onCycleRepeat = {
-                    controller?.let {
-                        val next = when (it.repeatMode) {
-                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                            else -> Player.REPEAT_MODE_OFF
-                        }
-                        AppSettings.setRepeatMode(next)
-                        it.repeatMode = next
-                    }
-                },
-                onToggleLike = { toggleLikeOf(displayedSong) },
-                onDismiss = { dismissPlayer() },
-            )
-        } else if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen == null) {
+        if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen == null) {
             PosterPlayerScreen(
                 song = displayedSong,
                 isPlaying = player.isPlaying,
@@ -2984,6 +2931,8 @@ private fun StormApp(
             hasPrevious = player.hasPrevious,
             hasNext = player.hasNext,
             repeatMode = player.repeatMode,
+            queueRepeatMode = player.queueRepeatMode,
+            queuePresentationPending = player.queuePresentationPending,
             shuffleEnabled = shuffleEnabled,
             autoplayEnabled = autoplayEnabled,
             signedIn = signedIn,
@@ -3223,7 +3172,11 @@ private fun StormApp(
 
     val coveredByPlayer by remember(convxPlayerSheetState, playerSong) {
         derivedStateOf {
-            playerSong != null && !convxPlayerSheetState.isCollapsed && convxPlayerSheetState.progress >= 1f
+            playerSong != null &&
+                convxPlayerSheetState.isExpanded &&
+                !convxPlayerSheetState.isDragging &&
+                !PlayerMorph.active &&
+                convxPlayerSheetState.progress >= 0.999f
         }
     }
     LaunchedEffect(playerSong == null) {
@@ -3258,6 +3211,9 @@ private fun StormApp(
         BackHandler(enabled = choosingSourceQuality != null) { choosingSourceQuality = null }
         BackHandler(enabled = editingPartyServer) { editingPartyServer = false }
         BackHandler(enabled = editingSignatureApi) { editingSignatureApi = false }
+        BackHandler(enabled = showCustomizeHome) { showCustomizeHome = false }
+        BackHandler(enabled = showProxyEditor) { showProxyEditor = false }
+        BackHandler(enabled = showResonanceLogin) { showResonanceLogin = false }
 
         // On a tablet the page and the player stand side by side rather than
         // one over the other: everything a phone stacks in a single column —
@@ -3268,6 +3224,23 @@ private fun StormApp(
         // Everything a page's menu floats over, and so what [pageBackdrop]
         // takes its still of; the menus themselves are drawn outside it. On the
         // window's background, which the pages don't paint: see `paintBackdrop`.
+        // Measure physical display corner radius once at app launch (API 31+) so the
+        // depth-effect pushback background curves match the phone's actual display corners.
+        val depthHostView = LocalView.current
+        val depthDensity = LocalDensity.current
+        val deviceCornerPx = remember(depthHostView, depthDensity) {
+            val fallbackPx = with(depthDensity) { 44.dp.toPx() }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val insets = depthHostView.rootWindowInsets
+                val topLeft = insets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
+                val topRight = insets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f
+                val detected = maxOf(topLeft, topRight)
+                if (detected > 0f) detected.coerceAtLeast(with(depthDensity) { 38.dp.toPx() }) else fallbackPx
+            } else {
+                fallbackPx
+            }
+        }
+        IsolatedBox {
         Row(
             Modifier
                 .fillMaxSize()
@@ -3287,7 +3260,7 @@ private fun StormApp(
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                             translationY = 0f
                             alpha = 1f - 0.34f * depth
-                            shape = RoundedCornerShape(32.dp.toPx() * depth)
+                            shape = RoundedCornerShape(deviceCornerPx * depth)
                             clip = true
                         }
                     }
@@ -3300,10 +3273,7 @@ private fun StormApp(
         ) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 val settingsBlurHolder = remember { BooleanArray(1) }
-                @OptIn(ExperimentalSharedTransitionApi::class)
-                SharedTransitionLayout(Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-                        AnimatedContent(
+                AnimatedContent(
                     // Whatever is on top of the back stack — see [AppNavigator].
                     targetState = when {
                         visibleEntry != null -> AppDestination.Route(visibleEntry)
@@ -3393,7 +3363,7 @@ private fun StormApp(
                                 !glassSamplesBackdrop -> Modifier
                                 useLegacyGlass -> Modifier.layerBackdrop(appBackdrop)
                                 else -> Modifier
-                                    .glassBackdropSource(glasmioPageBackdrop)
+                                    .glasmioLayerBackdrop(glasmioPageBackdrop, reuseContent = false)
                                     .trackBackdropPosition(glasmioPageBackdrop)
                             },
                         )
@@ -3541,6 +3511,7 @@ private fun StormApp(
                                 onSignOut = { viewModel.signOut() },
                                 onOpenListenBrainzLogin = { showListenBrainzLogin = true },
                                 onOpenLastfmLogin = { showLastfmLogin = true },
+                                onOpenResonanceLogin = { showResonanceLogin = true },
                                 onOpenDiscord = { navigator.push(AppRoute.Discord) },
                                 onOpenSpotify = { navigator.push(AppRoute.Spotify) },
                                 contentPadding = listPadding,
@@ -3651,6 +3622,8 @@ private fun StormApp(
                                 onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
                                 onAppLanguage = { showAppLanguage = true },
                                 onEditSignatureApi = { editingSignatureApi = true },
+                                onCustomizeHome = { showCustomizeHome = true },
+                                onEditProxy = { showProxyEditor = true },
                                 onConfirmBitPerfect = { confirmBitPerfect = it },
                                 onConfirmFixedVolume = { confirmFixedVolume = true },
                                 contentPadding = listPadding,
@@ -3904,7 +3877,7 @@ private fun StormApp(
                             TAB_HOME -> {
                                 ReportLaunchHomeComposed()
                                 HomeScreen(
-                                state = visibleHomeState,
+                                state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
                                 listState = homeListState,
                                 currentSong = player.song,
                                 isPlaying = player.isPlaying,
@@ -3931,13 +3904,16 @@ private fun StormApp(
                                     }
                                 },
                                 onItemLongPress = onShelfLongPress,
-                                onRetry = viewModel::loadHome,
+                                onRetry = { selectedHomeChip?.let(viewModel::selectHomeChip) ?: viewModel.loadHome() },
                                 refreshing = MainViewModel.Feed.HOME in refreshing,
                                 onRefresh = { viewModel.refresh(MainViewModel.Feed.HOME) },
                                 pullState = homePull,
                                 contentPadding = listPadding,
-                                onLoadMore = viewModel::loadMoreHome,
-                                loadingMore = homeLoadingMore,
+                                onLoadMore = if (selectedHomeChip != null) viewModel::loadMoreHomeChip else viewModel::loadMoreHome,
+                                loadingMore = if (selectedHomeChip != null) homeChipLoadingMore else homeLoadingMore,
+                                chips = homeChips,
+                                selectedChip = selectedHomeChip,
+                                onChipSelect = if (hideHomeChips) null else { chip -> viewModel.selectHomeChip(chip) },
                                 recentlyPlayedLoading = homeRecentlyPlayedLoading && !hideRecents,
                                 topPicks = topPicks,
                                 topPicksLoading = topPicksLoading,
@@ -3949,6 +3925,7 @@ private fun StormApp(
                                 // Nothing on Home is seen while the greeting covers it.
                                 artworkMotion = artworkMotion,
                                 replayYear = null,
+                                homeLayout = homeLayout,
                                 onTopPickLongPress = { pick ->
                                     pick.browseId?.let { browseId ->
                                         onShelfLongPress(
@@ -4304,7 +4281,6 @@ private fun StormApp(
                     ) {
                         CompositionLocalProvider(
                             LocalPlayingBarsMotion provides barsMotion,
-                            LocalNavAnimatedVisibilityScope provides this@AnimatedContent,
                         ) {
                             if (destination is AppDestination.Tab) {
                                 pageContent()
@@ -4313,8 +4289,6 @@ private fun StormApp(
                                 pageStates.SaveableStateProvider(key, pageContent)
                             }
                         }
-                    }
-                }
                     }
                 }
 
@@ -4756,6 +4730,10 @@ private fun StormApp(
                                     } else navigator.push(AppRoute.Settings)
                                 },
                                 onSwipeProfile = { forward -> viewModel.stepProfile(forward) },
+                                onHoldOpen = {
+                                    if (signedIn) viewModel.loadChannels()
+                                    showAccountSelector = true
+                                },
                             )
                         }
                     },
@@ -4938,6 +4916,7 @@ private fun StormApp(
                 }
             }
 
+        }
         }
 
         val playerRaised = showNowPlaying && playerSong != null
@@ -5371,13 +5350,15 @@ private fun StormApp(
             )
         }
         // ---- In-window Convx morphing Now Playing sheet (morphs directly out of the MiniPlayer pill) ----
+        IsolatedBox {
         if (playerSong != null) {
             BackHandler(enabled = reducePlayerMotion && playerRaised && songActions == null) {
                 dismissPlayer()
             }
             val playerMenuHaze = remember { HazeState() }
             val studio = rememberPlayerStudioState()
-            val studioStyles = remember { listOf(PlayerTheme.DEFAULT, PlayerTheme.CLASSIC_POD, PlayerTheme.POSTER) }
+            val studioStyles = remember { listOf(PlayerTheme.DEFAULT, PlayerTheme.POSTER) }
+            val flagshipBoundsRegistry = remember { com.music.storm.ui.player.PlayerElementBoundsRegistry() }
             val activePlayerThemeForSnap by AppSettings.playerTheme.collectAsStateWithLifecycle()
             val snapshotLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
             var capturePlayerSnapshot by remember { mutableStateOf(false) }
@@ -5449,7 +5430,7 @@ private fun StormApp(
                                     Modifier
                                 } else {
                                     Modifier
-                                        .glassBackdropSource(glasmioPlayerBackdrop)
+                                        .glasmioLayerBackdrop(glasmioPlayerBackdrop, reuseContent = false)
                                         .trackBackdropPosition(glasmioPlayerBackdrop)
                                 },
                             )
@@ -5464,49 +5445,56 @@ private fun StormApp(
                                 if (reduceDynamicBlur) Modifier else Modifier.hazeSource(playerMenuHaze),
                             ),
                     ) {
-                        CompositionLocalProvider(LocalPlayerDock provides activeDock) {
+                        val liveOwnsFlagshipBounds = studio.engaged &&
+                            studio.livePage == studioStyles.indexOf(PlayerTheme.DEFAULT) &&
+                            activePlayerThemeForSnap == PlayerTheme.DEFAULT
+                        CompositionLocalProvider(
+                            LocalPlayerDock provides activeDock,
+                            LocalPlayerGlasmioBackdrop provides glasmioPlayerBackdrop,
+                            com.music.storm.ui.player.LocalPlayerElementBounds provides
+                                if (liveOwnsFlagshipBounds) flagshipBoundsRegistry else null,
+                        ) {
                             nowPlaying(playerSong, null)
                         }
                     }
-                    PlayerSelectorOverlay(
-                        studio = studio,
-                        styles = studioStyles,
-                        onSet = { index, velocity ->
-                            val picked = studioStyles[index]
-                            val changed = picked != AppSettings.playerTheme.value
-                            if (changed) AppSettings.setPlayerTheme(picked)
-                            studio.settleOn(index, restyled = changed, velocity = velocity)
-                        },
-                        onEdit = { index ->
-                            val picked = studioStyles[index]
-                            AppSettings.setPlayerTheme(picked)
-                            studio.reset()
-                            dismissPlayer()
-                            navigator.pushAll(
-                                AppRoute.Settings,
-                                AppRoute.SettingsSection(com.music.storm.ui.screens.SettingsCategory.APPEARANCE),
-                            )
-                        },
-                        previewContent = { style ->
-                            // Mirror cached GPU snapshot if available instead of double-rendering a full
-                            // second live player tree, saving GPU & CPU resources.
-                            val mirrored = PlayerSnapshotCache.get(style, playerSong.videoId)
-                            if (mirrored != null) {
-                                androidx.compose.foundation.Image(
-                                    bitmap = mirrored,
-                                    contentDescription = style.name,
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black),
+                    CompositionLocalProvider(
+                        LocalPlayerGlasmioBackdrop provides glasmioPlayerBackdrop,
+                        com.music.storm.ui.player.LocalPlayerElementBounds provides flagshipBoundsRegistry,
+                    ) {
+                        PlayerSelectorOverlay(
+                            studio = studio,
+                            styles = studioStyles,
+                            onSet = { index, velocity ->
+                                val picked = studioStyles[index]
+                                val changed = picked != AppSettings.playerTheme.value
+                                if (changed) AppSettings.setPlayerTheme(picked)
+                                studio.settleOn(index, restyled = changed, velocity = velocity)
+                            },
+                            onEdit = { index ->
+                                val picked = studioStyles[index]
+                                AppSettings.setPlayerTheme(picked)
+                                studio.reset()
+                                dismissPlayer()
+                                navigator.pushAll(
+                                    AppRoute.Settings,
+                                    AppRoute.SettingsSection(com.music.storm.ui.screens.SettingsCategory.APPEARANCE),
                                 )
-                            } else {
-                                CompositionLocalProvider(LocalPlayerDock provides activeDock) {
+                            },
+                            previewContent = { style ->
+                                // Render every style card live with the currently playing song at 60fps.
+                                val previewOwnsFlagshipBounds = studio.engaged &&
+                                    style == PlayerTheme.DEFAULT &&
+                                    studio.livePage != studioStyles.indexOf(PlayerTheme.DEFAULT)
+                                CompositionLocalProvider(
+                                    LocalPlayerDock provides activeDock,
+                                    com.music.storm.ui.player.LocalPlayerElementBounds provides
+                                        if (previewOwnsFlagshipBounds) flagshipBoundsRegistry else null,
+                                ) {
                                     nowPlaying(playerSong, style)
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
                 if (playerRaised) {
                     GlasmioBackdropProvider(glasmioPlayerBackdrop) {
@@ -5542,12 +5530,14 @@ private fun StormApp(
                 }
             }
         }
+        }
 
         // ---- Replay stories ----
         // Mounted out here rather than inside the pane above, because a story
         // covers the window: on a tablet the page is only the left half of the
         // row, and a story laid out inside it would run alongside the player
         // instead of over it.
+        IsolatedBox {
         replayStory?.let { start ->
             replay.summary?.takeUnless { it.isEmpty }?.let { summary ->
                 ReplayStories(
@@ -5819,6 +5809,7 @@ private fun StormApp(
                 },
                 onDismiss = { showSpotifyImportDialog = false },
             )
+        }
         }
 
         // ---- Album / playlist actions ----
@@ -6123,6 +6114,7 @@ private fun StormApp(
         // ---- Welcome (once; under the sign-in WebView it can open) ----
         // There from the first frame, so no way in; on the way out it drops
         // like a dismissed sheet onto the app it was standing in front of.
+        IsolatedBox {
         AnimatedVisibility(
             visibleState = onboardingShown,
             enter = EnterTransition.None,
@@ -6389,45 +6381,101 @@ private fun StormApp(
         }
 
         if (showLastfmLogin) {
-            var usernameInput by remember { mutableStateOf("") }
-            var passwordInput by remember { mutableStateOf("") }
+            var lastfmToken by remember { mutableStateOf<String?>(null) }
             var lastfmError by remember { mutableStateOf<String?>(null) }
-            var lastfmLoading by remember { mutableStateOf(false) }
+            var lastfmStarting by remember { mutableStateOf(false) }
+            val openLastfmPage: (String) -> Unit = { token ->
+                runCatching {
+                    val uri = android.net.Uri.parse(LastFM.getAuthUrl(token))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                }
+            }
             LastfmLoginAlert(
                 hazeState = hazeState,
-                usernameInput = usernameInput,
-                onUsernameInputChange = { usernameInput = it },
-                passwordInput = passwordInput,
-                onPasswordInputChange = { passwordInput = it },
+                waiting = lastfmToken != null,
                 error = lastfmError,
-                loading = lastfmLoading,
                 onSignIn = {
-                    lastfmLoading = true
                     lastfmError = null
+                    lastfmToken?.let { openLastfmPage(it); return@LastfmLoginAlert }
+                    if (lastfmStarting) return@LastfmLoginAlert
+                    lastfmStarting = true
                     scope.launch {
-                        try {
+                        val token = runCatching {
                             LastFM.initialize(
                                 apiKey = AppSettings.lastfmApiKey.value,
                                 secret = AppSettings.lastfmSecret.value,
                             )
-                            LastFM.getMobileSession(usernameInput.trim(), passwordInput)
-                                .onSuccess { auth ->
-                                    AppSettings.setLastfmSessionKey(auth.session.key)
-                                    AppSettings.setLastfmUsername(auth.session.name)
-                                    AppSettings.setLastfmEnabled(true)
-                                    showLastfmLogin = false
-                                }
-                                .onFailure { e ->
-                                    lastfmError = e.message ?: context.getString(R.string.login_failed)
-                                }
-                        } catch (e: Exception) {
+                            LastFM.getToken().getOrThrow().token
+                        }.getOrElse { e ->
                             lastfmError = e.message ?: context.getString(R.string.login_failed)
-                        } finally {
-                            lastfmLoading = false
+                            lastfmStarting = false
+                            return@launch
                         }
+                        lastfmStarting = false
+                        lastfmToken = token
+                        openLastfmPage(token)
+                        LastFM.awaitSession(token)
+                            .onSuccess { auth ->
+                                AppSettings.setLastfmSessionKey(auth.session.key)
+                                AppSettings.setLastfmUsername(auth.session.name)
+                                AppSettings.setLastfmEnabled(true)
+                                showLastfmLogin = false
+                            }
+                            .onFailure { e ->
+                                lastfmToken = null
+                                lastfmError = if ((e as? LastFM.LastFmException)?.code == LastFM.ERROR_TOKEN_EXPIRED) {
+                                    context.getString(R.string.lastfm_sign_in_expired)
+                                } else {
+                                    e.message ?: context.getString(R.string.login_failed)
+                                }
+                            }
                     }
                 },
-                onDismiss = { if (!lastfmLoading) showLastfmLogin = false },
+                onDismiss = { showLastfmLogin = false },
+            )
+        }
+
+        if (showResonanceLogin) {
+            var serverInput by remember { mutableStateOf(AppSettings.resonanceServer.value) }
+            var userInput by remember { mutableStateOf(AppSettings.resonanceUsername.value) }
+            var keyInput by remember { mutableStateOf(AppSettings.resonanceApiKey.value) }
+            var resError by remember { mutableStateOf<String?>(null) }
+            var resLoading by remember { mutableStateOf(false) }
+            com.music.storm.ui.components.ResonanceLoginAlert(
+                hazeState = hazeState,
+                serverInput = serverInput,
+                onServerInputChange = { serverInput = it; resError = null },
+                usernameInput = userInput,
+                onUsernameInputChange = { userInput = it; resError = null },
+                apiKeyInput = keyInput,
+                onApiKeyInputChange = { keyInput = it; resError = null },
+                error = resError,
+                loading = resLoading,
+                onSave = {
+                    val s = serverInput.trim()
+                    val u = userInput.trim()
+                    val k = keyInput.trim()
+                    if (s.isBlank() || k.isBlank()) {
+                        resError = context.getString(R.string.resonance_enter_details)
+                        return@ResonanceLoginAlert
+                    }
+                    resLoading = true
+                    resError = null
+                    scope.launch {
+                        val valid = runCatching {
+                            com.music.storm.data.scrobbling.ResonanceManager.checkCredentials(s, u, k)
+                        }.getOrDefault(false)
+                        if (valid) {
+                            AppSettings.setResonanceCredentials(s, u, k)
+                            AppSettings.setResonanceEnabled(true)
+                            showResonanceLogin = false
+                        } else {
+                            resError = context.getString(R.string.resonance_invalid)
+                        }
+                        resLoading = false
+                    }
+                },
+                onDismiss = { if (!resLoading) showResonanceLogin = false },
             )
         }
 
@@ -6450,6 +6498,32 @@ private fun StormApp(
             onDismissPartyServer = { editingPartyServer = false },
             editingSignatureApi = editingSignatureApi,
             onDismissSignatureApi = { editingSignatureApi = false },
+            showCustomizeHome = showCustomizeHome,
+            onDismissCustomizeHome = { showCustomizeHome = false },
+            homeSections = remember(visibleHomeState, hideTopPicks, hideHomeMoods) {
+                val shelves = (visibleHomeState as? UiState.Success)?.data.orEmpty()
+                buildList {
+                    if (!hideTopPicks) {
+                        add(com.music.storm.data.model.HomeSectionPref(com.music.storm.data.model.HomeLayout.TOP_PICKS, "Top Picks"))
+                    }
+                    shelves.forEachIndexed { index, shelf ->
+                        add(
+                            com.music.storm.data.model.HomeSectionPref(
+                                com.music.storm.data.model.HomeLayout.keyForShelf(shelf.title, "Recents"),
+                                shelf.title,
+                            ),
+                        )
+                        if (index == 0 && !hideHomeMoods) {
+                            add(com.music.storm.data.model.HomeSectionPref(com.music.storm.data.model.HomeLayout.FIND_YOUR_MOOD, "Find Your Mood"))
+                        }
+                    }
+                    if (shelves.isEmpty() && !hideHomeMoods) {
+                        add(com.music.storm.data.model.HomeSectionPref(com.music.storm.data.model.HomeLayout.FIND_YOUR_MOOD, "Find Your Mood"))
+                    }
+                }.distinctBy { it.key }
+            },
+            showProxyEditor = showProxyEditor,
+            onDismissProxyEditor = { showProxyEditor = false },
             editingSource = editingSource,
             onDismissEditingSource = { editingSource = null },
             choosingSourceQuality = choosingSourceQuality,
@@ -6475,6 +6549,7 @@ private fun StormApp(
             targetLogoColor = MaterialTheme.colorScheme.onBackground,
             reduceMotion = reducePlayerMotion,
         )
+        }
 
     }
 }
@@ -6499,6 +6574,11 @@ private fun StormAppOverlayDialogs(
     onDismissPartyServer: () -> Unit,
     editingSignatureApi: Boolean,
     onDismissSignatureApi: () -> Unit,
+    showCustomizeHome: Boolean,
+    onDismissCustomizeHome: () -> Unit,
+    homeSections: List<com.music.storm.data.model.HomeSectionPref>,
+    showProxyEditor: Boolean,
+    onDismissProxyEditor: () -> Unit,
     editingSource: SourceConfig?,
     onDismissEditingSource: () -> Unit,
     choosingSourceQuality: SourceConfig?,
@@ -6731,6 +6811,21 @@ private fun StormAppOverlayDialogs(
         SignatureApiEditor(
             hazeState = hazeState,
             onDismiss = onDismissSignatureApi,
+        )
+    }
+
+    if (showCustomizeHome) {
+        com.music.storm.ui.components.HomeLayoutDialog(
+            sections = homeSections,
+            hazeState = hazeState,
+            onDismiss = onDismissCustomizeHome,
+        )
+    }
+
+    if (showProxyEditor) {
+        com.music.storm.ui.components.GlobalProxyEditorAlert(
+            hazeState = hazeState,
+            onDismiss = onDismissProxyEditor,
         )
     }
 
@@ -7152,6 +7247,11 @@ private const val PLAYER_SCRIM_ALPHA = 0.32f
  */
 @Composable
 private fun Isolated(content: @Composable () -> Unit) = content()
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.IsolatedBox(
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) = content()
 
 /** Longer than the ⋯ menu's exit, so its panel keeps its frost on the way out. */
 private const val SNAPSHOT_RELEASE_DELAY_MS = 400L

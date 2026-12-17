@@ -399,7 +399,7 @@ private fun GlassNowPlaying(
             .recordPlayerLayer(
                 layer = { if (PlayerMorph.enabled) PlayerMorph.miniSurfaceLayer else null },
                 drawInPlace = { true },
-                shouldRecord = { PlayerMorph.active || PlayerMorph.landingActive },
+                shouldRecord = { PlayerMorph.active || PlayerMorph.landingActive || !PlayerMorph.miniFrameReady },
             )
             .then(modifier)
             .miniContainerMorphSource()
@@ -407,7 +407,7 @@ private fun GlassNowPlaying(
                 layer = { if (PlayerMorph.enabled) PlayerMorph.miniLayer else null },
                 drawInPlace = { !PlayerMorph.active && !PlayerMorph.landingActive },
                 markReady = { PlayerMorph.miniFrameReady = true },
-                shouldRecord = { PlayerMorph.active || PlayerMorph.landingActive },
+                shouldRecord = { PlayerMorph.active || PlayerMorph.landingActive || !PlayerMorph.miniFrameReady },
             )
             .clickable(
                 interactionSource = pressSource,

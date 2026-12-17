@@ -562,13 +562,27 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
         )
 
         null -> if (file != null) {
-            ActionRow(
-                icon = SfIcons.Downloaded,
-                label = stringResource(R.string.saved_to_downloads),
-                value = stringResource(R.string.delete),
-                tint = palette.accent,
-                accent = palette.accent,
-            ) { scope.launch { Downloads.delete(context, song.videoId) } }
+            var confirmingDeleteDownload by remember(song.videoId) { mutableStateOf(false) }
+            if (confirmingDeleteDownload) {
+                HoldToConfirmRow(
+                    icon = SfIcons.Trash,
+                    label = stringResource(R.string.delete),
+                    tint = MaterialTheme.colorScheme.error,
+                    centered = false,
+                    onConfirmed = {
+                        confirmingDeleteDownload = false
+                        scope.launch { Downloads.delete(context, song.videoId) }
+                    },
+                )
+            } else {
+                ActionRow(
+                    icon = SfIcons.Downloaded,
+                    label = stringResource(R.string.saved_to_downloads),
+                    value = stringResource(R.string.delete),
+                    tint = palette.accent,
+                    accent = palette.accent,
+                ) { confirmingDeleteDownload = true }
+            }
         } else if (!isOffline) {
             ActionRow(
                 icon = SfIcons.Download,

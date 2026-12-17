@@ -82,7 +82,7 @@ fun preloadLiquidGlassEngine() {
 
 /** BitChord Legacy Liquid Glass tuned to match Storm's current Convx Liquid Glass aesthetic. */
 private const val VIBRANCY = 2.0f
-private const val BLUR_RADIUS_DP = 3.5f
+private const val BLUR_RADIUS_DP = 6.0f
 private const val LENS_HEIGHT = 0.60f
 private const val LENS_AMOUNT = 0.69f
 private const val LENS_MAX_DP = 48f

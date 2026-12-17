@@ -88,6 +88,23 @@ fun AudioOutputSheet(
     onOpenPipeline: () -> Unit,
     onOpenCast: () -> Unit,
     modifier: Modifier = Modifier,
+) = PlayerPlatform.host.AudioOutputSheet(
+    hazeState = hazeState,
+    accountName = accountName,
+    onDismiss = onDismiss,
+    onOpenPipeline = onOpenPipeline,
+    onOpenCast = onOpenCast,
+    modifier = modifier,
+)
+
+@Composable
+internal fun DefaultAudioOutputSheet(
+    hazeState: HazeState,
+    accountName: String?,
+    onDismiss: () -> Unit,
+    onOpenPipeline: () -> Unit,
+    onOpenCast: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val outputs = rememberAudioOutputs()
     val cast by PlayerPlatform.host.castState.collectAsStateWithLifecycle()

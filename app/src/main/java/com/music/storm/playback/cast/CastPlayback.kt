@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 
 /** A stream the receiver can open by itself: a URL and what it holds. */
 class CastStream(val url: String, val mimeType: String)
@@ -65,7 +66,7 @@ interface CastSink {
  * around a seek would already be down by the time the report arrives, whereas
  * "the receiver is already on this track" stays true.
  *
- * A receiver cannot ask the service to resolve a `storm://` address, so the
+ * A receiver cannot ask the service to resolve a `bitchord://` address, so the
  * stream URL is resolved here, on the phone, and the receiver is handed the
  * finished URL. It cannot send the headers a resolver may have wanted either,
  * and it cannot reach a file on this phone at all; those tracks are refused
@@ -162,7 +163,7 @@ class CastPlayback(
         get() = client?.streamDuration?.takeIf { it > 0 } ?: C.TIME_UNSET
 
     /** The receiver's own volume as the whole number 0..100 a [Player] device expects. */
-    override val deviceVolume: Int get() = (CastController.volume.value * 100f).toInt()
+    override val deviceVolume: Int get() = (CastController.volume.value * 100f).roundToInt()
 
     override fun setVolume(fraction: Float) = CastController.setVolume(fraction)
 
@@ -648,7 +649,7 @@ class CastPlayback(
         }
 
     companion object {
-        private const val TAG = "StormCast"
+        private const val TAG = "BitChordCast"
         private const val KEY_MEDIA_ID = "mediaId"
 
         /** Tracks kept queued on the receiver after the playing one. */

@@ -14,7 +14,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.geometry.isFinite
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -354,7 +361,7 @@ fun FrostedTopBar(
                     }
                     Spacer(Modifier.width(ACCESSORY_GAP))
                 }
-                if (useFloatingChrome) {
+                if (useFloatingChrome || backButtonHazeState != null) {
                     ArtworkPageActions(hazeState = backButtonHazeState, content = actions)
                 } else {
                     actions()
@@ -592,17 +599,22 @@ fun TopBarAccountButton(
     account: Account?,
     onClick: () -> Unit,
     onSwipeProfile: ((forward: Boolean) -> Boolean)? = null,
+    onHoldOpen: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val translation = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val handledByParent = LocalTopBarActionsMorphing.current
+    val currentHoldOpen by rememberUpdatedState(onHoldOpen)
+    val currentSwipeProfile by rememberUpdatedState(onSwipeProfile)
+    var buttonCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     // Wrapped in an IconButton so it keeps the touch target, the ripple and the
     // spacing every other action in this bar has.
     IconButton(
         onClick = onClick,
         modifier = modifier
             .onGloballyPositioned { coords ->
+                buttonCoordinates = coords
                 if (coords.isAttached && !AccountAvatarAnchor.morphing) {
                     AccountAvatarAnchor.bounds = coords.boundsInWindow()
                 }
@@ -628,19 +640,81 @@ fun TopBarAccountButton(
                     renderEffect = null
                 }
             }
-            .pointerInput(onSwipeProfile) {
-                if (onSwipeProfile == null) return@pointerInput
-                var drag = 0f
-                detectVerticalDragGestures(
-                    onVerticalDrag = { change, amount -> change.consume(); drag += amount },
-                    onDragEnd = {
-                        if (kotlin.math.abs(drag) < 28f) return@detectVerticalDragGestures
-                        if (!onSwipeProfile.invoke(drag > 0f)) scope.launch {
-                            translation.snapTo(if (drag > 0f) 9f else -9f)
-                            translation.animateTo(0f, spring())
+            .pointerInput(Unit) {
+                val dragThreshold = 4.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val holdOpen = currentHoldOpen
+                    val coords = buttonCoordinates?.takeIf { it.isAttached }
+                    if (coords != null && !AccountAvatarAnchor.morphing) {
+                        AccountAvatarAnchor.bounds = coords.boundsInWindow()
+                    }
+                    if (holdOpen == null || (down.type != PointerType.Touch && down.type != PointerType.Stylus)) {
+                        return@awaitEachGesture
+                    }
+                    val origin = coords?.localToScreen(down.position)?.takeIf { it.isFinite } ?: return@awaitEachGesture
+                    val selection = AccountAvatarAnchor.dragSelection
+                    val token = Any()
+                    if (!selection.acquire(token, origin)) return@awaitEachGesture
+
+                    var moved = false
+                    var quickSwipeDy = 0f
+                    try {
+                        var holdPoint = origin
+                        val cancelled = withTimeoutOrNull(220L) {
+                            while (true) {
+                                val changes = awaitPointerEvent(PointerEventPass.Final).changes
+                                val pointer = changes.firstOrNull { it.id == down.id } ?: break
+                                if (!pointer.pressed || changes.any { it.id != down.id && it.pressed }) break
+                                val nextScreen = buttonCoordinates?.takeIf { it.isAttached }
+                                    ?.localToScreen(pointer.position)?.takeIf { it.isFinite } ?: break
+                                quickSwipeDy = nextScreen.y - origin.y
+                                holdPoint = nextScreen
+                                if ((nextScreen - origin).getDistance() > viewConfiguration.touchSlop) break
+                            }
+                            true
+                        } ?: false
+
+                        if (cancelled) {
+                            // Fast vertical flick still steps profiles if supported
+                            if (kotlin.math.abs(quickSwipeDy) >= 28f) {
+                                val swipe = currentSwipeProfile
+                                if (swipe != null && !swipe.invoke(quickSwipeDy > 0f)) {
+                                    scope.launch {
+                                        translation.snapTo(if (quickSwipeDy > 0f) 9f else -9f)
+                                        translation.animateTo(0f, spring())
+                                    }
+                                }
+                            }
+                            return@awaitEachGesture
                         }
-                    },
-                )
+
+                        // Hold reached: morph account menu open & enter continuous slide-to-select!
+                        buttonCoordinates?.takeIf { it.isAttached }?.let {
+                            if (!AccountAvatarAnchor.morphing) AccountAvatarAnchor.bounds = it.boundsInWindow()
+                        }
+                        holdOpen()
+
+                        while (true) {
+                            val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                            val pointer = changes.firstOrNull { it.id == down.id } ?: break
+                            if (pointer.isConsumed || changes.any { it.id != down.id && it.pressed }) break
+                            val point = buttonCoordinates?.takeIf { it.isAttached }
+                                ?.localToScreen(pointer.position)?.takeIf { it.isFinite }
+                            pointer.consume()
+                            if (!pointer.pressed) {
+                                selection.finish(token, point)
+                                break
+                            }
+                            if (point != null && (moved || (point - holdPoint).getDistance() > dragThreshold)) {
+                                moved = true
+                                selection.move(token, point)
+                            }
+                        }
+                    } finally {
+                        selection.finish(token)
+                    }
+                }
             },
     ) {
         val photo = account?.thumbnailUrl

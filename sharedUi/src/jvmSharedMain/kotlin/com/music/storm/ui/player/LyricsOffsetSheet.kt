@@ -1,7 +1,9 @@
 package com.music.storm.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -9,7 +11,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,13 +43,20 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.ceil
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -225,19 +238,101 @@ internal fun LyricsOffsetSheet(
                     }
                 }
 
-                Text(
-                    text = stringResource(Res.string.lyrics_offset_reset),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = if (offsetMs == 0) 0.35f else 0.8f),
+                // Hold-to-Reset pill with smooth animated progress sweep
+                val resetScope = rememberCoroutineScope()
+                val resetEnabled by rememberUpdatedState(offsetMs != 0)
+                val resetProgress = remember { Animatable(0f) }
+                var resetting by remember { mutableStateOf(false) }
+                var showResetHint by remember { mutableStateOf(false) }
+                LaunchedEffect(showResetHint) {
+                    if (showResetHint) {
+                        delay(1300L)
+                        showResetHint = false
+                    }
+                }
+                val resetLabel = stringResource(Res.string.lyrics_offset_reset)
+                val resetFill = resetProgress.value.coerceIn(0f, 1f)
+                val resetSecs = ceil(((1f - resetFill) * 1600L) / 1000.0).toInt().coerceAtLeast(1)
+                Box(
                     modifier = Modifier
                         .padding(top = 12.dp)
+                        .height(38.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = offsetMs != 0) {
-                            haptics.play(Haptic.Tap)
-                            PlayerSettings.setLyricsOffsetMs(0)
-                        }
-                        .padding(horizontal = 18.dp, vertical = 9.dp),
-                )
+                        .background(Color.White.copy(alpha = if (offsetMs == 0) 0.05f else 0.12f))
+                        .border(0.75.dp, Color.White.copy(alpha = if (resetting) 0.55f else 0.18f), CircleShape)
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (!resetEnabled) return@awaitEachGesture
+                                down.consume()
+                                resetting = true
+                                showResetHint = false
+                                var done = false
+                                var lastBucket = 0
+                                haptics.play(Haptic.Tick)
+                                val job = resetScope.launch {
+                                    try {
+                                        resetProgress.snapTo(0f)
+                                        resetProgress.animateTo(1f, tween(1600, easing = LinearEasing)) {
+                                            val b = (value * 4f).toInt().coerceIn(0, 4)
+                                            if (b > lastBucket && b < 4) {
+                                                lastBucket = b
+                                                haptics.play(Haptic.Tick)
+                                            }
+                                        }
+                                        done = true
+                                        haptics.play(Haptic.Slam)
+                                        PlayerSettings.setLyricsOffsetMs(0)
+                                    } catch (_: CancellationException) { }
+                                }
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!c.pressed) break
+                                        c.consume()
+                                    }
+                                } finally {
+                                    resetting = false
+                                    if (!done) {
+                                        val tapped = resetProgress.value < 0.25f
+                                        job.cancel()
+                                        resetScope.launch { resetProgress.animateTo(0f, spring(0.75f, 420f)) }
+                                        if (tapped) {
+                                            showResetHint = true
+                                            haptics.play(Haptic.Tap)
+                                        }
+                                    } else {
+                                        resetScope.launch {
+                                            delay(120L)
+                                            resetProgress.snapTo(0f)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (resetFill > 0.001f) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxWidth(resetFill)
+                                .fillMaxHeight()
+                                .background(Color(0xFFFF453A).copy(alpha = 0.85f)),
+                        )
+                    }
+                    Text(
+                        text = when {
+                            resetting -> "Hold to reset… ${resetSecs}s"
+                            showResetHint -> "Hold to reset"
+                            else -> resetLabel
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = if (offsetMs == 0) 0.35f else 0.92f),
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                }
             }
         }
     }

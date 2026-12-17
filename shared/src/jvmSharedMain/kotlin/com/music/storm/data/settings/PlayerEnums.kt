@@ -32,8 +32,11 @@ enum class PlayerTheme {
     /** Standard Storm player with artwork-driven mesh backdrop. */
     DEFAULT,
 
-    /** Classic iPod 6th/7th Gen shell, LCD screen, Cover Flow, Lyrics, and Click Wheel. */
-    CLASSIC_POD,
+    /** The cover blurred across the whole screen (Simple). */
+    SIMPLE,
+
+    /** Four quantised drifting colour blobs behind the whole screen (Legacy / Glassy). */
+    LEGACY,
 
     /** Mochy-Music 1:1 Poster style: giant circular cover, curved rim visualizer & seek arc, expressive lyrics, vertical pills. */
     POSTER,

@@ -82,6 +82,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.storm.R
+import com.music.storm.data.settings.AppSettings
+import com.music.storm.data.settings.LiquidGlassMode
 import com.music.storm.data.stats.Backup
 import com.music.storm.sharedui.resources.Res
 import com.music.storm.sharedui.resources.ic_google_g
@@ -115,6 +117,7 @@ fun OnboardingScreen(
     val steps = remember(signedIn) {
         buildList {
             add(PAGE_NAME)
+            add(PAGE_DEVICE_TIER)
             if (!signedIn) add(PAGE_YOUTUBE)
             add(PAGE_DISCORD)
             add(PAGE_BITCHORD)
@@ -122,30 +125,40 @@ fun OnboardingScreen(
     }
     var page by rememberSaveable { mutableIntStateOf(PAGE_NAME) }
     var name by rememberSaveable { mutableStateOf(initialName) }
+    var lowEndDevice by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var selectedMigrationSource by remember { mutableStateOf(Backup.MigrationSource.BITCHORD) }
+    var pendingBackupUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var pendingBackupPreview by remember { mutableStateOf<Backup.Preview?>(null) }
+    var includeListening by remember { mutableStateOf(true) }
+    var includeSettings by remember { mutableStateOf(true) }
     var migrationSuccess by remember { mutableStateOf<String?>(null) }
     var migrationError by remember { mutableStateOf<String?>(null) }
     var migrating by remember { mutableStateOf(false) }
 
-    val bitChordPicker = rememberLauncherForActivityResult(
+    val migrationPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         migrating = true
         migrationError = null
         scope.launch {
-            Backup.importBitChordFrom(context, uri, preserveOnboarding = true).fold(
-                onSuccess = { summary ->
+            Backup.inspectFrom(context, uri, expected = selectedMigrationSource).fold(
+                onSuccess = { preview ->
                     migrating = false
-                    val monthsLabel = if (summary.months == 1) "1 month" else "${summary.months} months"
-                    migrationSuccess = "Imported $monthsLabel of listening and ${summary.settings} settings from BitChord."
+                    pendingBackupUri = uri
+                    pendingBackupPreview = preview
+                    includeListening = preview.months > 0
+                    includeSettings = preview.settingsCount > 0
                 },
                 onFailure = { err ->
                     migrating = false
-                    migrationError = err.message ?: "Couldn't read that BitChord backup."
+                    pendingBackupUri = null
+                    pendingBackupPreview = null
+                    migrationError = err.message ?: "Couldn't read that ${selectedMigrationSource.label} backup."
                 },
             )
         }
@@ -231,6 +244,29 @@ fun OnboardingScreen(
                             },
                         )
 
+                        PAGE_DEVICE_TIER -> DevicePerformanceStep(
+                            colors = colors,
+                            lowEndSelected = lowEndDevice,
+                            onSelect = { isLowEnd ->
+                                lowEndDevice = isLowEnd
+                                if (isLowEnd) {
+                                    // Low-end profile: 1:1 BitChord lightweight Haze blur effects
+                                    // without heavy Glasmio AGSL Liquid Glass refraction shaders.
+                                    AppSettings.setLiquidGlass(false)
+                                    AppSettings.setLiquidGlassMode(LiquidGlassMode.LEGACY)
+                                    AppSettings.setProgressiveBlur(false)
+                                    AppSettings.setReduceDynamicBlur(false)
+                                } else {
+                                    // High-end profile: full Glasmio Liquid Glass + progressive blur.
+                                    AppSettings.setLiquidGlass(true)
+                                    AppSettings.setLiquidGlassMode(LiquidGlassMode.ADVANCED)
+                                    AppSettings.setProgressiveBlur(true)
+                                    AppSettings.setReduceDynamicBlur(false)
+                                }
+                            },
+                            onContinue = ::goNext,
+                        )
+
                         PAGE_YOUTUBE -> YouTubeStep(
                             colors = colors,
                             onSignIn = onSignIn,
@@ -244,12 +280,60 @@ fun OnboardingScreen(
                             onContinue = ::goNext,
                         )
 
-                        else -> BitChordMigrationStep(
+                        else -> MigrationOnboardingStep(
                             colors = colors,
+                            source = selectedMigrationSource,
+                            onSelectSource = {
+                                selectedMigrationSource = it
+                                pendingBackupUri = null
+                                pendingBackupPreview = null
+                                migrationError = null
+                            },
+                            preview = pendingBackupPreview,
+                            includeListening = includeListening,
+                            includeSettings = includeSettings,
+                            onToggleListening = { includeListening = it },
+                            onToggleSettings = { includeSettings = it },
                             migrating = migrating,
                             successMessage = migrationSuccess,
                             errorMessage = migrationError,
-                            onPickBackup = { bitChordPicker.launch(arrayOf("application/json", "text/*", "*/*")) },
+                            onOpenSourceApp = {
+                                if (!Backup.launchExternalApp(context, selectedMigrationSource)) {
+                                    migrationError = "${selectedMigrationSource.label} isn't installed on this device."
+                                }
+                            },
+                            onPickBackup = { migrationPicker.launch(arrayOf("application/json", "text/*", "*/*")) },
+                            onConfirmImport = {
+                                val uri = pendingBackupUri ?: return@MigrationOnboardingStep
+                                migrating = true
+                                migrationError = null
+                                scope.launch {
+                                    Backup.importMigrationFrom(
+                                        context = context,
+                                        source = uri,
+                                        expected = selectedMigrationSource,
+                                        includeListening = includeListening,
+                                        includeSettings = includeSettings,
+                                        preserveOnboarding = true,
+                                    ).fold(
+                                        onSuccess = { summary ->
+                                            migrating = false
+                                            pendingBackupPreview = null
+                                            pendingBackupUri = null
+                                            val monthsLabel = if (summary.months == 1) "1 month" else "${summary.months} months"
+                                            migrationSuccess = "Imported $monthsLabel of listening and ${summary.settings} settings from ${selectedMigrationSource.label}."
+                                        },
+                                        onFailure = { err ->
+                                            migrating = false
+                                            migrationError = err.message ?: "Couldn't import that backup."
+                                        },
+                                    )
+                                }
+                            },
+                            onCancelPreview = {
+                                pendingBackupPreview = null
+                                pendingBackupUri = null
+                            },
                             onFinish = onFinish,
                         )
                     }
@@ -543,83 +627,241 @@ private fun ColumnScope.DiscordStep(
 }
 
 @Composable
-private fun ColumnScope.BitChordMigrationStep(
+private fun ColumnScope.MigrationOnboardingStep(
     colors: SetupPalette,
+    source: Backup.MigrationSource,
+    onSelectSource: (Backup.MigrationSource) -> Unit,
+    preview: Backup.Preview?,
+    includeListening: Boolean,
+    includeSettings: Boolean,
+    onToggleListening: (Boolean) -> Unit,
+    onToggleSettings: (Boolean) -> Unit,
     migrating: Boolean,
     successMessage: String?,
     errorMessage: String?,
+    onOpenSourceApp: () -> Unit,
     onPickBackup: () -> Unit,
+    onConfirmImport: () -> Unit,
+    onCancelPreview: () -> Unit,
     onFinish: () -> Unit,
 ) {
+    val logoRes = if (source == Backup.MigrationSource.RECHORD) R.drawable.ic_rechord_logo else R.drawable.ic_bitchord_logo
     Column(
         modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
     ) {
-        Spacer(Modifier.height(20.dp))
-        Image(
-            painter = androidPainterResource(R.drawable.ic_bitchord_logo),
-            contentDescription = "BitChord",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .border(0.75.dp, colors.hairline, RoundedCornerShape(14.dp)),
-        )
-        Spacer(Modifier.height(18.dp))
-        SetupTitle(text = "Move from BitChord", colors = colors)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Bring your listening stats, search history, and settings over. Storm formats your BitChord backup automatically.",
-            style = MaterialTheme.typography.bodyLarge,
-            fontSize = 15.sp,
-            lineHeight = 22.sp,
-            color = colors.body,
-        )
-        Spacer(Modifier.height(20.dp))
-
-        // Clean Apple-style inset step card
-        Column(
+        Spacer(Modifier.height(16.dp))
+        // Clean Apple-style switcher between BitChord and ReChord
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(colors.card)
-                .border(0.75.dp, colors.hairline, RoundedCornerShape(16.dp)),
+                .border(0.75.dp, colors.hairline, RoundedCornerShape(14.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            MigrationStepRow(
-                number = "1",
-                title = "Export from BitChord",
-                body = "Open BitChord and go to Settings → Backup & Restore → Export data.",
-                colors = colors,
+            Backup.MigrationSource.entries.forEach { option ->
+                val active = option == source
+                val iconRes = if (option == Backup.MigrationSource.RECHORD) R.drawable.ic_rechord_logo else R.drawable.ic_bitchord_logo
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) colors.primaryBg else Color.Transparent)
+                        .clickable { onSelectSource(option) }
+                        .padding(vertical = 9.dp, horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Image(
+                        painter = androidPainterResource(iconRes),
+                        contentDescription = option.label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(5.dp)),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) colors.primaryFg else colors.title,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Image(
+                painter = androidPainterResource(logoRes),
+                contentDescription = source.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(0.75.dp, colors.hairline, RoundedCornerShape(14.dp)),
             )
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 52.dp),
-                thickness = 0.5.dp,
-                color = colors.hairline,
-            )
-            MigrationStepRow(
-                number = "2",
-                title = "Save the backup file",
-                body = "Save the bitchord-backup.json file anywhere on your device.",
-                colors = colors,
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 52.dp),
-                thickness = 0.5.dp,
-                color = colors.hairline,
-            )
-            MigrationStepRow(
-                number = "3",
-                title = "Import into Storm",
-                body = "Select that file below and Storm will format everything automatically.",
+            Column(modifier = Modifier.weight(1f)) {
+                SetupTitle(text = "Move from ${source.label}", colors = colors)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Bring your listening stats, search history, and settings over. Storm shows you everything inside the backup before importing.",
+            style = MaterialTheme.typography.bodyLarge,
+            fontSize = 14.5.sp,
+            lineHeight = 21.sp,
+            color = colors.body,
+        )
+        Spacer(Modifier.height(16.dp))
+
+        if (preview != null) {
+            // Itemized pre-import breakdown card
+            val hours = preview.listeningMinutes / 60L
+            val mins = preview.listeningMinutes % 60L
+            val timeLabel = if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+            val dateShort = preview.exportedAt.take(10).ifBlank { "Unknown date" }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.card)
+                    .border(0.75.dp, colors.hairline, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = buildString {
+                        append("${preview.sourceApp} Backup")
+                        if (preview.versionName.isNotBlank()) append(" · v${preview.versionName}")
+                        append(" · $dateShort")
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.muted,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = preview.months > 0) { onToggleListening(!includeListening) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Listening History & Replay",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.title,
+                        )
+                        Text(
+                            text = if (preview.months > 0) {
+                                "${preview.months} months · ${preview.totalPlays} plays · ${preview.uniqueTracks} tracks · ${preview.uniqueArtists} artists ($timeLabel)"
+                            } else {
+                                "No listening history in this file"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.body,
+                        )
+                    }
+                    com.music.storm.ui.components.IosSwitch(
+                        checked = includeListening && preview.months > 0,
+                        enabled = preview.months > 0,
+                        onCheckedChange = onToggleListening,
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = colors.hairline)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = preview.settingsCount > 0) { onToggleSettings(!includeSettings) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Settings & Preferences (${preview.settingsCount})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.title,
+                        )
+                        Text(
+                            text = if (preview.categories.isNotEmpty()) {
+                                preview.categories.joinToString(" · ")
+                            } else {
+                                "No settings in this file"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.body,
+                        )
+                    }
+                    com.music.storm.ui.components.IosSwitch(
+                        checked = includeSettings && preview.settingsCount > 0,
+                        enabled = preview.settingsCount > 0,
+                        onCheckedChange = onToggleSettings,
+                    )
+                }
+                if (preview.skippedSettingsCount > 0) {
+                    Text(
+                        text = "${preview.skippedSettingsCount} incompatible ${preview.sourceApp}-only settings will be skipped automatically.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                    )
+                }
+            }
+        } else {
+            // Clean Apple-style inset step card + Open App shortcut
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.card)
+                    .border(0.75.dp, colors.hairline, RoundedCornerShape(16.dp)),
+            ) {
+                MigrationStepRow(
+                    number = "1",
+                    title = "Export from ${source.label}",
+                    body = "Open ${source.label} and go to Settings → Backup & Restore → Export data.",
+                    colors = colors,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 52.dp),
+                    thickness = 0.5.dp,
+                    color = colors.hairline,
+                )
+                MigrationStepRow(
+                    number = "2",
+                    title = "Save the backup file",
+                    body = "Save the ${source.fileHint} file anywhere on your device.",
+                    colors = colors,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 52.dp),
+                    thickness = 0.5.dp,
+                    color = colors.hairline,
+                )
+                MigrationStepRow(
+                    number = "3",
+                    title = "Review & import into Storm",
+                    body = "Select that file below to see everything inside before importing.",
+                    colors = colors,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            SetupButton(
+                label = "Open ${source.label} App",
+                onClick = onOpenSourceApp,
+                primary = false,
                 colors = colors,
             )
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         Text(
-            text = "You can also do this anytime later in Settings → Backup & Restore.",
+            text = "You can also migrate anytime later in Settings → Backup & Restore.",
             style = MaterialTheme.typography.bodySmall,
             fontSize = 13.sp,
             lineHeight = 18.sp,
@@ -669,9 +911,29 @@ private fun ColumnScope.BitChordMigrationStep(
             primary = true,
             colors = colors,
         )
+    } else if (preview != null) {
+        val canConfirm = !migrating && (
+            (includeListening && preview.months > 0) ||
+                (includeSettings && preview.settingsCount > 0)
+            )
+        SetupButton(
+            label = if (migrating) "Importing…" else "Confirm & Import",
+            onClick = onConfirmImport,
+            primary = true,
+            enabled = canConfirm,
+            colors = colors,
+        )
+        Spacer(Modifier.height(10.dp))
+        SetupButton(
+            label = "Choose Different File",
+            onClick = onCancelPreview,
+            primary = false,
+            enabled = !migrating,
+            colors = colors,
+        )
     } else {
         SetupButton(
-            label = if (migrating) "Importing…" else "Import BitChord Backup",
+            label = if (migrating) "Reading Backup…" else "Select ${source.label} Backup",
             onClick = onPickBackup,
             primary = true,
             enabled = !migrating,
@@ -905,9 +1167,137 @@ private fun StepDots(count: Int, active: Int, colors: SetupPalette) {
     }
 }
 
+@Composable
+private fun DevicePerformanceStep(
+    colors: SetupPalette,
+    lowEndSelected: Boolean,
+    onSelect: (Boolean) -> Unit,
+    onContinue: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(28.dp))
+        Text(
+            text = "Choose Your Device Profile",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = colors.title,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Pick how Storm renders glass and blur effects for your phone. You can change this anytime in Settings.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.body,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+        Spacer(Modifier.height(28.dp))
+
+        DeviceTierCard(
+            title = "High-End Phone",
+            subtitle = "Full Glasmio Liquid Glass optics, refractive edges, and progressive top blur.",
+            badge = "Glasmio Liquid Glass",
+            selected = !lowEndSelected,
+            colors = colors,
+            onClick = { onSelect(false) },
+        )
+        Spacer(Modifier.height(14.dp))
+        DeviceTierCard(
+            title = "Low-End Phone",
+            subtitle = "BitChord's 1:1 lightweight frosted blur with lower GPU & battery load for smooth 60fps.",
+            badge = "BitChord Blur",
+            selected = lowEndSelected,
+            colors = colors,
+            onClick = { onSelect(true) },
+        )
+
+        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(24.dp))
+        SetupButton(
+            label = "Continue",
+            colors = colors,
+            primary = true,
+            onClick = {
+                onSelect(lowEndSelected)
+                onContinue()
+            },
+        )
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun DeviceTierCard(
+    title: String,
+    subtitle: String,
+    badge: String,
+    selected: Boolean,
+    colors: SetupPalette,
+    onClick: () -> Unit,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1f else 0.985f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "deviceTierScale",
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.card)
+            .border(
+                width = if (selected) 2.dp else 0.75.dp,
+                color = if (selected) colors.title else colors.hairline,
+                shape = RoundedCornerShape(18.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.title,
+            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (selected) colors.primaryBg else colors.secondaryBg)
+                    .border(0.75.dp, colors.hairline, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (selected) colors.primaryFg else colors.muted,
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.body,
+        )
+    }
+}
+
 private const val PAGE_NAME = 0
-private const val PAGE_YOUTUBE = 1
-private const val PAGE_DISCORD = 2
-private const val PAGE_BITCHORD = 3
+private const val PAGE_DEVICE_TIER = 1
+private const val PAGE_YOUTUBE = 2
+private const val PAGE_DISCORD = 3
+private const val PAGE_BITCHORD = 4
 
 private const val NAME_LIMIT = 40

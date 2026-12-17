@@ -248,14 +248,16 @@ fun DownloadManagerPage(
                             Text(stringResource(R.string.cancel_all))
                         }
                     } else {
-                        TextButton(
-                            onClick = {
+                        HoldToConfirmButton(
+                            label = stringResource(R.string.clear),
+                            holdLabel = "Clearing…",
+                            tapHintLabel = "Hold to clear",
+                            height = 34.dp,
+                            onConfirmed = {
                                 DownloadSession.clear()
                                 onCleared()
                             },
-                        ) {
-                            Text(stringResource(R.string.clear))
-                        }
+                        )
                     }
                 }
 

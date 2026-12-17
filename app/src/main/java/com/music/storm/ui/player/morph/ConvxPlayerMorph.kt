@@ -81,6 +81,7 @@ import androidx.compose.ui.util.lerp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.music.storm.ui.rememberIsForeground
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -154,13 +155,35 @@ object PlayerMorphGeometry {
         return 1f - inv * inv * inv
     }
 
-    fun containerRect(source: Rect, target: Rect, progress: Float): Rect {
+    fun containerRect(
+        source: Rect,
+        target: Rect,
+        progress: Float,
+        closing: Boolean = false,
+    ): Rect {
         val f = sanitizeProgress(progress)
+        if (!closing) {
+            return Rect(
+                left = lerp(source.left, target.left, f),
+                top = lerp(source.top, target.top, f),
+                right = lerp(source.right, target.right, f),
+                bottom = lerp(source.bottom, target.bottom, f),
+            )
+        }
+        // Apple app-close V-shape funnel: as progress drops 1 -> 0, the horizontal
+        // edges taper inward rapidly along a concave V curve toward the pill's center
+        // while top & bottom arc smoothly down into the pill slot.
+        val u = 1f - f
+        val vTaper = u.pow(0.58f).coerceIn(0f, 1f)
+        val topDrop = lerp(target.top, source.top, u)
+        val bottomDrop = lerp(target.bottom, source.bottom, easeInCubic(u) * 0.35f + u * 0.65f)
+        val centerX = lerp(target.center.x, source.center.x, vTaper)
+        val halfW = (lerp(target.width, source.width, vTaper) * 0.5f).coerceAtLeast(1f)
         return Rect(
-            left = lerp(source.left, target.left, f),
-            top = lerp(source.top, target.top, f),
-            right = lerp(source.right, target.right, f),
-            bottom = lerp(source.bottom, target.bottom, f),
+            left = centerX - halfW,
+            top = topDrop,
+            right = centerX + halfW,
+            bottom = bottomDrop.coerceAtLeast(topDrop + 1f),
         )
     }
 
@@ -447,16 +470,25 @@ fun Modifier.miniContainerMorphSource(): Modifier {
     val owner = remember { Any() }
     DisposableEffect(owner) { onDispose { miniContainerSlot.release(owner) } }
     return onGloballyPositioned {
-        if (it.isAttached) miniContainerSlot.report(owner, it.boundsInRoot())
+        if (!it.isAttached) return@onGloballyPositioned
+        // Only capture resting pill bounds while the player is collapsed so ancestor
+        // depth scale and nav-bar sink transforms never corrupt the landing target.
+        if (PlayerMorph.progress <= 0.001f && !PlayerMorph.landingActive || miniContainerSlot.value == null) {
+            miniContainerSlot.report(owner, it.boundsInRoot())
+        }
     }
 }
 
 fun Modifier.registerMiniControlsPlayRect(): Modifier = onGloballyPositioned {
-    if (it.isAttached) miniControlsPlayRect.value = it.boundsInRoot()
+    if (it.isAttached && (PlayerMorph.progress <= 0.001f && !PlayerMorph.landingActive || miniControlsPlayRect.value == null)) {
+        miniControlsPlayRect.value = it.boundsInRoot()
+    }
 }
 
 fun Modifier.registerMiniControlsNextRect(): Modifier = onGloballyPositioned {
-    if (it.isAttached) miniControlsNextRect.value = it.boundsInRoot()
+    if (it.isAttached && (PlayerMorph.progress <= 0.001f && !PlayerMorph.landingActive || miniControlsNextRect.value == null)) {
+        miniControlsNextRect.value = it.boundsInRoot()
+    }
 }
 
 @Composable
@@ -465,7 +497,10 @@ fun Modifier.miniArtworkMorphSource(cornerRadiusPx: Float): Modifier {
     DisposableEffect(owner) { onDispose { miniArtworkSlot.release(owner) } }
     return this
         .onGloballyPositioned {
-            if (it.isAttached) miniArtworkSlot.report(owner, MorphArtTarget(it.boundsInRoot(), cornerRadiusPx))
+            if (!it.isAttached) return@onGloballyPositioned
+            if (PlayerMorph.progress <= 0.001f && !PlayerMorph.landingActive || miniArtworkSlot.value == null) {
+                miniArtworkSlot.report(owner, MorphArtTarget(it.boundsInRoot(), cornerRadiusPx))
+            }
         }
         .graphicsLayer {
             alpha = if (PlayerMorph.active && fullArtworkSlot.value?.travels == true) 0f else 1f
@@ -541,19 +576,33 @@ private fun PlayerContainerMorphOverlay(
                     val fullContentLayer = PlayerMorph.fullContentLayer ?: return@onDrawBehind
                     if (fullContentLayer.size.width <= 0) return@onDrawBehind
 
+                    val closing = !PlayerMorph.targetOpen || (PlayerMorph.isDragging && !PlayerMorph.dragFromMiniPlayer)
                     val full = Rect(0f, 0f, size.width, size.height)
-                    val rect = if (landing) landingCardRect(mini) else PlayerMorphGeometry.containerRect(mini, full, fraction)
+                    val rect = if (landing) {
+                        landingCardRect(mini)
+                    } else {
+                        PlayerMorphGeometry.containerRect(mini, full, fraction, closing = closing)
+                    }
                     val radius = if (landing) {
                         rect.height / 2f
                     } else {
+                        val cornerProgress = if (closing) {
+                            1f - (1f - fraction).pow(0.65f)
+                        } else {
+                            fraction
+                        }
                         PlayerMorphGeometry.cornerRadii(
                             source = PlayerMorphCornerRadii.uniform(mini.height / 2f),
                             target = PlayerMorphCornerRadii.uniform(expandedCornerRadius.toPx()),
-                            progress = fraction,
+                            progress = cornerProgress,
                         ).topStart
                     }
 
-                    val shadowAlpha = if (PlayerMorph.targetOpen) 1f - PlayerMorphGeometry.backgroundAlpha(fraction) else 0f
+                    val shadowAlpha = if (PlayerMorph.targetOpen) {
+                        1f - PlayerMorphGeometry.backgroundAlpha(fraction)
+                    } else {
+                        ((1f - fraction) * 1.4f).coerceIn(0f, 0.85f)
+                    }
                     if (shadowAlpha > 0f && PlayerMorph.miniShadowElevationPx > 0f) {
                         val rw = rect.width.roundToInt().coerceAtLeast(1)
                         val rh = rect.height.roundToInt().coerceAtLeast(1)
@@ -1031,6 +1080,15 @@ fun ConvxPlayerMorphSheet(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val expandedCornerRadius = rememberScreenCornerRadius()
+    val foreground = rememberIsForeground()
+    // When returning from background, Android tears down HWUI surfaces; force fresh layer captures
+    // on the next morph so neither the player nor the mini-pill ever composites a blank layer.
+    LaunchedEffect(foreground) {
+        if (foreground) {
+            PlayerMorph.fullContentFrameReady = false
+            PlayerMorph.miniFrameReady = false
+        }
+    }
     var hasBeenShown by remember { mutableStateOf(false) }
     if (!state.isCollapsed) hasBeenShown = true
     if (keepContentComposed) {
@@ -1117,6 +1175,12 @@ fun ConvxPlayerMorphSheet(
                             layer = { PlayerMorph.fullContentLayer },
                             drawInPlace = { !PlayerMorph.active && !state.isCollapsed },
                             markReady = { PlayerMorph.fullContentFrameReady = true },
+                            shouldRecord = {
+                                PlayerMorph.active ||
+                                    state.isDragging ||
+                                    PlayerMorph.landingActive ||
+                                    !PlayerMorph.fullContentFrameReady
+                            },
                         )
                     } else {
                         Modifier.graphicsLayer {

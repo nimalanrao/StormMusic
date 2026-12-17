@@ -328,6 +328,11 @@ fun StormTheme(
             chromaticAberration = normalizeGlassChromaticAberration(glassChromaticAberration),
             refractionStrength = normalizeGlassRefractionStrength(glassRefractionStrength),
             blurStrength = normalizeGlassBlurStrength(glassBlurStrength),
+            tintStrength = glassTintStrength.coerceIn(
+                AppSettings.MIN_GLASS_TINT_STRENGTH,
+                AppSettings.MAX_GLASS_TINT_STRENGTH,
+            ),
+            customSurfaceTint = if (customGlassSurfaceTint != 0) Color(customGlassSurfaceTint) else Color.Unspecified,
         ),
         dimensions = GlassDimensions(),
         shapes = glasmioShapes,

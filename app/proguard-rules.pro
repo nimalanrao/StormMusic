@@ -78,6 +78,7 @@
 # mbassy's EL filters, SMBJ's Kerberos and Ktor's IntelliJ debugger probe. None
 # of them exist on Android and none of those paths run here — the debug build,
 # which R8 never touches, has always lived without them.
+-dontwarn com.sun.nio.file.SensitivityWatchEventModifier
 -dontwarn java.beans.**
 -dontwarn java.lang.management.**
 -dontwarn javax.el.**

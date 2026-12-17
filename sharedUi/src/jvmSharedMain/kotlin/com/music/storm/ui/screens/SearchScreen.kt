@@ -5,7 +5,6 @@ import androidx.compose.ui.layout.ContentScale
 import com.music.storm.data.model.toSong
 import com.music.storm.ui.components.SwipeToQueueBox
 import com.music.storm.ui.components.contextClick
-import com.music.storm.ui.components.sharedArtworkCard
 import androidx.compose.ui.unit.Dp
 import com.music.storm.sharedui.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -975,11 +974,7 @@ private fun RecentSearchEntityRow(
                 .padding(start = PAGE_GUTTER, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .sharedArtworkCard(if (entity.entityType != EntityType.TRACK) entity.id else null)
-                    .size(52.dp),
-            ) {
+            Box(Modifier.size(52.dp)) {
                 AsyncImage(
                     model = entity.artworkUrl,
                     contentDescription = null,
@@ -1048,7 +1043,6 @@ private fun BrowseRow(item: BrowseItem, onClick: () -> Unit, onLongPress: (() ->
             model = item.thumbnailUrl.artworkAt(ROW_ART_PX),
             contentDescription = null,
             modifier = Modifier
-                .sharedArtworkCard(item.browseId)
                 .size(52.dp)
                 .clip(
                     if (item.type == BrowseType.ARTIST) CircleShape

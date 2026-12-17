@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.music.storm.ui.graphics.ColorUtils
+import com.music.storm.ui.rememberIsForeground
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -120,10 +121,12 @@ internal fun rememberFullArtworkBlurImage(
     currentSelectionOnly: Boolean = false,
 ): ImageBitmap? {
     val context = LocalPlatformContext.current
+    val foreground = rememberIsForeground()
     var loaded by remember { mutableStateOf(imageUrl to (seed ?: cachedFullArtworkBlur(imageUrl))) }
 
-    LaunchedEffect(imageUrl, artPx, prepare, seed) {
-        val image = seed ?: cachedFullArtworkBlur(imageUrl) ?: if (prepare && imageUrl != null) {
+    LaunchedEffect(imageUrl, artPx, prepare, seed, foreground) {
+        val existing = loaded.takeIf { it.first == imageUrl }?.second
+        val image = seed ?: cachedFullArtworkBlur(imageUrl) ?: existing ?: if (prepare && imageUrl != null) {
             loadFullArtworkBlur(context, imageUrl, artPx)
         } else null
         loaded = imageUrl to image
@@ -333,13 +336,14 @@ internal fun rememberArtworkMesh(
     clipKey: Any? = imageUrl,
 ): ArtworkMesh? {
     val context = LocalPlatformContext.current
+    val foreground = rememberIsForeground()
     // Keep the old single displayed mesh, but scope clip-derived pixels to the
     // clip owner and let the backdrop fade to fallback when a still is missing.
     var mesh by remember(imageUrl, clipKey) {
         mutableStateOf(seed ?: clipMeshFor(clipKey) ?: imageUrl?.let(meshCache::get))
     }
 
-    LaunchedEffect(imageUrl, artPx, clipKey) {
+    LaunchedEffect(imageUrl, artPx, clipKey, foreground) {
         if (imageUrl == null || mesh != null) return@LaunchedEffect
         val request = artworkPixelsRequest(context, imageUrl, artPx, MESH_PX)
         // Tried more than once, because this effect is keyed on the artwork and

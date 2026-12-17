@@ -1,5 +1,6 @@
 package com.music.storm.data
 
+import com.music.storm.data.proxy.ProxyRouter
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -9,7 +10,12 @@ import okio.BufferedSource
 import okio.ForwardingSource
 import okio.Source
 import okio.buffer
+import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -21,9 +27,13 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Sharing matters: googlevideo binds a stream URL to the connection context of
  * the `player` request that minted it. If Innertube and ExoPlayer used
- * separate HTTP stacks they could resolve to different addresses (v4 vs v6)
- * and the media fetch would come back 403. Sharing the transport keeps DNS,
- * address family and connection pooling identical for both.
+ * separate HTTP stacks they could resolve to different addresses and the
+ * media fetch would come back 403. Sharing the transport keeps DNS and
+ * connection pooling identical for both. It does not keep the address family
+ * identical: the player request and the media fetch go to different hosts,
+ * and fast fallback picks IPv4 or IPv6 for each connection on its own. That
+ * part is [YouTubeAddressFamily]'s, through the resolver and guard installed
+ * below.
  *
  * That sharing has a cost the defaults don't budget for. Every request the
  * app makes — [Innertube]'s player/browse calls, NewPipe's own signature and
@@ -133,14 +143,53 @@ object Http {
         chain.proceed(request)
     }
 
+    /** Closing an idle TLS socket can perform network I/O, so never do it on the caller's thread. */
+    private val connectionEvictor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "Storm-connection-evictor").apply { isDaemon = true }
+    }
+
+    /**
+     * Process-lifetime wrapper around OkHttp's shared dispatcher pool so closing any
+     * Ktor HttpClient derived from `preconfigured` (e.g. Discord RPC) can never shut
+     * down the app-wide OkHttp dispatcher and cause RejectedExecutionException on
+     * lyrics translation, romanization, or playback fetches.
+     */
+    private class ProcessLifetimeExecutor(
+        private val delegate: ExecutorService,
+    ) : AbstractExecutorService() {
+        override fun execute(command: Runnable) = delegate.execute(command)
+        override fun shutdown() = Unit
+        override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+        override fun isShutdown() = false
+        override fun isTerminated() = false
+        override fun awaitTermination(timeout: Long, unit: TimeUnit) = false
+    }
+
+    private val dispatcherExecutor: ExecutorService = ProcessLifetimeExecutor(
+        ThreadPoolExecutor(0, Int.MAX_VALUE, 60, TimeUnit.SECONDS, SynchronousQueue()) { task ->
+            Thread(task, "OkHttp Dispatcher").apply { isDaemon = false }
+        },
+    )
+
     private val baseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
-        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
+        .dispatcher(Dispatcher(dispatcherExecutor).apply { maxRequestsPerHost = 16 })
         .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        // YouTube on IPv4 only, on networks where the families split its link
+        // from its media; everything else resolves as the system does.
+        .dns(YouTubeAddressFamily.dns)
+        .addInterceptor(YouTubeAddressFamily.connectGuard)
+        .proxySelector(ProxyRouter.selector)
+        .proxyAuthenticator(ProxyRouter.proxyAuthenticator)
+        .addInterceptor(ProxyRouter.failClosedInterceptor)
         .apply { if (USAGE_LOGGING_ENABLED) addNetworkInterceptor(usageInterceptor) }
         .build()
+
+    fun evictConnections() {
+        connectionEvictor.execute { client.connectionPool.evictAll() }
+    }
 
     /**
      * Shared transport without ambient WebDAV credentials.

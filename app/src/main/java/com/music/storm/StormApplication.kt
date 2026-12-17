@@ -72,6 +72,7 @@ class StormApplication : Application(), SingletonImageLoader.Factory, Configurat
         AndroidStreamHooks.installEarly()
         PlayerPlatform.install(AndroidPlayerHost(this))
         com.music.storm.ui.AppUi.install(com.music.storm.ui.AndroidAppUiHost)
+        com.music.storm.ui.screens.SpeedDialSetting.enabled = AppSettings.homeSpeedDial
         // The shared data layer (lyrics, the YouTube Music client) logs to
         // logcat on debug builds only, as the app's own DebugLog always has.
         if (BuildConfig.DEBUG) {
@@ -158,8 +159,9 @@ class StormApplication : Application(), SingletonImageLoader.Factory, Configurat
         // The durable scrobble queue: it has to be open before the first listen
         // can be accepted, and delivery starts from the flush below.
         ScrobbleRetry.install(this)
-        // After AppSettings: fetches Automix's models as soon as Automix is on,
-        // rather than waiting for the first song it would mix.
+        // After AppSettings: installs Karaoke device capability check (with Dev Options bypass)
+        // and fetches Automix / Karaoke models as soon as enabled.
+        com.music.storm.playback.karaoke.KaraokeDevice.install(this)
         com.music.storm.playback.smart.AutomixModels.install(this)
         // Restores the addon token, so the first search after a process restart
         // doesn't have to attest the device again.

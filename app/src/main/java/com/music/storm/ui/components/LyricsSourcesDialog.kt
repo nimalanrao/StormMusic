@@ -186,6 +186,8 @@ fun LyricsSourcesDialog(
             AlertAction(
                 label = stringResource(R.string.reset_to_default),
                 emphasised = false,
+                destructive = true,
+                holdToConfirm = true,
                 onClick = AppSettings::resetLyricsSourceSettings,
             )
             AlertRule()

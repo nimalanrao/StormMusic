@@ -23,9 +23,9 @@ enum class NavigationGlassMaterial(
     val darkShadowAlpha: Float,
     val nativeLightIntensity: Float,
 ) {
-    RegularSmall(5.dp, 4.dp, 0.04f, 0.04f, 0.25f),
-    RegularMedium(5.dp, 24.dp, 0.6f, 0.6f, 0.25f),
-    RegularLarge(5.dp, 24.dp, 0.6f, 0.6f, 0.25f),
+    RegularSmall(8.dp, 4.dp, 0.04f, 0.04f, 0.25f),
+    RegularMedium(8.dp, 24.dp, 0.6f, 0.6f, 0.25f),
+    RegularLarge(8.dp, 24.dp, 0.6f, 0.6f, 0.25f),
     Clear(.75.dp, 0.dp, 0f, 0f, 0.4f);
 
     val shadowOffsetY: Dp get() = 8.dp

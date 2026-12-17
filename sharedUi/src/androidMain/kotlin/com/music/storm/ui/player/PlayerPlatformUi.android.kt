@@ -8,12 +8,10 @@ import android.window.OnBackInvokedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.platform.LocalContext
@@ -23,6 +21,8 @@ internal actual fun uptimeMillis(): Long = SystemClock.uptimeMillis()
 // RenderEffect, API 31+; `Modifier.blur` is a no-op below it.
 internal actual val renderEffectBlurSupported: Boolean
     get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+internal actual val supportsLyricStripMarquee: Boolean = true
 
 @Composable
 internal actual fun KeepScreenOn(enabled: Boolean) {
@@ -60,12 +60,11 @@ internal actual fun appLanguageTag(): String {
  */
 @Composable
 actual fun PlayerBackHandler(enabled: Boolean, onBack: () -> Unit) {
-    val currentOnBack by androidx.compose.runtime.rememberUpdatedState(onBack)
-    BackHandler(enabled = enabled) { currentOnBack() }
+    BackHandler(enabled = enabled, onBack = onBack)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val view = LocalView.current
         DisposableEffect(view, enabled) {
-            val callback = if (enabled) OverlayBack.register(view) { currentOnBack() } else null
+            val callback = if (enabled) OverlayBack.register(view, onBack) else null
             onDispose { OverlayBack.unregister(view, callback) }
         }
     }

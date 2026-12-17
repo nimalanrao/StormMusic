@@ -87,10 +87,12 @@ fun TopFadeBlur(
     // Lightweight basic Haze progressive blur (NOT the heavy Liquid Glass AGSL refraction engine)
     // with user-customizable bleed depth so top titles stay crisp and readable.
     val blurDepth by AppSettings.progressiveBlurDepth.collectAsStateWithLifecycle()
+    val blurLength by AppSettings.progressiveBlurLength.collectAsStateWithLifecycle()
     val clampedDepth = blurDepth.coerceIn(0.15f, 1.5f)
+    val clampedLength = blurLength.coerceIn(0.5f, 3.0f)
     val statusOnly = androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val bleedHeight = statusOnly + (52.dp + FADE_RUN) * clampedDepth
-    val effectiveBlurRadius = (BLUR_MAX * clampedDepth.coerceAtLeast(0.45f)).coerceAtMost(28.dp)
+    val bleedHeight = statusOnly + (52.dp + FADE_RUN) * clampedLength
+    val effectiveBlurRadius = (BLUR_MAX * clampedDepth.coerceAtLeast(0.35f)).coerceAtMost(32.dp)
 
     Box(
         modifier = modifier

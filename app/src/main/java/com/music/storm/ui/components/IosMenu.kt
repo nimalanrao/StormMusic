@@ -179,6 +179,21 @@ private val MenuRowHighlightShape: Shape = Capsule()
 /** Wide enough for "Downloading 68%" and custom Nerd Fonts on a single clean line. */
 val IosMenuWidth = 264.dp
 
+/** Process-wide shared Glasmio drag-selection controller for [IosMenuPopover] hold-to-slide. */
+internal val SharedIosMenuDrag = GlasmioMenuDragSelection()
+
+internal fun installIosMenuDragSink() {
+    if (MenuAnchor.dragSink != null) return
+    MenuAnchor.dragSink = object : MenuDragSink {
+        override fun acquire(token: Any, originScreen: Offset): Boolean =
+            SharedIosMenuDrag.acquire(token, originScreen)
+        override fun move(token: Any, screenPosition: Offset) =
+            SharedIosMenuDrag.move(token, screenPosition)
+        override fun finish(token: Any, screenPosition: Offset?) =
+            SharedIosMenuDrag.finish(token, screenPosition)
+    }
+}
+
 /** Process-wide cached AGSL shader programs & C++ CASDF warm-up for zero-jank Liquid Menu opens. */
 internal object SharedLiquidMenuShaders {
     val programs: LiquidMenuShaderPrograms? by lazy {
@@ -508,7 +523,8 @@ fun <T : Any> IosMenuPopover(
     }
 
     val liquidMotion = remember { LiquidMenuMorphMotion() }
-    val menuDrag = remember { GlasmioMenuDragSelection() }
+    val menuDrag = SharedIosMenuDrag
+    SideEffect { installIosMenuDragSink() }
     val interactiveHighlight = remember(scope) { InteractiveHighlight(scope) }
     val scrimAlpha = remember { Animatable(0f) }
     // 0f = resting 3-dot icon crisp & visible, 1f = fully blurred out while menu is open.

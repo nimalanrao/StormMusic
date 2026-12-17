@@ -70,6 +70,7 @@ data class SourceConfig(
      * the manifest is next read.
      */
     val stormAuth: Boolean? = null,
+    val proxy: com.music.storm.data.proxy.SourceProxy = com.music.storm.data.proxy.SourceProxy(),
 ) {
     /** The entry of [qualityOptions] in force: the pick while the addon still lists it, else its first. */
     val activeQuality: AddonQualityOption?

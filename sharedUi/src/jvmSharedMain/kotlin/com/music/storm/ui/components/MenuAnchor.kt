@@ -7,14 +7,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -23,6 +26,13 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import kotlin.math.abs
+
+/** Platform bridge for continuous hold-and-slide selection across an opened menu. */
+interface MenuDragSink {
+    fun acquire(token: Any, originScreen: Offset): Boolean
+    fun move(token: Any, screenPosition: Offset)
+    fun finish(token: Any, screenPosition: Offset?)
+}
 
 /**
  * Where the ⋮ or ⋯ that opened a menu sits, so the menu can hang off that
@@ -54,6 +64,10 @@ object MenuAnchor {
      */
     var morphProgress: Float by mutableFloatStateOf(0f)
 
+    /** Installed by the Android host to bridge hold-to-slide gestures into Glasmio's menu drag layer. */
+    @Volatile
+    var dragSink: MenuDragSink? = null
+
     internal fun record(bounds: Rect) {
         this.bounds = bounds
         recordedAt = System.nanoTime()
@@ -79,10 +93,17 @@ object MenuAnchor {
  * Marks this — a ⋮ or ⋯ button — as what a menu hangs off: its bounds go to
  * [MenuAnchor] the moment it is pressed, without taking the press from the
  * button's own click.
+ *
+ * When [onHoldOpen] is supplied, pressing and holding opens the menu immediately
+ * and keeps the touch live so sliding a finger across the menu rows highlights
+ * and selects on release (iOS / Glasmio hold-to-slide gesture).
  */
 @Composable
-fun Modifier.menuAnchor(): Modifier {
+fun Modifier.menuAnchor(
+    onHoldOpen: (() -> Unit)? = null,
+): Modifier {
     val anchor = remember { AnchorCoordinates() }
+    val currentHoldOpen by rememberUpdatedState(onHoldOpen)
     return this
         .onPlaced { anchor.coordinates = it }
         .graphicsLayer {
@@ -108,9 +129,58 @@ fun Modifier.menuAnchor(): Modifier {
             }
         }
         .pointerInput(Unit) {
+            val dragThreshold = 4.dp.toPx()
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                anchor.coordinates?.takeIf { it.isAttached }?.let { MenuAnchor.record(it.boundsInWindow()) }
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val coords = anchor.coordinates?.takeIf { it.isAttached }
+                coords?.let { MenuAnchor.record(it.boundsInWindow()) }
+
+                val holdOpen = currentHoldOpen ?: return@awaitEachGesture
+                val sink = MenuAnchor.dragSink ?: return@awaitEachGesture
+                if (down.type != PointerType.Touch && down.type != PointerType.Stylus) return@awaitEachGesture
+                val origin = coords?.localToScreen(down.position)?.takeIf { it.isFinite } ?: return@awaitEachGesture
+                val token = Any()
+                if (!sink.acquire(token, origin)) return@awaitEachGesture
+
+                var moved = false
+                try {
+                    var holdPoint = origin
+                    val cancelled = withTimeoutOrNull(220L) {
+                        while (true) {
+                            val changes = awaitPointerEvent(PointerEventPass.Final).changes
+                            val pointer = changes.firstOrNull { it.id == down.id } ?: break
+                            if (!pointer.pressed || changes.any { it.id != down.id && it.pressed }) break
+                            if (pointer.previousPressed && pointer.isConsumed) break
+                            holdPoint = anchor.coordinates?.takeIf { it.isAttached }
+                                ?.localToScreen(pointer.position)?.takeIf { it.isFinite } ?: break
+                            if ((holdPoint - origin).getDistance() > viewConfiguration.touchSlop) break
+                        }
+                        true
+                    } ?: false
+                    if (cancelled) return@awaitEachGesture
+
+                    anchor.coordinates?.takeIf { it.isAttached }?.let { MenuAnchor.record(it.boundsInWindow()) }
+                    holdOpen()
+
+                    while (true) {
+                        val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                        val pointer = changes.firstOrNull { it.id == down.id } ?: break
+                        if (pointer.isConsumed || changes.any { it.id != down.id && it.pressed }) break
+                        val point = anchor.coordinates?.takeIf { it.isAttached }
+                            ?.localToScreen(pointer.position)?.takeIf { it.isFinite }
+                        pointer.consume()
+                        if (!pointer.pressed) {
+                            sink.finish(token, point)
+                            break
+                        }
+                        if (point != null && (moved || (point - holdPoint).getDistance() > dragThreshold)) {
+                            moved = true
+                            sink.move(token, point)
+                        }
+                    }
+                } finally {
+                    sink.finish(token, null)
+                }
             }
         }
 }

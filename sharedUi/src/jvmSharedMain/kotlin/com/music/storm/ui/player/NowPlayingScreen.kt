@@ -30,6 +30,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -46,9 +47,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,7 +68,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -93,6 +94,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.stringArrayResource
 import androidx.compose.ui.draw.clip
@@ -149,7 +151,6 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.music.storm.ui.components.ExplicitBadge
-import com.music.storm.ui.components.SquircleShape
 import com.music.storm.ui.components.VideoThumbnails
 import com.music.storm.ui.components.menuAnchor
 import com.music.storm.ui.theme.HideStatusBar
@@ -171,11 +172,10 @@ import com.music.storm.data.settings.LastPlayerScreen
 import com.music.storm.data.settings.PlayerTheme
 import com.music.storm.data.model.LikeStatus
 import com.music.storm.data.model.PlaybackSourceType
-import coil3.compose.AsyncImage
 import com.music.storm.data.model.PLAYER_ART_PX
-import com.music.storm.data.model.artworkAt
 import com.music.storm.data.model.QueueEntryIdentity
 import com.music.storm.data.model.Song
+import com.music.storm.data.model.usesDeviceLikes
 import com.music.storm.playback.BACK_RESTARTS_AFTER_MS
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeInputScale
@@ -318,6 +318,9 @@ private const val MESH_SEAM_MOVE_MS = 320
  * 3:4 cover, which stops above the controls and has the mesh to stand on there.
  */
 private const val PORTRAIT_SCRIM_MAX_ASPECT = 0.7f
+
+/** Height over width of a still cover under the 3:4 cover art setting: a 3:4 animated cover's frame. */
+private const val PORTRAIT_COVER_HEIGHT_RATIO = 4f / 3f
 
 private val PortraitClipScrim = Brush.verticalGradient(
     0f to Color.Transparent,
@@ -576,9 +579,10 @@ private class DockFrame {
     private var cornerRadius = Dp.Unspecified
     private var corner: Shape = RectangleShape
     fun cornerShape(radius: Dp): Shape {
-        if (radius != cornerRadius) {
-            cornerRadius = radius
-            corner = SquircleShape(radius)
+        val safe = radius.coerceAtLeast(0.dp)
+        if (safe != cornerRadius) {
+            cornerRadius = safe
+            corner = RoundedCornerShape(safe)
         }
         return corner
     }
@@ -604,7 +608,7 @@ private class DockFrame {
 private class LandscapeDockPose(val left: Float, val top: Float, val scale: Float)
 
 /** The placeholder tile's corners — one shape, not a new one every frame it moves. */
-private val TileShape = SquircleShape(8.dp)
+private val TileShape = RoundedCornerShape(8.dp)
 
 /** The endpoint of the ordinary sleeve, not the animated clip's current share. */
 internal fun autoMixStaticSleeveShare(fullBleed: Boolean, settledShare: Float, revealing: Boolean): Float =
@@ -878,6 +882,8 @@ fun NowPlayingScreen(
     hasPrevious: Boolean,
     hasNext: Boolean,
     repeatMode: Int,
+    queueRepeatMode: Int = repeatMode,
+    queuePresentationPending: Boolean = false,
     shuffleEnabled: Boolean,
     autoplayEnabled: Boolean,
     signedIn: Boolean,
@@ -932,6 +938,8 @@ fun NowPlayingScreen(
     onQueueBulkAction: suspend (List<Song>, QueueBulkAction) -> Boolean = { _, _ -> false },
     onQueueRemoveEntries: suspend (List<QueueEntryIdentity>) -> Unit = {},
     onQueueAddAllToPlaylist: (List<Song>) -> Unit = {},
+    /** The platform's Settings-backed AutoMix control, sized by the queue row. */
+    queueAutoMixControl: (@Composable (Modifier) -> Unit)? = null,
     onOpenMenu: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     /**
@@ -998,10 +1006,8 @@ fun NowPlayingScreen(
     // top treatment below, rather than a window-flag flip per cover, provides
     // their contrast and stays visually stable through artwork transitions.
     StatusBarIcons(dark = false)
-    // Composed only while the player is, so closing it brings the bar back.
-    // The layout below reads [stableStatusBarInsets] and keeps its place.
-    val hideStatusBar by PlayerSettings.hideStatusBar.collectAsStateWithLifecycle()
-    HideStatusBar(hideStatusBar)
+    // Status bar hiding is owned by MainActivity based on showNowPlaying && hideStatusBarInPlayer
+    // so keepContentComposed never hides the status bar while the player is collapsed.
 
     // Kept local to the player: a modal player is not in the page's Haze
     // source tree, so it needs its own source for the same frosted material as
@@ -1012,6 +1018,7 @@ fun NowPlayingScreen(
     var showAudioPipeline by remember { mutableStateOf(false) }
     var showCast by remember { mutableStateOf(false) }
     var showAudioOutput by remember { mutableStateOf(false) }
+    var showKaraokeSheet by remember { mutableStateOf(false) }
     var showVideoQuality by remember { mutableStateOf(false) }
     var showLyricsProviders by remember { mutableStateOf(false) }
     // Gated on the Bluetooth permission the first time — see [rememberOutputPicker].
@@ -1036,6 +1043,8 @@ fun NowPlayingScreen(
         onSeek(adjustedLyricsSeekTarget(lineTimeMs, lyricsOffsetMs))
     }
     val hideVolumeBar by PlayerSettings.hideVolumeBar.collectAsStateWithLifecycle()
+    val layoutCustom by PlayerSettings.playerLayoutCustomization.collectAsStateWithLifecycle()
+    val hidePlayerHandle by PlayerSettings.hidePlayerHandle.collectAsStateWithLifecycle()
     val disableBlendEffects by PlayerSettings.disableBlendEffects.collectAsStateWithLifecycle()
     // The lyric slot above the scrubber: the tallest line it holds — titleMedium's
     // own line box — and the 4dp each of them is padded by above and below.
@@ -1161,11 +1170,9 @@ fun NowPlayingScreen(
     val canvasCover = remember(canvas?.url) { mutableFloatStateOf(if (promotedCanvas?.incomingReady == true) 1f else 0f) }
     // What the main player stands on — see [PlayerTheme].
     val playerTheme by PlayerSettings.playerTheme.collectAsStateWithLifecycle()
-    var albumCoverExpanded by remember(song.videoId) { mutableStateOf(false) }
-    var albumCoverTapBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     // Both meshes follow a playing clip's colours. The blurred still cover has
     // nothing to re-tint, and each read is a GPU readback.
-    val tintsOffClip = true
+    val tintsOffClip = playerTheme != PlayerTheme.SIMPLE
     // How often those colours are re-read — see CanvasArtworkPlayer's
     // refreshFrameEveryMs.
     val meshRefreshMs = MESH_REFRESH_MS.takeIf { tintsOffClip }
@@ -1188,6 +1195,7 @@ fun NowPlayingScreen(
     var queueOpen by remember {
         mutableStateOf(restoredPlayerScreen == LastPlayerScreen.QUEUE)
     }
+    var queueVisit by remember { mutableIntStateOf(0) }
     val queueSelection = remember { QueueSelectionState() }
     LaunchedEffect(queueOpen, controlsLocked) {
         if (!queueOpen || controlsLocked) queueSelection.clear()
@@ -1223,6 +1231,9 @@ fun NowPlayingScreen(
     var lyricsControlsOpen by remember {
         mutableStateOf(restoredPlayerScreen == LastPlayerScreen.LYRICS)
     }
+    val karaokeFeature by PlayerSettings.karaokeFeature.collectAsStateWithLifecycle()
+    // Each tap or slide on Karaoke's controls, which restarts the wait before they hide.
+    var lyricsControlsTouches by remember { mutableIntStateOf(0) }
     var queueControlsOpen by remember { mutableStateOf(true) }
     var queuePaneMounted by remember { mutableStateOf(false) }
     LaunchedEffect(queueSelection.active) {
@@ -1271,7 +1282,10 @@ fun NowPlayingScreen(
         // With the queue rather than after it, for the reason [openLyrics]
         // gives: left to the effect above, it was a second recomposition of
         // the whole player on the sleeve's first frame of moving.
-        if (opening) queueControlsOpen = true
+        if (opening) {
+            queueVisit++
+            queueControlsOpen = true
+        }
         queueOpen = opening
         if (opening) closeLyrics()
     }
@@ -1305,7 +1319,7 @@ fun NowPlayingScreen(
     val currentLyricsOffsetOpen by rememberUpdatedState(lyricsOffsetOpen)
     val overlayOpen = remember {
         derivedStateOf {
-            currentMenuOpen() || showAudioPipeline || showCast || showAudioOutput || showVideoQuality ||
+            currentMenuOpen() || showAudioPipeline || showCast || showAudioOutput || showKaraokeSheet || showVideoQuality ||
                 showLyricsProviders || showListenTogetherMembers || lyricsShare != null || currentLyricsOffsetOpen
         }
     }
@@ -1358,7 +1372,8 @@ fun NowPlayingScreen(
     // recomposition: this is a piece of state on the window, not a per-frame
     // value, and the panel now outlives a track change (see above), so there is
     // no longer a whole-player recomposition standing behind it as a backstop.
-    KeepScreenOn(enabled = lyricsOpen)
+    val keepScreenOn by PlayerSettings.keepScreenOn.collectAsStateWithLifecycle()
+    KeepScreenOn(enabled = lyricsOpen || keepScreenOn)
 
     // Back out of full screen to the player, as its corner button does, rather
     // than past it to the mini player: with the phone lying flat no sensor
@@ -1389,6 +1404,8 @@ fun NowPlayingScreen(
     // back has to close it first rather than taking the drawer out from
     // under it.
     PlayerBackHandler(enabled = showAudioOutput) { showAudioOutput = false }
+
+    PlayerBackHandler(enabled = showKaraokeSheet) { showKaraokeSheet = false }
 
     PlayerBackHandler(enabled = showVideoQuality) { showVideoQuality = false }
 
@@ -1497,17 +1514,29 @@ fun NowPlayingScreen(
     // Never while a finger is on the scrubber or the volume bar: those are the
     // two controls that are *being used* while nothing else on screen moves,
     // and timing out underneath them would take the thing away mid-gesture.
-    LaunchedEffect(lyricsOpen, lyricsControlsOpen, scrub.scrubbing, volume.dragging) {
-        if (lyricsOpen && lyricsControlsOpen && !scrub.scrubbing && !volume.dragging) {
+    // Nor while Karaoke's mic is spinning: the wait starts once it is ready, so
+    // the stem sliders are there to be reached when it is. Touching those
+    // restarts it, as scrolling up does.
+    val karaokeOn by PlayerSettings.karaokeEnabled.collectAsStateWithLifecycle()
+    val karaokeStatus by PlayerSettings.karaokeStatus.collectAsStateWithLifecycle()
+    val karaokePreparing = karaokeOn && karaokeStatus == KaraokeStatus.Preparing
+    LaunchedEffect(
+        lyricsOpen, lyricsControlsOpen, scrub.scrubbing, volume.dragging, karaokePreparing, showKaraokeSheet, lyricsControlsTouches,
+    ) {
+        if (lyricsOpen && lyricsControlsOpen && !scrub.scrubbing && !volume.dragging && !karaokePreparing && !showKaraokeSheet) {
             delay(LYRICS_CONTROLS_IDLE_MS)
             lyricsControlsOpen = false
         }
     }
-    // How collapsed the sleeve is, whichever surface asked for it — one 420ms
-    // ease for the queue and the lyrics both.
+    // How collapsed the sleeve is, whichever surface asked for it — critically damped
+    // physics spring so opening/closing never overshoots below 0f or above 1f.
     val animatedCollapse = animateFloatAsState(
         targetValue = if (lyricsOpen || queueOpen) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 300f,
+            visibilityThreshold = 0.001f,
+        ),
         label = "sleeveCollapse",
     )
     // A queue tap/drag already owns a 420ms progress value. Reusing it avoids
@@ -1524,7 +1553,7 @@ fun NowPlayingScreen(
     val p: () -> Float = {
         val queueOwnsCollapse = !lyricsOpen &&
             (queueOpen || queueDragging || queueSlide.floatValue > 0.001f)
-        if (queueOwnsCollapse) queueSlide.floatValue else animatedCollapse.value
+        (if (queueOwnsCollapse) queueSlide.floatValue else animatedCollapse.value).coerceIn(0f, 1f)
     }
     val collapseStarted by remember { derivedStateOf { p() > 0f } }
     val collapseAtRest by remember { derivedStateOf { p() == 0f } }
@@ -1568,7 +1597,7 @@ fun NowPlayingScreen(
         snapshotFlow { collapseDone }.collectLatest { settled ->
             panelFade.animateTo(
                 if (settled) 1f else 0f,
-                tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f, visibilityThreshold = 0.001f),
             )
         }
     }
@@ -1800,6 +1829,7 @@ fun NowPlayingScreen(
         if (playedBy != null) {
             onListenTogether()
         } else if (song.playbackSourceType == PlaybackSourceType.QUEUE) {
+            if (!queueOpen) queueVisit++
             queueOpen = true
             closeLyrics()
         } else {
@@ -1868,8 +1898,8 @@ fun NowPlayingScreen(
             onHorizontalDrag = { _, delta ->
                 if (!acceptsDrag) return@detectHorizontalDragGestures
                 total += delta
-                // Responsive horizontal follow so the current & neighbour covers slide smoothly.
-                setSwipeOffset(total * 0.85f)
+                // Damped: it's a hint, not a drag-to-position.
+                setSwipeOffset(total * 0.35f)
                 infoTransition.dragBy(total)
             },
         )
@@ -1892,21 +1922,34 @@ fun NowPlayingScreen(
     val onVolumeChange: (Float) -> Unit = volume::drag
     val onVolumeChangeFinished: () -> Unit = volume::release
 
+    val queuePlaybackControls: @Composable () -> Unit = {
+        QueuePlaybackControls(
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode,
+            autoplayEnabled = autoplayEnabled,
+            onToggleShuffle = onToggleShuffle,
+            onCycleRepeat = onCycleRepeat,
+            onToggleAutoplay = onToggleAutoplay,
+            autoMixControl = queueAutoMixControl,
+        )
+    }
+
     // Lyrics, output and queue, with the output name under them — the row both
     // layouts end on, and the only thing in the landscape player's left column
     // besides the sleeve.
+    val queueRepeatBadgePresence = rememberQueueRepeatBadgePresence(queueOpen, repeatMode, shuffleEnabled)
+    val queueAutoplayBadgePresence = rememberQueueAutoplayBadgePresence(queueOpen, autoplayEnabled)
     val playerActions: @Composable () -> Unit = {
         PlayerActionRow(
             lyricsOpen = lyricsOpen,
             queueOpen = queueOpen,
-            shuffleEnabled = shuffleEnabled,
             repeatMode = repeatMode,
+            shuffleEnabled = shuffleEnabled,
             autoplayEnabled = autoplayEnabled,
+            queueRepeatBadgePresence = queueRepeatBadgePresence,
+            queueAutoplayBadgePresence = queueAutoplayBadgePresence,
             onToggleLyrics = toggleLyrics,
             onToggleQueue = toggleQueue,
-            onToggleShuffle = onToggleShuffle,
-            onCycleRepeat = onCycleRepeat,
-            onToggleAutoplay = onToggleAutoplay,
             onOpenOutput = openAudioOutput,
             onListenTogether = onListenTogether,
             onOpenListenTogetherMembers = openListenTogetherMembers,
@@ -1947,6 +1990,15 @@ fun NowPlayingScreen(
                 onDismiss = { showAudioOutput = false },
                 onOpenPipeline = { showAudioPipeline = true },
                 onOpenCast = { showCast = true },
+            )
+        }
+        if (showKaraokeSheet) {
+            PlayerPlatform.host.KaraokeSheet(
+                onDismiss = {
+                    lyricsControlsTouches++
+                    showKaraokeSheet = false
+                },
+                onTouch = { lyricsControlsTouches++ },
             )
         }
         if (showLyricsProviders) {
@@ -2023,7 +2075,7 @@ fun NowPlayingScreen(
         artPx = ART_PX,
         seed = blurSeed,
         currentSelectionOnly = ambient.direct != null,
-        prepare = landscape || tabletArtworkBackdrop ||
+        prepare = playerTheme == PlayerTheme.SIMPLE || landscape || tabletArtworkBackdrop ||
             lyricsOpen || queueOpen || playerPrewarmStage >= 1,
     )
     val blurMix = ambient.mixFor(blurSeed != null)
@@ -2172,13 +2224,39 @@ fun NowPlayingScreen(
     // top-aligned across the player's width, as the clip is contained, and as
     // tall. Read off the still, which is there before a reopened clip knows
     // its own shape.
-    fun stillBottomPx(): Float {
+    fun clipStillBottomPx(): Float {
         val image = still()?.image ?: return 0f
         if (!heroMode || image.width >= image.height || playerBounds.width <= 0) return 0f
         return minOf(playerBounds.width * image.height / image.width.toFloat(), playerBounds.height.toFloat())
     }
+    // 3:4 cover art: the still cover takes the frame a 3:4 animated cover has —
+    // the player's width, top-aligned, a third again as tall, cropped from the
+    // square — rather than stopping above the credits. Not while a clip that
+    // isn't itself portrait holds the banner: the sleeve hands its opacity to
+    // that clip, and a taller still fading out under a shorter clip would leave
+    // its own bottom edge showing beneath it. Eased in and out, so a clip
+    // arriving after its cover, or the setting being flipped, reshapes the
+    // banner rather than cutting it.
+    val portraitCoverArt by PlayerSettings.portraitCoverArt.collectAsStateWithLifecycle()
+    val portraitCoverT = animateFloatAsState(
+        targetValue = if (portraitCoverArt && heroMode && !videoMode && (heroClipMounted == null || clipPortrait)) 1f else 0f,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "portraitCover",
+    )
+    fun portraitCoverBottomPx(): Float {
+        val t = portraitCoverT.value
+        if (t <= 0f || playerBounds.width <= 0 || heroHeight <= 0.dp) return 0f
+        val banner = with(density) { heroHeight.toPx() }
+        val tall = minOf(playerBounds.width * PORTRAIT_COVER_HEIGHT_RATIO, playerBounds.height.toFloat())
+        return banner + (maxOf(tall, banner) - banner) * t
+    }
+    fun stillBottomPx(): Float = clipStillBottomPx().takeIf { it > 0f } ?: portraitCoverBottomPx()
     // The clip's dissolve, held at the banner's height in pixels — see [clipFadeFraction].
-    fun sleeveStillBottomPx(): Float = if (heroIncomingStill != null || gesturePair != null) 0f else stillBottomPx()
+    // An AutoMix still over a live clip keeps the banner's own height, which the
+    // clip's reveal is cut to; over a still cover it keeps the 3:4 frame.
+    fun sleeveStillBottomPx(): Float = if (heroIncomingStill != null || gesturePair != null) {
+        if (heroClipMounted == null) portraitCoverBottomPx() else 0f
+    } else stillBottomPx()
     fun stillFadeFraction(): Float {
         val bottom = sleeveStillBottomPx()
         if (bottom <= 0f) return HERO_FADE_FRACTION
@@ -2267,39 +2345,13 @@ fun NowPlayingScreen(
         // And off everywhere with "Disable blend effects".
         chrome = !disableBlendEffects && !videoFullscreen,
         softened = !spotifyCanvasPresentation &&
-            playerTheme == PlayerTheme.DEFAULT,
+            (playerTheme == PlayerTheme.DEFAULT || playerTheme == PlayerTheme.LEGACY),
         frost = frost,
         live = spotifyCanvasPresentation,
         // Not the host's ⋯ menu: that takes its own still, of everything.
         overlayOpen = { overlayOpen.value && !currentMenuOpen() },
         overlays = playerOverlays,
     ) {
-        val sheetDepthProgress by animateFloatAsState(
-            targetValue = if (showAudioOutput || showCast || showLyricsProviders || showVideoQuality) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
-            label = "castSheetDepth",
-        )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .then(if (sheetDepthProgress > 0.001f) Modifier.background(Color.Black) else Modifier),
-        ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (sheetDepthProgress > 0.001f) {
-                        val s = 1f - 0.12f * sheetDepthProgress
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
-                        translationY = 18.dp.toPx() * sheetDepthProgress
-                        alpha = 1f - 0.36f * sheetDepthProgress
-                        shape = RoundedCornerShape(34.dp.toPx() * sheetDepthProgress)
-                        clip = true
-                    }
-                },
-        ) {
         if (videoFullscreen) {
             val versionAligning by PlayerSettings.versionAlignmentInProgress.collectAsStateWithLifecycle()
             val transitionWindow by PlayerSettings.smartTransitionWindow.collectAsStateWithLifecycle()
@@ -2571,8 +2623,7 @@ fun NowPlayingScreen(
                                     onOpenMenu = onOpenMenu,
                                     onOpenAlbum = onOpenAlbum,
                                     onOpenArtist = onOpenArtist,
-                                    hazeState = playerHaze,
-                                    overlayOpen = { overlayOpen.value },
+                                    iconSize = 25.dp,
                                 )
                             },
                             lyricStrip = if (syncedLyricsEnabled && !hideLyricsPreview) {
@@ -2660,19 +2711,16 @@ fun NowPlayingScreen(
                                 )
                             },
                             romanizationToggle = {
-                                RomanizationToggleButton(
-                                    state = lyricsTranslation.romanizationState,
-                                    showingRomanization = lyricsTranslation.showingRomanization,
-                                    enabled = !lyrics.isNullOrEmpty(),
-                                    onClick = lyricsTranslation.toggleRomanization,
-                                )
+                                LyricsToggles(lyricsTranslation, lyrics, karaokeFeature, left = true)
                             },
                             translationToggle = {
-                                TranslationToggleButton(
-                                    state = lyricsTranslation.translationState,
-                                    showingTranslation = lyricsTranslation.showingTranslation,
-                                    enabled = !lyrics.isNullOrEmpty(),
-                                    onClick = lyricsTranslation.toggleTranslation,
+                                LyricsToggles(
+                                    lyricsTranslation,
+                                    lyrics,
+                                    karaokeFeature,
+                                    left = false,
+                                    karaokeSheetOpen = showKaraokeSheet,
+                                    onOpenKaraokeSheet = { showKaraokeSheet = !showKaraokeSheet },
                                 )
                             },
                         ) { panelModifier ->
@@ -2731,15 +2779,27 @@ fun NowPlayingScreen(
                             onRemoveSelected = onQueueRemoveEntries,
                             modifier = Modifier.fillMaxSize(),
                             onAddAllToPlaylist = onQueueAddAllToPlaylist,
+                            playbackControls = queuePlaybackControls,
+                            repeatMode = queueRepeatMode,
+                            presentationPending = queuePresentationPending,
+                            queueVisit = queueVisit,
                         )
                     },
                 )
             }
         } else {
+            val boundsRegistry = LocalPlayerElementBounds.current
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { playerBounds = it }
+                    .then(
+                        if (boundsRegistry != null) {
+                            Modifier.onGloballyPositioned { boundsRegistry.updateRoot(it) }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .then(dockHost)
                     .background(Color.Black),
             ) {
@@ -2759,7 +2819,8 @@ fun NowPlayingScreen(
                 // Default: the artwork's own mesh under the main player, with the
                 // blurred cover fading in over it for the lyrics and queue, which
                 // have no sleeve for a mesh to carry on from.
-                val legacyMeshBackdrop = false
+                val legacyMeshBackdrop = !tabletArtworkBackdrop && !spotifyCanvasPresentation &&
+                    playerTheme == PlayerTheme.LEGACY
                 val artworkMeshBackdrop = !tabletArtworkBackdrop && playerTheme == PlayerTheme.DEFAULT
                 val fullArtworkBackdropAlpha by animateFloatAsState(
                     targetValue = if (
@@ -2777,9 +2838,26 @@ fun NowPlayingScreen(
                 // clip: the banner dissolves into this towards its bottom edge,
                 // and glass over that stretch (the Best Part button, a menu)
                 // found nothing behind it but the frost's flat charcoal.
+                val blurStrengthPct = layoutCustom.backdropBlurDp.coerceIn(0f, 100f)
+                // 0% = completely removed (pure black, zero blur), 60% = default Flagship strength,
+                // 60%..100% = amplified unbounded Gaussian blur + full-artwork diffuse bloom.
+                val backdropVisibility = (blurStrengthPct / PlayerLayoutCustomization.DEFAULT_BACKDROP_BLUR)
+                    .coerceIn(0f, 1f)
+                val extraBlurDp = ((blurStrengthPct - PlayerLayoutCustomization.DEFAULT_BACKDROP_BLUR)
+                    .coerceAtLeast(0f) * 0.85f).dp
+                val extraBloomAlpha = ((blurStrengthPct - PlayerLayoutCustomization.DEFAULT_BACKDROP_BLUR)
+                    .coerceAtLeast(0f) / 40f).coerceIn(0f, 1f) * 0.55f
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .then(
+                            if (extraBlurDp > 0.5.dp) {
+                                Modifier.blur(extraBlurDp, BlurredEdgeTreatment.Unbounded)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .graphicsLayer { alpha = backdropVisibility }
                         .recordBackdrop(backdropLayer)
                         .hazeSource(playerHaze, zIndex = -1f),
                 ) {
@@ -2831,14 +2909,23 @@ fun NowPlayingScreen(
                             // the two fading through each other and dipping toward the
                             // black beneath, and out of the frame altogether after that.
                             alpha = {
-                                if (spotifyCanvasPresentation || fullArtworkBackdropAlpha >= 1f) 0f else 1f
+                                if (spotifyCanvasPresentation || fullArtworkBackdropAlpha >= 1f || backdropVisibility <= 0.001f) {
+                                    0f
+                                } else {
+                                    1f
+                                }
                             },
                         )
                     }
                     fullArtworkBlurContent(
                         Modifier
                             .then(if (!frostOff) Modifier.hazeSource(queueHaze, zIndex = -1f) else Modifier)
-                            .graphicsLayer { alpha = fullArtworkBackdropAlpha },
+                            .graphicsLayer {
+                                alpha = maxOf(
+                                    fullArtworkBackdropAlpha,
+                                    if (artworkMeshBackdrop && !spotifyCanvasPresentation) extraBloomAlpha else 0f,
+                                )
+                            },
                     )
                 }
 
@@ -2851,7 +2938,12 @@ fun NowPlayingScreen(
                     if (staticHeroUnderlay != null && pair != null) {
                         val frame = if (heroMode) Modifier.fillMaxWidth().height(heroHeight) else Modifier.layout { measurable, constraints ->
                             val rect = expandedSquare
-                            val placeable = measurable.measure(Constraints.fixed(rect.width.roundToInt(), rect.height.roundToInt()))
+                            val placeable = measurable.measure(
+                                Constraints.fixed(
+                                    rect.width.roundToInt().coerceAtLeast(0),
+                                    rect.height.roundToInt().coerceAtLeast(0),
+                                ),
+                            )
                             layout(constraints.maxWidth, 0) { placeable.place(rect.left.roundToInt(), rect.top.roundToInt()) }
                         }
                         DecodedCover(
@@ -2897,7 +2989,7 @@ fun NowPlayingScreen(
                             // full-screen Spotify Canvas, though: that is the whole
                             // screen, and keeps playing under them, blurred live.
                             pausedForTransition = lyricsOpen || queueOpen || queueDragging ||
-                                collapseStarted || dockMoving || overlayOpen.value ||
+                                collapseStarted || dockMoving || (overlayOpen.value && !fullscreen) ||
                                 (standby && pair?.started != true) || (!standby && freezeOutgoingCanvas),
                             // Spotify's 9:16 Canvas is the phone background, so it
                             // covers every edge. Other providers retain the contained
@@ -3023,7 +3115,7 @@ fun NowPlayingScreen(
                 // A subview replaces that hero with the blurred artwork backdrop, so it gets
                 // only a modest floor rather than an opaque status-bar surface.
                 val playerSubviewOpen = lyricsOpen || queueOpen || lyricsOffsetOpen ||
-                    showAudioPipeline || showCast || showAudioOutput || showVideoQuality || showLyricsProviders ||
+                    showAudioPipeline || showCast || showAudioOutput || showKaraokeSheet || showVideoQuality || showLyricsProviders ||
                     lyricsShare != null
                 val topGradientAlpha = if (playerSubviewOpen) {
                     maxOf(artworkStatusScrimAlpha, SUBVIEW_STATUS_SCRIM_MIN_ALPHA)
@@ -3193,6 +3285,32 @@ fun NowPlayingScreen(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
+                        // While the origin caption is present the handle belongs at
+                        // the top of the strip. As lyrics or the queue replace the
+                        // album-cover player, it glides into the now-empty strip's
+                        // vertical centre alongside the caption's fade. Hidden by
+                        // its setting, the strip stays and still closes the sheet.
+                        if (!hidePlayerHandle) Box(
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .offset {
+                                    IntOffset(
+                                        x = 0,
+                                        y = lerp(
+                                            6.dp,
+                                            (topStrip - 5.dp).coerceAtLeast(0.dp) / 2,
+                                            p(),
+                                        ).roundToPx(),
+                                    )
+                                }
+                                .width(38.dp)
+                                .height(5.dp)
+                                .graphicsLayer { alpha = spotifyChromeAlpha }
+                                .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
+                                .clip(RoundedCornerShape(3.dp))
+                                .additiveChrome(LocalPlayerChrome.current)
+                                .background(chromeWhite(0.70f)),
+                        )
                         // [p] is the shared album-to-panel transition. Keeping this in
                         // composition until its final frame gives the caption a real
                         // fade on both entry and exit, but removes its click target
@@ -3205,7 +3323,7 @@ fun NowPlayingScreen(
                                     textAlign = TextAlign.Center,
                                     contentPadding = PaddingValues(start = PLAYER_GUTTER, end = PLAYER_GUTTER, bottom = 1.dp),
                                     modifier = Modifier
-                                        .align(Alignment.Center)
+                                        .align(Alignment.BottomCenter)
                                         .graphicsLayer { alpha = (1f - p()) * spotifyChromeAlpha },
                                 )
                             }
@@ -3277,7 +3395,11 @@ fun NowPlayingScreen(
                                                 travel = bandBottom - bandTop -
                                                     HEADER_HEIGHT.toPx(),
                                                 slide = queueSlide,
-                                                onHold = { queueDragging = it },
+                                                onHold = { dragging ->
+                                                    // Start at the anchor before the drag reveals the queue.
+                                                    if (dragging && !queueOpen) queueVisit++
+                                                    queueDragging = dragging
+                                                },
                                                 onSettle = { open ->
                                                     if (open != queueOpen) {
                                                         haptics.play(
@@ -3650,9 +3772,9 @@ fun NowPlayingScreen(
                         // it docks.
                         fun sleeveShown(): Float = bannerShown() * dockT()
                         fun sleeveCorner(): Dp {
-                            val corner = 8.dp * (1f - sleeveShown())
-                            val t = dockT()
-                            return if (dock == null || t >= 1f) corner else lerp(dock.miniArtCorner(), corner, t)
+                            val corner = (8.dp * (1f - sleeveShown())).coerceAtLeast(0.dp)
+                            val t = dockT().coerceIn(0f, 1f)
+                            return (if (dock == null || t >= 1f) corner else lerp(dock.miniArtCorner(), corner, t)).coerceAtLeast(0.dp)
                         }
 
                         // The sleeve proper — card, banner and thumbnail in turn, see
@@ -3680,7 +3802,10 @@ fun NowPlayingScreen(
                                     dockFrame.miniInBox = mini
                                     dockFrame.sleeve = rect
                                     val placeable = measurable.measure(
-                                        Constraints.fixed(rect.width.roundToInt(), rect.height.roundToInt()),
+                                        Constraints.fixed(
+                                            rect.width.roundToInt().coerceAtLeast(0),
+                                            rect.height.roundToInt().coerceAtLeast(0),
+                                        ),
                                     )
                                     layout(constraints.maxWidth, 0) {
                                         val x = rect.left.roundToInt()
@@ -3712,14 +3837,14 @@ fun NowPlayingScreen(
                                     val idle = cardScale()
                                     val t = dockT()
                                     val open = idle + (1f - idle) * share
-                                    val scale = if (t >= 1f) open else 1f + (open - 1f) * t
-                                    scaleX = scale
-                                    scaleY = scale
-                                    translationX = swipeSettle.value * (1f - p()) * (1f - share) * t
-                                }
-                                // Neighbour cover + blur preview sliding in from the side during horizontal swipe
-                                .drawWithContent {
-                                    drawContent()
+                                    val baseScale = if (t >= 1f) open else 1f + (open - 1f) * t
+                                    val artFactor = (1f - p()).coerceIn(0f, 1f) * t
+                                    val customScale = 1f + (layoutCustom.artwork.scale - 1f) * artFactor
+                                    scaleX = baseScale * customScale
+                                    scaleY = baseScale * customScale
+                                    translationX = swipeSettle.value * (1f - p()) * (1f - share) * t +
+                                        layoutCustom.artwork.offsetX.dp.toPx() * artFactor
+                                    translationY = layoutCustom.artwork.offsetY.dp.toPx() * artFactor
                                 }
                                 // Haze must observe the drawable layer itself, the
                                 // banner included — a source on the surrounding layout
@@ -3805,7 +3930,10 @@ fun NowPlayingScreen(
                                         val card = towardsDock(cardRect(), dockFrame.miniInBox)
                                         val sleeve = dockFrame.sleeve
                                         val placeable = measurable.measure(
-                                            Constraints.fixed(card.width.roundToInt(), card.height.roundToInt()),
+                                            Constraints.fixed(
+                                                card.width.roundToInt().coerceAtLeast(0),
+                                                card.height.roundToInt().coerceAtLeast(0),
+                                            ),
                                         )
                                         layout(constraints.maxWidth, 0) {
                                             placeable.place(
@@ -4006,7 +4134,7 @@ fun NowPlayingScreen(
                                 // What `.size(artSize)` measured, asked at measure
                                 // time instead of composition.
                                 .layout { measurable, constraints ->
-                                    val side = artSize().roundToPx()
+                                    val side = artSize().roundToPx().coerceAtLeast(0)
                                     val placeable = measurable.measure(
                                         constraints.constrain(Constraints.fixed(side, side)),
                                     )
@@ -4019,11 +4147,12 @@ fun NowPlayingScreen(
                                 // still the artwork as far as a finger is concerned, and
                                 // a band that breathed with the shrink would hand it
                                 // back and forth on every play and pause.
-                                .onGloballyPositioned {
-                                    val rect = it.boundsInRoot()
-                                    dismissBandTop = rect.top
-                                    albumCoverTapBounds = rect
-                                }
+                                .onGloballyPositioned { dismissBandTop = it.boundsInRoot().top }
+                                .reportPlayerElementBounds(
+                                    slotKey = "artwork",
+                                    element = PlayerEditableElement.ARTWORK,
+                                    enabled = !collapsePastSettling,
+                                )
                                 .graphicsLayer {
                                     // The paused shrink and the swipe nudge only make
                                     // sense on the full sleeve.
@@ -4032,19 +4161,18 @@ fun NowPlayingScreen(
                                     scaleY = idle
                                     translationX = swipeSettle.value * (1f - p())
                                 }
-                                // Collapsed, tapping the thumbnail puts queue/lyrics away.
-                                // Full sleeve: tapping expands artwork directly from cover bounds.
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
+                                // Collapsed, the sleeve is the way back: tapping the
+                                // thumbnail puts the queue or the lyrics away again.
+                                .then(
                                     if (queueOpen || lyricsOpen) {
-                                        queueOpen = false
-                                        closeLyrics()
+                                        Modifier.clickable {
+                                            queueOpen = false
+                                            closeLyrics()
+                                        }
                                     } else {
-                                        albumCoverExpanded = true
-                                    }
-                                },
+                                        Modifier
+                                    },
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             // Measured stats stay on the sleeve's bottom centre. They
@@ -4103,8 +4231,8 @@ fun NowPlayingScreen(
                                             IntOffset(0, centre - height / 2)
                                         }
                                         .layout { measurable, _ ->
-                                            val width = if (squareVideo) artSize().roundToPx() else boxWidthPx
-                                            val height = if (squareVideo) width else (boxWidthPx / aspect).roundToInt()
+                                            val width = (if (squareVideo) artSize().roundToPx() else boxWidthPx).coerceAtLeast(0)
+                                            val height = (if (squareVideo) width else (boxWidthPx / aspect).roundToInt()).coerceAtLeast(0)
                                             val placeable = measurable.measure(Constraints.fixed(width, height))
                                             layout(width, height) { placeable.placeRelative(0, 0) }
                                         }
@@ -4119,7 +4247,7 @@ fun NowPlayingScreen(
                                         VideoLoadingBackdrop(
                                             Modifier
                                                 .fillMaxSize()
-                                                .clip(SquircleShape(10.dp)),
+                                                .clip(RoundedCornerShape(10.dp)),
                                         )
                                     }
                                     MusicVideoSurface(
@@ -4128,7 +4256,7 @@ fun NowPlayingScreen(
                                         onRenderedChanged = { videoRendered = it },
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(SquircleShape(10.dp)),
+                                            .clip(RoundedCornerShape(10.dp)),
                                     )
                                     VideoCornerControls(
                                         fullscreen = false,
@@ -4168,7 +4296,7 @@ fun NowPlayingScreen(
                                 // What `.padding(start = titleStart)` laid out, asked at
                                 // measure time instead of composition.
                                 .layout { measurable, constraints ->
-                                    val start = titleStart().roundToPx()
+                                    val start = titleStart().roundToPx().coerceAtLeast(0)
                                     val placeable = measurable.measure(constraints.offset(horizontal = -start))
                                     layout(
                                         constraints.constrainWidth(placeable.width + start),
@@ -4187,13 +4315,22 @@ fun NowPlayingScreen(
                             Column(
                                 Modifier
                                     .weight(1f)
+                                    .reportPlayerElementBounds(
+                                        slotKey = "text",
+                                        element = PlayerEditableElement.SONG_TEXT,
+                                        enabled = !collapsePastSettling,
+                                    )
                                     // Scaling the already measured type is a draw-only
                                     // operation. Animating fontSize forced both marquee
                                     // texts through shaping and measurement every frame.
                                     .graphicsLayer {
-                                        val scale = 1f - 0.2f * p()
-                                        scaleX = scale
-                                        scaleY = scale
+                                        val restFactor = (1f - p()).coerceIn(0f, 1f)
+                                        val baseScale = 1f - 0.2f * p()
+                                        val customScale = 1f + (layoutCustom.songText.scale - 1f) * restFactor
+                                        scaleX = baseScale * customScale
+                                        scaleY = baseScale * customScale
+                                        translationX = layoutCustom.songText.offsetX.dp.toPx() * restFactor
+                                        translationY = layoutCustom.songText.offsetY.dp.toPx() * restFactor
                                         transformOrigin = TransformOrigin(0f, 0.5f)
                                     },
                             ) {
@@ -4266,24 +4403,74 @@ fun NowPlayingScreen(
                             // liking is about *this song*, and the row below is about
                             // how the queue plays. Guests get nothing to tap, since
                             // there's no account to record it against — except on a
-                            // local file or a finished download, whose star is the
-                            // device's own Liked playlist and needs no account.
-                            // One frost behind both discs — see [GlassDiscPair].
-                            GlassDiscPair(
-                                hazeState = playerHaze,
-                                overlayOpen = { overlayOpen.value },
-                            ) {
-                                if (signedIn || song.localUri != null) {
-                                    val liked = likeStatus == LikeStatus.LIKE
-                                    CircleGlyph(
-                                        icon = if (liked) StormIcons.StarFilled else StormIcons.Star,
-                                        contentDescription = stringResource(
-                                            if (liked) Res.string.remove_from_liked else Res.string.like,
-                                        ),
-                                        onClick = onToggleLike,
-                                        active = liked,
-                                        haptic = if (liked) Haptic.ToggleOff else Haptic.ToggleOn,
+                            // song using the device's Liked playlist, which needs no
+                            // account. YouTube downloads keep their account identity.
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .reportPlayerElementBounds(
+                                        slotKey = "actions",
+                                        element = PlayerEditableElement.HEADER_ACTIONS,
+                                        enabled = !collapsePastSettling,
                                     )
+                                    .graphicsLayer {
+                                    val restFactor = (1f - p()).coerceIn(0f, 1f)
+                                    val customScale = 1f + (layoutCustom.headerActions.scale - 1f) * restFactor
+                                    scaleX = customScale
+                                    scaleY = customScale
+                                    translationX = layoutCustom.headerActions.offsetX.dp.toPx() * restFactor
+                                    translationY = layoutCustom.headerActions.offsetY.dp.toPx() * restFactor
+                                },
+                            ) {
+                                if (signedIn || song.usesDeviceLikes(signedIn)) {
+                                    val liked = likeStatus == LikeStatus.LIKE
+                                    val fillAlpha by animateFloatAsState(
+                                        targetValue = if (liked) 1f else 0f,
+                                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                        label = "likeStarFill",
+                                    )
+                                    val starScale by animateFloatAsState(
+                                        targetValue = if (liked) 1.06f else 1f,
+                                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                                        label = "likeStarScale",
+                                    )
+                                    val desc = stringResource(
+                                        if (liked) Res.string.remove_from_liked else Res.string.like,
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .graphicsLayer {
+                                                scaleX = starScale
+                                                scaleY = starScale
+                                            }
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) {
+                                                haptics.play(if (liked) Haptic.ToggleOff else Haptic.ToggleOn)
+                                                onToggleLike()
+                                            },
+                                    ) {
+                                        Icon(
+                                            imageVector = StormIcons.Star,
+                                            contentDescription = desc,
+                                            tint = Color.White.copy(alpha = 0.85f * (1f - fillAlpha * 0.4f)),
+                                            modifier = Modifier.size(25.dp),
+                                        )
+                                        if (fillAlpha > 0.005f) {
+                                            Icon(
+                                                imageVector = StormIcons.StarFilled,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .size(25.dp)
+                                                    .graphicsLayer { alpha = fillAlpha },
+                                            )
+                                        }
+                                    }
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 // While the lyrics are up the menu glyph becomes the share
@@ -4303,7 +4490,7 @@ fun NowPlayingScreen(
                                     icon = when {
                                         showRevertCue -> Icons.AutoMirrored.Rounded.Undo
                                         lyricsShareGlyphVisible && lyricPicker.picking -> Icons.Rounded.Close
-                                        lyricsShareGlyphVisible -> Icons.Rounded.IosShare
+                                        lyricsShareGlyphVisible -> StormIcons.Share
                                         else -> Icons.Rounded.MoreHoriz
                                     },
                                     contentDescription = stringResource(
@@ -4325,7 +4512,11 @@ fun NowPlayingScreen(
                                     } else {
                                         Haptic.Tap
                                     },
-                                    modifier = Modifier.menuAnchor(),
+                                    modifier = Modifier.menuAnchor(
+                                        onHoldOpen = if (!lyricsShareGlyphVisible || showRevertCue) onOpenMenu else null,
+                                    ),
+                                    showDisc = false,
+                                    iconSize = 25.dp,
                                 )
                             }
                         }
@@ -4352,7 +4543,11 @@ fun NowPlayingScreen(
                                         // still mid-collapse doubled the same movement in
                                         // two places on screen at once, and composing them
                                         // there was what made the collapse stutter.
-                                        .graphicsLayer { alpha = if (lyricsPanelVisible) panelFade.value else 0f }
+                                        .graphicsLayer {
+                                            val f = if (lyricsPanelVisible) panelFade.value else 0f
+                                            alpha = f
+                                            translationY = (1f - f) * 16.dp.toPx()
+                                        }
                                         // Above the mesh, so the share bar frosts the words
                                         // under it and not just the backdrop.
                                         .then(if (!frostOff) Modifier.hazeSource(queueHaze, zIndex = 1f) else Modifier),
@@ -4399,26 +4594,35 @@ fun NowPlayingScreen(
                                 label = "translateFade",
                             )
                             if (translateFade > 0.01f && !lyricPicker.picking) {
-                                Column(
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .graphicsLayer { alpha = translateFade },
+                                ) {
+                                    // Not tappable on the way out: a disc at 20%
+                                    // opacity is on its way to gone, not a target.
+                                    LyricsToggles(
+                                        lyricsTranslation, lyrics, karaokeFeature, left = true,
+                                        enabled = translateShown,
+                                    )
+                                }
+                                Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .graphicsLayer { alpha = translateFade },
-                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    RomanizationToggleButton(
-                                        state = lyricsTranslation.romanizationState,
-                                        showingRomanization = lyricsTranslation.showingRomanization,
-                                        enabled = translateShown && !lyrics.isNullOrEmpty(),
-                                        onClick = lyricsTranslation.toggleRomanization,
-                                    )
-                                    TranslationToggleButton(
-                                        state = lyricsTranslation.translationState,
-                                        showingTranslation = lyricsTranslation.showingTranslation,
-                                        // Not tappable on the way out: a disc at 20%
-                                        // opacity is on its way to gone, not a target.
-                                        enabled = translateShown && !lyrics.isNullOrEmpty(),
-                                        onClick = lyricsTranslation.toggleTranslation,
+                                    LyricsToggles(
+                                        lyricsTranslation,
+                                        lyrics,
+                                        karaokeFeature,
+                                        left = false,
+                                        enabled = translateShown,
+                                        onKaraokeTouch = { lyricsControlsTouches++ },
+                                        karaokeSheetOpen = showKaraokeSheet,
+                                        onOpenKaraokeSheet = {
+                                            lyricsControlsTouches++
+                                            showKaraokeSheet = !showKaraokeSheet
+                                        },
                                     )
                                 }
                             }
@@ -4456,7 +4660,7 @@ fun NowPlayingScreen(
                         val queuePanelVisible = !lyricsOpen &&
                             (queueDragging || (queueOpen && queueShowing && collapseDone))
                         if (queuePanelVisible || playerPrewarmStage >= 3 || queuePaneMounted) {
-                            // Retain the list's state even if it was opened before prewarm.
+                            // Keep the pane prewarmed even if it was first opened on demand.
                             SideEffect { queuePaneMounted = true }
                             Column(
                                 modifier = Modifier
@@ -4516,6 +4720,10 @@ fun NowPlayingScreen(
                                     onRevealPlayer = { if (!queueSelection.active) queueControlsOpen = true },
                                     onHidePlayer = { queueControlsOpen = false },
                                     modifier = Modifier.weight(1f),
+                                    playbackControls = queuePlaybackControls,
+                                    repeatMode = queueRepeatMode,
+                                    presentationPending = queuePresentationPending,
+                                    queueVisit = queueVisit,
                                 )
                             }
                         }
@@ -4569,21 +4777,49 @@ fun NowPlayingScreen(
                     //
                     // Switched off in Settings it goes entirely, rather than sitting
                     // there saying no lyrics were found: none were looked for. It is
-                    // accompanied by a dedicated lyrics button in the bottom row. Its
-                    // one-line slot remains, invisibly, so opening lyrics cannot grow
-                    // the half-player merely to make room for the source label.
+                    // accompanied by a dedicated lyrics button in the bottom row. The
+                    // settings switch counts synced lyrics being off as hidden too,
+                    // so the slot collapses in either case and the scrubber sits where
+                    // the line was; opening the lyrics panel grows the deck back to
+                    // make room for the source label.
                     // One fixed slot for whichever line fills it. They were each
                     // left to their own height — the sung line a 20sp box, the
                     // loading, "not available", status and blank lines titleMedium's
                     // 24sp, taller again in Devanagari or Thai — so every track change
                     // (sung line → loading line) grew the deck and shrank the sleeve.
+                    val lyricsPreviewHidden = hideLyricsPreview || !syncedLyricsEnabled
+                    // Animated, so opening the lyrics panel eases the controls down
+                    // to make room for the source label rather than snapping them.
+                    val lyricSlot by animateDpAsState(
+                        targetValue = if (lyricsPreviewHidden && !lyricsOpen) 0.dp else lyricSlotHeight,
+                        label = "lyricSlot",
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(lyricSlotHeight),
+                            // When there is no preview to show, collapse the slot
+                            // rather than leave an empty gap where the line would be.
+                            .height(lyricSlot)
+                            // Clipped only mid-animation: at rest the lines sit 6dp
+                            // low and are meant to overhang the slot.
+                            .then(if (lyricSlot < lyricSlotHeight) Modifier.clipToBounds() else Modifier)
+                            .reportPlayerElementBounds(
+                                slotKey = "lyrics",
+                                element = PlayerEditableElement.LYRICS_STRIP,
+                                enabled = !lyricsOpen && !lyricsPreviewHidden && !collapsePastSettling,
+                            )
+                            .graphicsLayer {
+                                if (!lyricsOpen) {
+                                    scaleX = layoutCustom.lyricsStrip.scale
+                                    scaleY = layoutCustom.lyricsStrip.scale
+                                    translationX = layoutCustom.lyricsStrip.offsetX.dp.toPx()
+                                    translationY = layoutCustom.lyricsStrip.offsetY.dp.toPx()
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                }
+                            },
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                    if (!lyricsOpen && syncedLyricsEnabled && !hideLyricsPreview) {
+                    if (!lyricsOpen && !lyricsPreviewHidden) {
                         CurrentLyricStrip(
                             lines = lyricsTranslation.displayedLyrics,
                             trackKey = song.videoId,
@@ -4597,17 +4833,6 @@ fun NowPlayingScreen(
                             // the queue behind it the same way the "Up next" glyph
                             // closes lyrics behind the queue.
                             onClick = openLyrics,
-                        )
-                    }
-                    if (!lyricsOpen && !syncedLyricsEnabled) {
-                        Text(
-                            text = "\u00A0",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .offset(y = 6.dp)
-                                .padding(vertical = 4.dp),
                         )
                     }
                     if (lyricsOpen) {
@@ -4705,87 +4930,6 @@ fun NowPlayingScreen(
                 }
             }
         }
-        }
-        }
-        if (albumCoverExpanded) {
-            ExpandedAlbumCoverOverlay(
-                artworkUrl = song.thumbnailUrl?.artworkAt(ART_PX),
-                sourceBounds = albumCoverTapBounds,
-                onDismiss = { albumCoverExpanded = false },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExpandedAlbumCoverOverlay(
-    artworkUrl: String?,
-    sourceBounds: androidx.compose.ui.geometry.Rect?,
-    onDismiss: () -> Unit,
-) {
-    val progress = remember { Animatable(0f) }
-    var closing by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
-
-    LaunchedEffect(Unit) {
-        progress.animateTo(
-            1f,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
-        )
-    }
-
-    LaunchedEffect(closing) {
-        if (closing) {
-            progress.animateTo(
-                0f,
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 440f),
-            )
-            onDismiss()
-        }
-    }
-
-    PlayerBackHandler(enabled = !closing) { closing = true }
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) { if (!closing) closing = true },
-    ) {
-        val fullW = with(density) { maxWidth.toPx() }
-        val fullH = with(density) { maxHeight.toPx() }
-        val targetSide = minOf(fullW, fullH) * 0.94f
-        val targetLeft = (fullW - targetSide) * 0.5f
-        val targetTop = (fullH - targetSide) * 0.5f
-        val src = sourceBounds ?: androidx.compose.ui.geometry.Rect(
-            targetLeft, targetTop, targetLeft + targetSide, targetTop + targetSide,
-        )
-
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = progress.value * 0.92f }
-                .background(Color.Black),
-        )
-
-        val p = progress.value.coerceIn(0f, 1f)
-        val curW = src.width + (targetSide - src.width) * p
-        val curH = src.height + (targetSide - src.height) * p
-        val curX = src.left + (targetLeft - src.left) * p
-        val curY = src.top + (targetTop - src.top) * p
-        val cornerDp = (14f + (6f - 14f) * p).dp
-
-        AsyncImage(
-            model = artworkUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .offset { IntOffset(curX.roundToInt(), curY.roundToInt()) }
-                .size(with(density) { curW.toDp() }, with(density) { curH.toDp() })
-                .clip(RoundedCornerShape(cornerDp)),
-        )
     }
 }
 

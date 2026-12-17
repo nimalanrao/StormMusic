@@ -498,11 +498,13 @@ fun DrawScope.drawNavigationGlassMaterial(
     val opacity = alpha.coerceIn(0f, 1f)
     if (opacity <= 0f) return
     if (material != null) {
+        val strengthScale = (containerAlphaMultiplier / 1.25f).coerceIn(0.15f, 2.0f)
         material.fills(isDark).forEach { fill ->
-            drawRect(fill.color, alpha = opacity, blendMode = fill.blendMode)
+            val scaledFill = fill.color.copy(alpha = (fill.color.alpha * strengthScale).coerceIn(0f, 1f))
+            drawRect(scaledFill, alpha = opacity, blendMode = fill.blendMode)
         }
         materialTint?.let { tint ->
-            drawRect(tint.copy(alpha = (tint.alpha * containerAlphaMultiplier).coerceIn(0f, 1f)), alpha = opacity)
+            drawRect(tint.copy(alpha = (tint.alpha * strengthScale).coerceIn(0f, 0.92f)), alpha = opacity)
         }
         return
     }
@@ -763,10 +765,13 @@ internal fun Modifier.navigationGlassBackgroundResolved(
     overlayColorProvider: (() -> Color)? = null,
 ): Modifier {
     val diffusion = appearance.resolvedGlassDiffusion
+    val effectiveTintStrength = appearance.resolvedTintStrength
+    val effectiveMaterialTint = materialTint ?: appearance.resolvedCustomSurfaceTint(baseAlpha = 0.28f)
+    val effectiveAlphaMultiplier = containerAlphaMultiplier * effectiveTintStrength
     val nativeRecipe = if (isRuntimeShaderSupported() && navigationMaterial && innerShadows != null && surfaceOverlay == null &&
         sampleBackdrop && appearance.usesBackdrop) {
         NavigationMaterialRecipe.resolve(
-            darkFraction, material, prominentTint, materialTint, containerAlphaMultiplier,
+            darkFraction, material, prominentTint, effectiveMaterialTint, effectiveAlphaMultiplier,
             glassDiffusion = diffusion,
         )
     } else null
@@ -898,7 +903,7 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                     val useChromatic = appearance.resolvedChromaticAberration > 0.01f
                     val explicitOptics: io.github.neoruaa.glasmio.glass.render.BackdropEffectScope.() -> Unit = {
                         if (nativeRecipe == null && !preserveBackdropColors) vibrancy()
-                        blur(frost)
+                        if (frost > 0.5f) blur(frost)
                         if (appearance.usesRefraction && height > 0f && scaledAmount > 0f) {
                             if (contactShape != null && opticalCenter != null) {
                                 navigationContainerLens(contactShape, opticalCenter(), height, scaledAmount,
@@ -960,7 +965,8 @@ internal fun Modifier.navigationGlassBackgroundResolved(
         },
         innerShadow = null,
         layerBlock = layerBlock,
-        onDrawSurface = if (appearance.reduceTransparency || !completeNativeMaterial || backgroundOverlay != null) {
+        onDrawSurface = if (appearance.reduceTransparency || !completeNativeMaterial || backgroundOverlay != null ||
+            effectiveMaterialTint != null || kotlin.math.abs(effectiveTintStrength - 1f) > 0.02f) {
             {
                 val liveFraction = glassFractionProvider?.invoke()?.coerceIn(0f, 1f)
                 val resolvedMaterialAlpha = liveFraction ?: materialPaintAlpha
@@ -969,12 +975,22 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                 if (appearance.reduceTransparency) {
                     drawRect(containerColor.copy(alpha = 1f))
                 } else if (completeNativeMaterial) {
-                    // Face, coverage, exterior strip and top highlight share the full-resolution kernel.
+                    // Apply custom surface tint / extra opacity wash directly over native HWUI material.
+                    effectiveMaterialTint?.let { tint ->
+                        drawRect(tint, alpha = resolvedMaterialAlpha)
+                    } ?: run {
+                        val delta = effectiveTintStrength - 1f
+                        if (delta > 0.02f) {
+                            val washBase = if (isDark) Color(0xFF1C1C1E) else Color.White
+                            drawRect(washBase.copy(alpha = (delta * 0.32f).coerceIn(0f, 0.55f)), alpha = resolvedMaterialAlpha)
+                        }
+                    }
                 } else if (nativeRecipe != null) {
                     requireNotNull(innerShadows).drawMaterial(
                         this, shape(), nativeRecipe, isDark = isDark,
                         alpha = resolvedEdgeAlpha, materialAlpha = resolvedMaterialAlpha,
                     )
+                    effectiveMaterialTint?.let { tint -> drawRect(tint, alpha = resolvedMaterialAlpha) }
                     if (resolvedOverlayColor.alpha > 0f) drawRect(resolvedOverlayColor)
                 } else if (material == null && surfaceOverlay != null) {
                     // Preserve the original Navigation overlay contract, including detail inner shadows.
@@ -982,11 +998,14 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                     if (resolvedOverlayColor.alpha > 0f) drawRect(resolvedOverlayColor)
                 } else {
                     if (navigationMaterial && sampleBackdrop && appearance.usesBackdrop) {
-                        drawNavigationGlassMaterial(containerColor, isDark, containerAlphaMultiplier, material, materialTint, alpha = resolvedMaterialAlpha)
+                        drawNavigationGlassMaterial(
+                            containerColor, isDark, effectiveAlphaMultiplier, material,
+                            effectiveMaterialTint, alpha = resolvedMaterialAlpha,
+                        )
                     } else {
                         drawRect(
                             containerColor.copy(
-                                alpha = containerColor.alpha * containerAlphaMultiplier.coerceAtLeast(0f),
+                                alpha = (containerColor.alpha * effectiveAlphaMultiplier.coerceAtLeast(0f)).coerceIn(0f, 1f),
                             ),
                         )
                     }
@@ -1131,17 +1150,20 @@ fun GlassSurface(
         GlassEmphasis.Regular -> colors.container
         GlassEmphasis.Prominent -> colors.prominentContainer
     }
+    val resolvedCustomTint = appearance.resolvedCustomSurfaceTint(baseAlpha = 0.28f)
+    val effectiveSourceTint = navigationSurfaceColor ?: resolvedCustomTint
+    val effectiveSourceAlphaMultiplier = navigationSurfaceAlphaMultiplier * appearance.resolvedTintStrength
     val nativeSourceRecipe = remember(
-        navigationMaterial, material, emphasis, surfaceColor, navigationSurfaceColor,
-        navigationSurfaceAlphaMultiplier, materialDarkFraction, appearance,
+        navigationMaterial, material, emphasis, surfaceColor, effectiveSourceTint,
+        effectiveSourceAlphaMultiplier, materialDarkFraction, appearance,
     ) {
         if (navigationMaterial && sampleBackdrop && appearance.usesBackdrop) {
             NavigationMaterialRecipe.resolve(
                 materialDarkFraction, material,
-                prominentTint = (navigationSurfaceColor ?: surfaceColor).copy(alpha = 1f)
+                prominentTint = (effectiveSourceTint ?: surfaceColor).copy(alpha = 1f)
                     .takeIf { emphasis == GlassEmphasis.Prominent },
-                materialTint = navigationSurfaceColor.takeIf { emphasis == GlassEmphasis.Regular },
-                alphaMultiplier = navigationSurfaceAlphaMultiplier,
+                materialTint = effectiveSourceTint.takeIf { emphasis == GlassEmphasis.Regular },
+                alphaMultiplier = effectiveSourceAlphaMultiplier,
                 glassDiffusion = appearance.resolvedGlassDiffusion,
             )
         } else null

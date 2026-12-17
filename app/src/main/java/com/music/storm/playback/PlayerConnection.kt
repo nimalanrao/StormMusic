@@ -99,7 +99,15 @@ data class PlayerState(
     val hasNext: Boolean = false,
     /** True while the current item is the replacement installed by a quality upgrade. */
     val isQualityUpgraded: Boolean = false,
+    /** Repeat mode for the queue view, after the session's AutoPlay edit reaches its mirror. */
+    val queueRepeatMode: Int = Player.REPEAT_MODE_OFF,
+    val queuePresentationPending: Boolean = false,
 )
+
+internal fun resolveQueueRepeatMode(previous: Int, controller: Int, confirmed: Int?, timelineMatches: Boolean): Int {
+    if (confirmed == null) return controller
+    return if (timelineMatches) confirmed else previous
+}
 
 /** Binds to [PlaybackService] for the lifetime of the composition. */
 @Composable
@@ -440,6 +448,25 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
         // main thread, for as long as the queue kept playing.
         var queueChanged = false
         var authoritativeQueueChange = false
+        val session = StableSessionPlayer.running
+
+        fun queuePresentation(mirroredIndex: Int): Pair<Int, Boolean> {
+            val confirmed = session?.takeIf { it === StableSessionPlayer.running }
+            // MediaController masks setRepeatMode immediately, before the service stashes/restores
+            // the AutoPlay tail. Use the session's mode, and don't pair the new mode with the old tail.
+            val current = confirmed?.currentMediaItem
+            val mirrored = queueSnapshot.getOrNull(mirroredIndex)
+            val entryId = current?.queueEntryId
+            val sameAnchor = confirmed != null &&
+                confirmed.currentMediaItemIndex == mirroredIndex &&
+                current?.mediaId == mirrored?.videoId &&
+                (entryId == null || mirrored?.queueEntryId == null || entryId == mirrored.queueEntryId)
+            val pending = sameAnchor && confirmed?.mediaItemCount != queueSnapshot.size
+            // A late mirror event from a rapid ALL -> ONE cycle can carry the obsolete empty tail
+            // even if the mode is already correct. Keep the coherent view until the mirror catches up.
+            val mode = resolveQueueRepeatMode(state.queueRepeatMode, player.repeatMode, confirmed?.repeatMode, !pending)
+            return mode to pending
+        }
 
         fun sync(
             error: String? = null,
@@ -463,6 +490,8 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
             // Synced here too, so seeking while paused or buffering still moves
             // the scrubber (the poll loop only runs on play).
             val playing = player.isPlaying
+            val index = player.currentMediaItemIndex
+            val (queueRepeat, queuePending) = queuePresentation(index)
             position.report(player.currentPosition.coerceAtLeast(0L), isPlaying = playing)
             state = state.copy(
                 song = item?.toSong(),
@@ -471,8 +500,10 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
                 error = error,
                 isLoading = player.playbackState == Player.STATE_BUFFERING,
                 repeatMode = player.repeatMode,
+                queueRepeatMode = queueRepeat,
+                queuePresentationPending = queuePending,
                 queue = queueSnapshot,
-                queueIndex = player.currentMediaItemIndex,
+                queueIndex = index,
                 hasPrevious = player.hasPreviousMediaItem(),
                 hasNext = player.hasNextMediaItem(),
                 isQualityUpgraded = item?.mediaMetadata?.extras
@@ -537,9 +568,25 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
                 sync(error?.let { "Playback failed: ${it.errorCodeName}" })
             }
         }
+        val repeatListener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_REPEAT_MODE_CHANGED) || events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+                    // A repeat-only acknowledgement need not notify the controller again: its
+                    // optimistic value is already equal. Re-project against the last mirrored queue.
+                    val (mode, pending) = queuePresentation(state.queueIndex)
+                    if (mode != state.queueRepeatMode || pending != state.queuePresentationPending) {
+                        state = state.copy(queueRepeatMode = mode, queuePresentationPending = pending)
+                    }
+                }
+            }
+        }
         player.addListener(listener)
+        session?.addListener(repeatListener)
         sync(rebuildQueue = true)
-        onDispose { player.removeListener(listener) }
+        onDispose {
+            player.removeListener(listener)
+            session?.removeListener(repeatListener)
+        }
     }
 
     // Only while the app is on screen. The poll exists to move a scrubber, and
@@ -551,7 +598,10 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
     val foreground = rememberIsForeground()
     LaunchedEffect(controller, state.isPlaying, foreground) {
         while (controller != null && state.isPlaying && foreground) {
-            position.report(controller.currentPosition.coerceAtLeast(0L), isPlaying = controller.isPlaying)
+            // The service's own reading when it runs here: in a car the session shows controllers
+            // a steadied position, and this estimate drifted from the song with it.
+            val live = StableSessionPlayer.running?.currentPosition ?: controller.currentPosition
+            position.report(live.coerceAtLeast(0L), isPlaying = controller.isPlaying)
             val duration = controller.duration.coerceAtLeast(0L)
             if (duration != state.durationMs) state = state.copy(durationMs = duration)
             delay(500)
@@ -571,7 +621,8 @@ fun MediaItem.toSong() = Song(
     videoId = mediaId,
     title = mediaMetadata.title?.toString().orEmpty(),
     artist = mediaMetadata.artist?.toString().orEmpty(),
-    thumbnailUrl = mediaMetadata.artworkUri?.toString(),
+    // The session shows a video still as the car's square crop; the app wants the still.
+    thumbnailUrl = mediaMetadata.artworkUri?.toString()?.let(CarArtwork::original),
     durationText = mediaMetadata.extras?.getString(EXTRA_DURATION),
     artistId = mediaMetadata.extras?.getString(EXTRA_ARTIST_ID),
     artists = mediaMetadata.extras?.artistsFromBundle() ?: emptyList(),
@@ -582,6 +633,7 @@ fun MediaItem.toSong() = Song(
     isVideo = mediaMetadata.extras?.getBoolean(EXTRA_IS_VIDEO) == true,
     isVideoOrigin = mediaMetadata.extras?.getBoolean(EXTRA_VIDEO_ORIGIN) == true ||
         mediaMetadata.extras?.getBoolean(EXTRA_IS_VIDEO) == true,
+    isPodcast = mediaMetadata.extras?.getBoolean(EXTRA_IS_PODCAST) == true,
     setVideoId = mediaMetadata.extras?.getString(EXTRA_SET_VIDEO_ID),
     sourceQuality = mediaMetadata.extras?.getString(EXTRA_SOURCE_QUALITY),
     sourceHiRes = mediaMetadata.extras?.getBoolean(EXTRA_SOURCE_HI_RES) == true,
@@ -625,13 +677,13 @@ val MediaItem.queueEntryId: String?
     get() = mediaMetadata.extras?.getString(EXTRA_QUEUE_ENTRY_ID) ?: mediaItemEntryIds[this]
 
 /** Public metadata keys for queue categorization and immutable queue entry identity. */
-const val EXTRA_QUEUE_TIER = "storm.queueTier"
-const val EXTRA_QUEUE_ENTRY_ID = "storm.queueEntryId"
-const val EXTRA_CANONICAL_INDEX = "storm.canonicalIndex"
-const val EXTRA_QUEUE_REFRESH_REVISION = "storm.queueRefresh.revision"
-const val EXTRA_QUEUE_REFRESH_ENTRY_ID = "storm.queueRefresh.entryId"
-const val EXTRA_QUEUE_REFRESH_MEDIA_ID = "storm.queueRefresh.mediaId"
-const val EXTRA_QUEUE_REFRESH_TIER = "storm.queueRefresh.tier"
+const val EXTRA_QUEUE_TIER = "bitchord.queueTier"
+const val EXTRA_QUEUE_ENTRY_ID = "bitchord.queueEntryId"
+const val EXTRA_CANONICAL_INDEX = "bitchord.canonicalIndex"
+const val EXTRA_QUEUE_REFRESH_REVISION = "bitchord.queueRefresh.revision"
+const val EXTRA_QUEUE_REFRESH_ENTRY_ID = "bitchord.queueRefresh.entryId"
+const val EXTRA_QUEUE_REFRESH_MEDIA_ID = "bitchord.queueRefresh.mediaId"
+const val EXTRA_QUEUE_REFRESH_TIER = "bitchord.queueRefresh.tier"
 
 /** Provenance index within the canonical collection (0-based). */
 val MediaItem.canonicalIndex: Int?
@@ -649,15 +701,15 @@ val MediaItem.canonicalIndex: Int?
  * MediaItem so it survives the trip through the session — the queue belongs to
  * the player, and the UI only ever sees it back through a MediaController.
  */
-private const val EXTRA_FROM_AUTOPLAY = "storm.fromAutoplay"
+private const val EXTRA_FROM_AUTOPLAY = "bitchord.fromAutoplay"
 
 /** @see Song.radioName */
-private const val EXTRA_RADIO_NAME = "storm.radioName"
+private const val EXTRA_RADIO_NAME = "bitchord.radioName"
 
 /** @see Song.playbackSource */
-private const val EXTRA_PLAYBACK_SOURCE = "storm.playbackSource"
-private const val EXTRA_PLAYBACK_SOURCE_TYPE = "storm.playbackSourceType"
-private const val EXTRA_PLAYBACK_SOURCE_ID = "storm.playbackSourceId"
+private const val EXTRA_PLAYBACK_SOURCE = "bitchord.playbackSource"
+private const val EXTRA_PLAYBACK_SOURCE_TYPE = "bitchord.playbackSourceType"
+private const val EXTRA_PLAYBACK_SOURCE_ID = "bitchord.playbackSourceId"
 
 /**
  * The artist and album pages this track hangs under, when they are known.
@@ -667,17 +719,17 @@ private const val EXTRA_PLAYBACK_SOURCE_ID = "storm.playbackSourceId"
  * `links`), but a queue restored after a restart, or a track read back by the
  * service, has only what the item carries.
  */
-private const val EXTRA_ARTIST_ID = "storm.artistId"
-private const val EXTRA_ALBUM_ID = "storm.albumId"
+private const val EXTRA_ARTIST_ID = "bitchord.artistId"
+private const val EXTRA_ALBUM_ID = "bitchord.albumId"
 
 /** @see Song.setVideoId */
-private const val EXTRA_SET_VIDEO_ID = "storm.setVideoId"
+private const val EXTRA_SET_VIDEO_ID = "bitchord.setVideoId"
 
 /** @see Song.localUri */
-internal const val EXTRA_LOCAL_URI = "storm.localUri"
+internal const val EXTRA_LOCAL_URI = "bitchord.localUri"
 
 /** @see Song.localPath */
-internal const val EXTRA_LOCAL_PATH = "storm.localPath"
+internal const val EXTRA_LOCAL_PATH = "bitchord.localPath"
 
 /**
  * How long the track runs, as the row that queued it said.
@@ -689,21 +741,22 @@ internal const val EXTRA_LOCAL_PATH = "storm.localPath"
  * with the other loses information. Carried so that [toSong] can give it back
  * to the live queue and matching code.
  */
-private const val EXTRA_DURATION = "storm.durationText"
-private const val EXTRA_EXPLICIT = "storm.explicit"
+private const val EXTRA_DURATION = "bitchord.durationText"
+internal const val EXTRA_EXPLICIT = "bitchord.explicit"
 
 /**
  * @see Song.sourceQuality — carried so an addon row rebuilt from the queue
  * (a restore, a reorder) keeps the `&mix=` its first item had; see
  * [SourceResolver.MIX_PARAM].
  */
-private const val EXTRA_SOURCE_QUALITY = "storm.sourceQuality"
+private const val EXTRA_SOURCE_QUALITY = "bitchord.sourceQuality"
 private const val EXTRA_SOURCE_HI_RES = "storm.sourceHiRes"
-private const val EXTRA_IS_VIDEO = "storm.isVideo"
-private const val EXTRA_VIDEO_ORIGIN = "storm.isVideoOrigin"
+private const val EXTRA_IS_VIDEO = "bitchord.isVideo"
+private const val EXTRA_VIDEO_ORIGIN = "bitchord.isVideoOrigin"
+private const val EXTRA_IS_PODCAST = "bitchord.isPodcast"
 
 /** Set only on the replacement item produced by [QualityUpgrade]. */
-const val EXTRA_QUALITY_UPGRADED = "storm.qualityUpgraded"
+const val EXTRA_QUALITY_UPGRADED = "bitchord.qualityUpgraded"
 
 /** Whether this item was selected from a music-video row, even after conversion. */
 val MediaItem.isVideoOrigin: Boolean
@@ -826,7 +879,7 @@ fun Song.toMediaItem(): MediaItem {
         // resolves it — see [SourceResolver.substituteForYouTube] — and that
         // match is made on them, which the loader thread has no other way to
         // reach.
-        else -> "storm://watch?v=$videoId${matchQuery()}"
+        else -> "bitchord://watch?v=$videoId${matchQuery()}"
     }
     return MediaItem.Builder()
         .setMediaId(videoId)
@@ -879,7 +932,7 @@ fun Song.toMediaItem(): MediaItem {
                 if (queueTier != QueueTier.CONTEXT || queueEntryId != null || fromAutoplay ||
                     offlineUri != null || durationText != null ||
                     artistId != null || albumId != null || setVideoId != null ||
-                    isExplicit != null || isVideo || isVideoOrigin || radioName != null ||
+                    isExplicit != null || isVideo || isVideoOrigin || isPodcast || radioName != null ||
                     sourceQuality != null ||
                     playbackSource != null || playbackSourceType != null || playbackSourceId != null
                 ) {
@@ -901,6 +954,7 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_EXPLICIT to isExplicit,
                             EXTRA_IS_VIDEO to isVideo,
                             EXTRA_VIDEO_ORIGIN to isVideoOrigin,
+                            EXTRA_IS_PODCAST to isPodcast,
                             EXTRA_SOURCE_QUALITY to sourceQuality,
                             EXTRA_SOURCE_HI_RES to sourceHiRes,
                         ),
@@ -928,7 +982,7 @@ fun Song.toDirectYouTubeMediaItem(): MediaItem =
         .build()
 
 private fun Song.directYouTubeUri(): String =
-    "storm://watch?v=$videoId${matchQuery()}&$DIRECT_YOUTUBE_PARAMETER=1&q=original"
+    "bitchord://watch?v=$videoId${matchQuery()}&$DIRECT_YOUTUBE_PARAMETER=1&q=original"
 
 /**
  * Whether there is a YouTube upload behind this song to go back *to* — the

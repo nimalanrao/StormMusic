@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import kotlin.random.Random
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -53,6 +54,7 @@ import com.music.storm.data.canvas.CanvasArtwork
 import com.music.storm.data.canvas.CanvasSource
 import com.music.storm.ui.AppUi
 import com.music.storm.ui.player.CanvasArtworkPlayer
+import com.music.storm.ui.player.PlayerPlatform
 import com.music.storm.ui.player.PlayerSettings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,7 +114,6 @@ import com.music.storm.ui.components.rememberBlurredBackdrop
 import com.music.storm.ui.components.ShelfRow
 import com.music.storm.ui.components.SectionHeaderSkeleton
 import com.music.storm.ui.components.ShimmerBox
-import com.music.storm.ui.components.SquircleShape
 import com.music.storm.ui.components.contextClick
 import com.music.storm.ui.components.longPressMenuClickable
 import com.music.storm.ui.components.thumbnailBorder
@@ -143,7 +144,7 @@ private const val TOP_PICK_FRACTION = 0.60f
 /** Held back on a tablet, so a card doesn't blow up into a poster. */
 private val TOP_PICK_MAX_WIDTH = 280.dp
 
-private val TopPickShape = SquircleShape(12.dp)
+private val TopPickShape = RoundedCornerShape(12.dp)
 
 private fun topPickWidth(available: Dp): Dp = minOf(available * TOP_PICK_FRACTION, TOP_PICK_MAX_WIDTH)
 
@@ -167,7 +168,7 @@ internal fun TopPicksShelf(
             .collect { (scrolling, next) -> if (!scrolling) owner = next }
     }
     Column(Modifier.padding(bottom = 26.dp)) {
-        SectionHeader(stringResource(Res.string.top_picks_for_you))
+        SectionHeader(stringResource(Res.string.top_picks_for_you), large = true)
         BoxWithConstraints {
             val cardWidth = topPickWidth(maxWidth)
             PausedWhileScrolling(rowState) {
@@ -338,7 +339,8 @@ private fun TopPickCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                CardMotion(pick.artistMotion(), Modifier.fillMaxSize())
+                val disableArtistVideo by PlayerPlatform.host.settings.disableArtistVideo.collectAsStateWithLifecycle()
+                CardMotion(if (disableArtistVideo) null else pick.artistMotion(), Modifier.fillMaxSize())
                 // The caption sits on the picture's own darkened foot, as on
                 // Apple's photo cards, rather than on a band of flat black.
                 Box(
@@ -1557,18 +1559,27 @@ private fun spiral(path: Path, f: Frame) {
  * named under it, and Show all on the heading for the activities as well —
  * the grid [MoodGridPage] lays out. A tile plays that mood's station, the same
  * queue a Mood for You card starts.
+ *
+ * The moods come in an order shuffled by [seed], so the first screenful is not
+ * the same two every time; a new seed starts the row from its head again.
  */
 @Composable
-internal fun FindYourMoodShelf(onClick: (TopPickMood, String) -> Unit, onShowAll: () -> Unit) {
+internal fun FindYourMoodShelf(
+    onClick: (TopPickMood, String) -> Unit,
+    onShowAll: () -> Unit,
+    seed: Int = 0,
+) {
     val rowState = rememberLazyListState()
+    val moods = remember(seed) { TopPickMood.entries.filter { it.isCoreMood }.shuffled(Random(seed)) }
+    LaunchedEffect(seed) { rowState.scrollToItem(0) }
     Column(Modifier.padding(bottom = 26.dp)) {
-        SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = onShowAll)
+        SectionHeader(stringResource(Res.string.find_your_mood), onShowAll = onShowAll, large = true)
         ShelfRow(
             contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             state = rowState,
         ) {
-            items(TopPickMood.entries.filter { it.isCoreMood }, key = { it.name }) { mood ->
+            items(moods, key = { it.name }) { mood ->
                 MoodTile(mood, onClick, Modifier.width(SHELF_CARD_WIDTH))
             }
         }

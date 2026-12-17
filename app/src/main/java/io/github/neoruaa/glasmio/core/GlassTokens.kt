@@ -21,6 +21,7 @@ const val DefaultGlassDiffusion: Float = 0.5f
 const val DefaultGlassChromaticAberration: Float = 1f
 const val DefaultGlassRefractionStrength: Float = 1f
 const val DefaultGlassBlurStrength: Float = 1f
+const val DefaultGlassTintStrength: Float = 1f
 
 fun normalizeGlassDiffusion(value: Float): Float =
     value.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: DefaultGlassDiffusion
@@ -33,6 +34,9 @@ fun normalizeGlassRefractionStrength(value: Float): Float =
 
 fun normalizeGlassBlurStrength(value: Float): Float =
     value.takeIf { it.isFinite() }?.coerceIn(0.25f, 1.8f) ?: DefaultGlassBlurStrength
+
+fun normalizeGlassTintStrength(value: Float): Float =
+    value.takeIf { it.isFinite() }?.coerceIn(0.15f, 2.0f) ?: DefaultGlassTintStrength
 
 @Immutable
 data class GlassAppearance(
@@ -48,6 +52,10 @@ data class GlassAppearance(
     val refractionStrength: Float = DefaultGlassRefractionStrength,
     /** Glass frost/blur radius multiplier in 0.25f..1.8f (1f = stock Glasmio). */
     val blurStrength: Float = DefaultGlassBlurStrength,
+    /** Glass surface wash opacity multiplier in 0.15f..2.0f (1f = stock Glasmio). */
+    val tintStrength: Float = DefaultGlassTintStrength,
+    /** Optional custom surface tint color (Color.Unspecified = adaptive default). */
+    val customSurfaceTint: Color = Color.Unspecified,
 ) {
     val usesRefraction: Boolean
         get() = liquidGlassEnabled && !reduceTransparency && supportsLiquidGlassShaders()
@@ -66,6 +74,16 @@ data class GlassAppearance(
 
     val resolvedBlurStrength: Float
         get() = normalizeGlassBlurStrength(blurStrength)
+
+    val resolvedTintStrength: Float
+        get() = normalizeGlassTintStrength(tintStrength)
+
+    /** Returns custom tint scaled by [resolvedTintStrength], or null when adaptive default is active. */
+    fun resolvedCustomSurfaceTint(baseAlpha: Float = 0.26f): Color? {
+        if (customSurfaceTint == Color.Unspecified || customSurfaceTint.alpha <= 0f) return null
+        val alpha = (baseAlpha * resolvedTintStrength).coerceIn(0.04f, 0.90f)
+        return customSurfaceTint.copy(alpha = alpha)
+    }
 }
 
 val LocalGlassAppearance = staticCompositionLocalOf { GlassAppearance() }

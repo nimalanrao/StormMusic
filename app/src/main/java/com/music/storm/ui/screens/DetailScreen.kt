@@ -18,7 +18,6 @@ import com.music.storm.ui.components.liquidGlassRim
 import com.music.storm.ui.components.continuous
 import com.music.storm.ui.components.FadingText
 import com.music.storm.ui.components.longPressMenuClickable
-import com.music.storm.ui.components.sharedArtworkCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -514,9 +513,10 @@ fun DetailScreen(
         canvas = CanvasRepository.canvasForAlbum(page.title, credit) ?: canvas
     }
     // An artist's clip comes with the same Apple lookup as its photograph.
-    val artistVideo = appleArt?.videoUrl
-    LaunchedEffect(artistVideo, canvasEnabled) {
-        if (isArtist) canvas = artistVideo?.takeIf { canvasEnabled }?.let { CanvasArtwork(url = it) }
+    val disableArtistVideo by AppSettings.disableArtistVideo.collectAsStateWithLifecycle()
+    val artistVideo = if (disableArtistVideo) null else appleArt?.videoUrl
+    LaunchedEffect(artistVideo, canvasEnabled, disableArtistVideo) {
+        if (isArtist) canvas = artistVideo?.takeIf { canvasEnabled && !disableArtistVideo }?.let { CanvasArtwork(url = it) }
     }
     val visibleCanvas = canvas?.takeIf { !disableSpotifyCanvas || it.source != CanvasSource.SPOTIFY }
 
@@ -976,7 +976,6 @@ private fun ReleaseHeader(
                     contentScale = ContentScale.Crop,
                     onState = { artFailed = it is AsyncImagePainter.State.Error },
                     modifier = Modifier
-                        .sharedArtworkCard(page.browseId)
                         .matchParentSize()
                         // The mask below erases part of what this layer drew,
                         // which it can only do in a buffer of its own.
@@ -1018,7 +1017,6 @@ private fun ReleaseHeader(
             }
         } else Box(
             Modifier
-                .sharedArtworkCard(page.browseId)
                 .size(sleeveSize)
                 .shadow(SLEEVE_SHADOW, SLEEVE_SHAPE)
                 .background(palette.elevated)
@@ -2283,7 +2281,6 @@ private fun TopReleaseCard(
             model = item.thumbnailUrl.artworkAt(CARD_ART_PX),
             contentDescription = null,
             modifier = Modifier
-                .sharedArtworkCard(item.browseId)
                 .size(96.dp)
                 .clip(coverShape)
                 .border(1.dp, Color.White.copy(alpha = TOP_RELEASE_COVER_EDGE_ALPHA), coverShape)
@@ -2396,7 +2393,6 @@ private fun SectionCard(
             model = item.thumbnailUrl.artworkAt(CARD_ART_PX),
             contentDescription = null,
             modifier = Modifier
-                .sharedArtworkCard(item.browseId)
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(10.dp))

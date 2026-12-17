@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -433,6 +434,12 @@ private fun GlasmioDockedMiniPlayer(
     val artCorner = 8.dp
     val artCornerPx = with(density) { artCorner.toPx() }
     val artworkShape = remember { ContinuousRoundedRectangle(artCorner) }
+    val miniInnerShadows = io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows(
+        enabled = appearance.usesRefraction && !reduceDynamicBlur,
+        renderScale = 0.5f,
+    )
+    val miniGlassTint = appearance.resolvedCustomSurfaceTint(baseAlpha = 0.24f)
+    val miniBlurRadius = (16.dp * appearance.resolvedBlurStrength).coerceIn(4.dp, 28.dp)
 
     // Fold-driven extras fraction (1f when expanded -> cleanly 0f when inline on every screen width).
     val extrasFraction = {
@@ -483,11 +490,18 @@ private fun GlasmioDockedMiniPlayer(
                         shape = { pillShape },
                         containerColor = colors.container,
                         navigationMaterial = true,
-                        innerShadows = null,
+                        innerShadows = miniInnerShadows,
                         isDark = materialContext.isDark,
+                        containerAlphaMultiplier = 1.05f,
                         materialContext = materialContext,
                         appearance = appearance,
+                        blurRadius = miniBlurRadius,
+                        highlightAlphaMultiplier = 0.85f,
+                        shadowAlpha = 0.72f,
+                        refractionHeight = 14.dp,
+                        refractionAmount = 22.dp,
                         material = NavigationGlassMaterial.RegularMedium,
+                        materialTint = miniGlassTint,
                     )
                 } else {
                     Modifier
@@ -516,11 +530,16 @@ private fun GlasmioDockedMiniPlayer(
                 .fillMaxSize()
                 .padding(horizontal = 12.dp),
         ) {
-            val fold = foldProgress().coerceIn(0f, 1f)
-            val artSize = lerp(38f, 34f, fold).dp
+            // Avoid reading foldProgress() in composition (causes 60-120fps recomposition lag).
+            // Scale smoothly in graphicsLayer instead.
             Box(
                 modifier = Modifier
-                    .size(artSize)
+                    .size(38.dp)
+                    .graphicsLayer {
+                        val s = lerp(1f, 34f / 38f, foldProgress().coerceIn(0f, 1f))
+                        scaleX = s
+                        scaleY = s
+                    }
                     .playerDockArt(dock, artCorner)
                     .miniArtworkMorphSource(artCornerPx)
                     .clip(artworkShape)
@@ -536,18 +555,22 @@ private fun GlasmioDockedMiniPlayer(
                 modifier = Modifier
                     .weight(1f)
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
+                    .drawWithCache {
                         val fadePx = 12.dp.toPx()
-                        if (size.width > fadePx * 2f) {
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(Color.Black, Color.Transparent),
-                                    startX = size.width - fadePx,
-                                    endX = size.width,
-                                ),
-                                blendMode = BlendMode.DstIn,
+                        val brush = if (size.width > fadePx * 2f) {
+                            Brush.horizontalGradient(
+                                colors = listOf(Color.Black, Color.Transparent),
+                                startX = size.width - fadePx,
+                                endX = size.width,
                             )
+                        } else {
+                            null
+                        }
+                        onDrawWithContent {
+                            drawContent()
+                            if (brush != null) {
+                                drawRect(brush = brush, blendMode = BlendMode.DstIn)
+                            }
                         }
                     },
             ) {
@@ -622,12 +645,12 @@ private fun GlasmioDockedMiniPlayer(
             // Next button: Convx width-driven collapse + smooth blur-fade out as pill narrows inline.
             IconButton(
                 onClick = {
+                    if (extrasFraction() <= 0.25f) return@IconButton
                     if (controlsLocked) onBlockedControl() else {
                         haptics.play(Haptic.SkipNext)
                         onNext()
                     }
                 },
-                enabled = extrasFraction() > 0.25f,
                 modifier = Modifier
                     .blurFadeScaledWidth(
                         width = controlSize,

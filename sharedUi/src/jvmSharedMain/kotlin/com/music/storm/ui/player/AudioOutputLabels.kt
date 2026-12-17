@@ -13,7 +13,7 @@ import org.jetbrains.compose.resources.stringResource
  * — so those get a label from here instead.
  */
 @Composable
-internal fun outputLabel(device: AudioOutputDevice, accountName: String?): String {
+fun outputLabel(device: AudioOutputDevice, accountName: String?): String {
     val firstName = accountName?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.isNotBlank() }
     return when {
         device.name.isNotBlank() -> device.name

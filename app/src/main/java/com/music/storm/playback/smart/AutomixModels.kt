@@ -20,22 +20,30 @@ import java.io.IOException
 import java.security.MessageDigest
 
 /**
- * Automix's two ONNX models, fetched once from a GitHub release instead of
- * riding in every APK.
+ * Automix's two ONNX models and Karaoke's stem separator, fetched once from a
+ * GitHub release instead of riding in every APK.
  *
- * They are 31 MB between them, and most installs never turn Automix on, so
- * shipping them made every download and every update a third larger for a
- * feature few use. They are fetched the first time Automix is switched on (or
- * at launch, if it already is) into the same `filesDir` paths the APK used to
- * unpack them to — so anyone who had Automix running before keeps their copies
- * and downloads nothing.
+ * Automix's are 31 MB between them and Karaoke's 52 MB, and most installs never
+ * turn either on, so shipping them would make every download and every update
+ * far larger for features few use. Automix's are fetched the first time Automix
+ * is switched on (or at launch, if it already is) into the same `filesDir` paths
+ * the APK used to unpack them to — so anyone who had Automix running before keeps
+ * their copies and downloads nothing. Karaoke's is fetched the first time Karaoke
+ * is switched on, and only on a phone that may be able to run it
+ * ([com.music.storm.playback.karaoke.KaraokeDevice]).
  *
- * Until both are on disk the trackers simply find no model, and Automix falls
- * back to plain crossfades, exactly as it does for any other analysis failure.
+ * Until its models are on disk a feature simply finds none: Automix falls back to
+ * plain crossfades, exactly as it does for any other analysis failure, and
+ * Karaoke says it is getting ready.
  */
 object AutomixModels {
 
-    class Model(val fileName: String, val bytes: Long, val sha256: String)
+    class Model(
+        val fileName: String,
+        val bytes: Long,
+        val sha256: String,
+        val customUrl: String? = null,
+    )
 
     /**
      * The weights come from the latest app release, attached as
@@ -46,8 +54,10 @@ object AutomixModels {
      * below, so new weights need a new app version, not just new assets. On
      * disk they keep the plain names.
      */
-    private const val RELEASE_URL =
-        "https://github.com/kushagrasinghx/BitChord/releases/latest/download/model_"
+    private val RELEASE_URLS = listOf(
+        "https://github.com/TeamBitChord/BitChord/releases/latest/download/model_",
+        "https://github.com/kushagrasinghx/BitChord/releases/latest/download/model_",
+    )
 
     val BEAT = Model(
         BeatTracker.MODEL_ASSET,
@@ -59,21 +69,66 @@ object AutomixModels {
         9_054_206,
         "a2be987b55a29bc149d3a6ae99b08175d81f85ee292a8ea21f96c3a473bc94cb",
     )
-    private val ALL = listOf(BEAT, VOCALS)
+    /**
+     * SCNet, as exported by demixr/scnet-executorch v0.1.2 (`scnet_cpu.onnx`), constant-folded
+     * and with its LSTM weights in int8: half its time was the LSTMs, and in int8 a segment
+     * runs ~30% faster on a phone with stems within ~25 dB of the float model's.
+     */
+    val STEMS = Model(
+        "stems_scnet_q8.onnx",
+        26_844_182,
+        "2b7ea1b451dc18a4c51d25ffbd4e4b3d4570bd9a1798425ba421f05b29abede5",
+    )
+    /**
+     * Mel-Band RoFormer (KimberleyJensen, MIT) exported to ONNX via
+     * `santiquiroz/port-bs-roformer-onnx` (`models-v1.0`). Ultra-detailed voice-only
+     * vocal separation (10.98 dB SDR). Optional user download for ONNX Karaoke mode.
+     */
+    val ROFORMER = Model(
+        fileName = "mel_band_roformer_kim_T801.onnx",
+        bytes = 931_054_408L,
+        sha256 = "1b8afd7780d8a234527748821dee6bc746d346f2088751c12fd48e8c873f625a",
+        customUrl = "https://github.com/santiquiroz/port-bs-roformer-onnx/releases/download/models-v1.0/mel_band_roformer_kim_T801.onnx",
+    )
+    private val AUTOMIX = listOf(BEAT, VOCALS)
+    private val KARAOKE = listOf(STEMS)
+    private val ROFORMER_LIST = listOf(ROFORMER)
+    private val EVERY = AUTOMIX + KARAOKE
 
-    /** Both models together, for the settings line that says what is being fetched. */
-    val totalBytes: Long = ALL.sumOf { it.bytes }
+    /** The models this phone has a use for: Karaoke's only once it is on in Settings, and only where it may run. */
+    private fun wanted(): List<Model> =
+        if (com.music.storm.data.settings.AppSettings.karaokeFeature.value &&
+            com.music.storm.playback.karaoke.KaraokeDevice.mayRun
+        ) EVERY else AUTOMIX
+
+    /** The wanted models together, for the settings line that says what is being fetched. */
+    val totalBytes: Long get() = wanted().sumOf { it.bytes }
+
+    /** What a Download in settings would fetch now. */
+    val missingBytes: Long get() = wanted().filterNot(::isPresent).sumOf { it.bytes }
+
+    /** What the models on disk take up. */
+    val presentBytes: Long get() = EVERY.filter(::isPresent).sumOf { it.bytes }
 
     sealed interface State {
         data object Ready : State
         /** Not on disk, and nothing fetching them: Automix is off, or has not asked yet. */
         data object Missing : State
-        data class Downloading(val fraction: Float) : State
+        data class Downloading(val fraction: Float, val downloadedBytes: Long = 0L, val totalBytes: Long = 0L) : State
         data object Failed : State
     }
 
+    /** Independent download state for Automix (Beat + Vocals) models. */
     private val _state = MutableStateFlow<State>(State.Missing)
     val state: StateFlow<State> = _state.asStateFlow()
+
+    /** Independent download state for Karaoke SCNet 4-stem model (`stems_scnet_q8.onnx`). */
+    private val _karaokeState = MutableStateFlow<State>(State.Missing)
+    val karaokeState: StateFlow<State> = _karaokeState.asStateFlow()
+
+    /** Independent download state for BS-RoFormer ONNX vocal model (`mel_band_roformer_kim_T801.onnx`). */
+    private val _roformerState = MutableStateFlow<State>(State.Missing)
+    val roformerState: StateFlow<State> = _roformerState.asStateFlow()
 
     private const val TAG = "AutomixModels"
 
@@ -83,8 +138,12 @@ object AutomixModels {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     @Volatile private var filesDir: File? = null
-    private var job: Job? = null
-    private var failedAt = 0L
+    private var automixJob: Job? = null
+    private var karaokeJob: Job? = null
+    private var roformerJob: Job? = null
+    private var automixFailedAt = 0L
+    private var karaokeFailedAt = 0L
+    private var roformerFailedAt = 0L
 
     /**
      * Called once at launch. Settles whether the models are already here and,
@@ -95,12 +154,12 @@ object AutomixModels {
             if (filesDir != null) return
             filesDir = context.applicationContext.filesDir
         }
-        if (ALL.all(::isPresent)) _state.value = State.Ready
+        settleAll()
         scope.launch {
             AppSettings.smartFadeEnabled.collect { on ->
                 // Switching Automix on is the user asking for it now, so a
                 // recent failure does not hold this attempt back.
-                if (on) request(force = true)
+                if (on) requestAutomix(AUTOMIX, force = true)
             }
         }
     }
@@ -115,32 +174,100 @@ object AutomixModels {
     fun path(model: Model): String {
         val file = fileFor(model) ?: throw FileNotFoundException("AutomixModels.install was never called")
         if (isPresent(model)) return file.absolutePath
-        request(force = false)
+        when {
+            model === ROFORMER -> requestRoformer(force = false)
+            model in KARAOKE -> requestKaraoke(force = false)
+            else -> requestAutomix(AUTOMIX, force = false)
+        }
         throw FileNotFoundException("${model.fileName} has not been downloaded yet")
     }
 
     /** Settings' Download / Retry: fetch whatever is missing now, whether or not Automix is on. */
-    fun download() = request(force = true)
+    fun download() = requestAutomix(AUTOMIX, force = true)
+
+    /** Karaoke switched on: its model now, whatever a recent failure says. */
+    fun downloadKaraoke() = requestKaraoke(force = true)
+
+    /** Download the optional BS-RoFormer / Mel-Band RoFormer ONNX vocal model. */
+    fun downloadRoformer() = requestRoformer(force = true)
+
+    /** Delete the optional BS-RoFormer ONNX vocal model to free storage. */
+    fun deleteRoformer() {
+        synchronized(lock) {
+            if (roformerJob?.isActive == true) return
+            deleteFiles(ROFORMER_LIST)
+            roformerFailedAt = 0L
+            settleRoformer()
+        }
+    }
+
+    /** True when the Karaoke stem separation model (`stems_scnet_q8.onnx`) is present on disk. */
+    val isKaraokeModelReady: Boolean get() = isPresent(STEMS)
+
+    /** True when the optional BS-RoFormer ONNX vocal model is present on disk. */
+    val isRoformerModelReady: Boolean get() = isPresent(ROFORMER)
+
+    /** Size in bytes of the Karaoke stem separation model. */
+    val karaokeModelBytes: Long get() = STEMS.bytes
+
+    /** Exact size in bytes of the BS-RoFormer ONNX vocal model (~931 MB). */
+    val roformerModelBytes: Long get() = ROFORMER.bytes
 
     /**
-     * Settings' Delete: removes both models (and any half-finished download)
-     * to free the space. Refused while a download is running. The caller turns
-     * Automix off first, or the next analysis pass would fetch them straight back.
+     * Karaoke's model only, once this phone has turned out too slow for it: the space
+     * goes back and nothing fetches it again. Left alone while a download is running.
+     */
+    fun deleteKaraoke() {
+        synchronized(lock) {
+            if (karaokeJob?.isActive == true) return
+            deleteFiles(KARAOKE)
+            karaokeFailedAt = 0L
+            settleKaraoke()
+        }
+    }
+
+    /**
+     * Settings' Delete: removes every Automix + SCNet model (and any half-finished download)
+     * to free the space. Refused while a download is running.
      */
     fun delete(): Boolean {
         synchronized(lock) {
-            if (job?.isActive == true) return false
-            for (model in ALL) {
-                fileFor(model)?.let { file ->
-                    file.delete()
-                    File(file.parentFile, "${model.fileName}.part").delete()
-                }
-            }
-            failedAt = 0L
+            if (automixJob?.isActive == true || karaokeJob?.isActive == true) return false
+            deleteFiles(EVERY)
+            automixFailedAt = 0L
+            karaokeFailedAt = 0L
             _state.value = State.Missing
+            _karaokeState.value = State.Missing
         }
-        Log.i(TAG, "Automix models deleted")
+        Log.i(TAG, "Automix and Karaoke models deleted")
         return true
+    }
+
+    private fun deleteFiles(models: List<Model>) {
+        for (model in models) {
+            fileFor(model)?.let { file ->
+                file.delete()
+                File(file.parentFile, "${model.fileName}.part").delete()
+            }
+        }
+    }
+
+    private fun settleAll() {
+        settleAutomix()
+        settleKaraoke()
+        settleRoformer()
+    }
+
+    private fun settleAutomix() {
+        _state.value = if (AUTOMIX.all(::isPresent)) State.Ready else State.Missing
+    }
+
+    private fun settleKaraoke() {
+        _karaokeState.value = if (KARAOKE.all(::isPresent)) State.Ready else State.Missing
+    }
+
+    private fun settleRoformer() {
+        _roformerState.value = if (ROFORMER_LIST.all(::isPresent)) State.Ready else State.Missing
     }
 
     private fun fileFor(model: Model): File? = filesDir?.let { File(it, model.fileName) }
@@ -148,56 +275,151 @@ object AutomixModels {
     /**
      * A file of exactly the published size is taken as the model. Every copy
      * this class writes is checked against its SHA-256 before it is renamed
-     * into place, and the copies older versions unpacked from the APK are the
-     * same bytes; a copy cut short by a crash mid-unpack is the wrong size and
-     * gets fetched again.
+     * into place.
      */
-    private fun isPresent(model: Model): Boolean = fileFor(model)?.length() == model.bytes
+    private fun isPresent(model: Model): Boolean {
+        val len = fileFor(model)?.length() ?: return false
+        return if (model.sha256.isEmpty()) len > 10_000_000L else len == model.bytes
+    }
 
-    private fun request(force: Boolean) {
+    private fun requestAutomix(models: List<Model>, force: Boolean) {
         synchronized(lock) {
-            if (filesDir == null || job?.isActive == true) return
-            if (ALL.all(::isPresent)) {
-                _state.value = State.Ready
+            if (filesDir == null || automixJob?.isActive == true) return
+            if (models.all(::isPresent)) {
+                settleAutomix()
                 return
             }
-            if (!force && failedAt != 0L && SystemClock.elapsedRealtime() - failedAt < RETRY_AFTER_MS) return
-            job = scope.launch { fetchMissing() }
+            if (!force && automixFailedAt != 0L && SystemClock.elapsedRealtime() - automixFailedAt < RETRY_AFTER_MS) return
+            automixJob = scope.launch {
+                fetchGroup(
+                    models = models,
+                    targetState = _state,
+                    onSuccess = {
+                        synchronized(lock) { automixFailedAt = 0L }
+                        settleAutomix()
+                    },
+                    onFailure = {
+                        synchronized(lock) { automixFailedAt = SystemClock.elapsedRealtime() }
+                        _state.value = State.Failed
+                    },
+                )
+            }
         }
     }
 
-    private fun fetchMissing() {
-        val missing = ALL.filterNot(::isPresent)
-        val total = missing.sumOf { it.bytes }.toFloat()
+    private fun requestKaraoke(force: Boolean) {
+        synchronized(lock) {
+            if (filesDir == null || karaokeJob?.isActive == true) return
+            if (KARAOKE.all(::isPresent)) {
+                settleKaraoke()
+                return
+            }
+            if (!force && karaokeFailedAt != 0L && SystemClock.elapsedRealtime() - karaokeFailedAt < RETRY_AFTER_MS) return
+            karaokeJob = scope.launch {
+                fetchGroup(
+                    models = KARAOKE,
+                    targetState = _karaokeState,
+                    onSuccess = {
+                        synchronized(lock) { karaokeFailedAt = 0L }
+                        settleKaraoke()
+                    },
+                    onFailure = {
+                        synchronized(lock) { karaokeFailedAt = SystemClock.elapsedRealtime() }
+                        _karaokeState.value = State.Failed
+                    },
+                )
+            }
+        }
+    }
+
+    private fun requestRoformer(force: Boolean) {
+        synchronized(lock) {
+            if (filesDir == null || roformerJob?.isActive == true) return
+            if (ROFORMER_LIST.all(::isPresent)) {
+                settleRoformer()
+                return
+            }
+            if (!force && roformerFailedAt != 0L && SystemClock.elapsedRealtime() - roformerFailedAt < RETRY_AFTER_MS) return
+            roformerJob = scope.launch {
+                fetchGroup(
+                    models = ROFORMER_LIST,
+                    targetState = _roformerState,
+                    onSuccess = {
+                        synchronized(lock) { roformerFailedAt = 0L }
+                        settleRoformer()
+                    },
+                    onFailure = {
+                        synchronized(lock) { roformerFailedAt = SystemClock.elapsedRealtime() }
+                        _roformerState.value = State.Failed
+                    },
+                )
+            }
+        }
+    }
+
+    private fun fetchGroup(
+        models: List<Model>,
+        targetState: MutableStateFlow<State>,
+        onSuccess: () -> Unit,
+        onFailure: () -> Unit,
+    ) {
+        val missing = models.filterNot(::isPresent)
+        val total = missing.sumOf { it.bytes }.coerceAtLeast(1L)
         var done = 0L
-        _state.value = State.Downloading(0f)
+        targetState.value = State.Downloading(0f, 0L, total)
         try {
             for (model in missing) {
                 fetch(model) { read ->
-                    _state.value = State.Downloading(((done + read) / total).coerceIn(0f, 1f))
+                    val current = (done + read).coerceAtMost(total)
+                    targetState.value = State.Downloading(
+                        fraction = (current.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                        downloadedBytes = current,
+                        totalBytes = total,
+                    )
                 }
                 done += model.bytes
             }
-            synchronized(lock) { failedAt = 0L }
-            _state.value = State.Ready
-            Log.i(TAG, "Automix models ready")
+            onSuccess()
+            Log.i(TAG, "Models ready: ${missing.joinToString { it.fileName }}")
         } catch (e: Exception) {
-            Log.w(TAG, "Automix model download failed", e)
-            synchronized(lock) { failedAt = SystemClock.elapsedRealtime() }
-            _state.value = State.Failed
+            Log.w(TAG, "Model download failed", e)
+            onFailure()
         }
     }
 
     private fun fetch(model: Model, progress: (Long) -> Unit) {
         val target = fileFor(model) ?: return
         val part = File(target.parentFile, "${model.fileName}.part")
-        val url = RELEASE_URL + model.fileName
+        val urls = model.customUrl?.let(::listOf) ?: RELEASE_URLS.map { it + model.fileName }
+        var lastError: IOException? = null
+        for (url in urls) {
+            try {
+                fetchFromUrl(model, url, part, target, progress)
+                return
+            } catch (e: IOException) {
+                lastError = e
+                Log.w(TAG, "Model fetch failed from $url: ${e.message}")
+                part.delete()
+            }
+        }
+        throw lastError ?: IOException("No URL available for ${model.fileName}")
+    }
+
+    private fun fetchFromUrl(
+        model: Model,
+        url: String,
+        part: File,
+        target: File,
+        progress: (Long) -> Unit,
+    ) {
         val request = Request.Builder().url(url).build()
         Log.i(TAG, "Fetching $url")
         Http.client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} for ${model.fileName}")
             val body = response.body ?: throw IOException("Empty body for ${model.fileName}")
-            val digest = MessageDigest.getInstance("SHA-256")
+            val expectedBytes = body.contentLength().takeIf { it > 0L } ?: model.bytes
+            val verifyHash = model.sha256.isNotEmpty()
+            val digest = if (verifyHash) MessageDigest.getInstance("SHA-256") else null
             var read = 0L
             body.byteStream().use { input ->
                 part.outputStream().use { output ->
@@ -207,20 +429,25 @@ object AutomixModels {
                         val n = input.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n)
-                        digest.update(buffer, 0, n)
+                        digest?.update(buffer, 0, n)
                         read += n
-                        if (read > model.bytes) throw IOException("${model.fileName} is larger than expected")
+                        if (verifyHash && read > model.bytes) throw IOException("${model.fileName} is larger than expected")
                         if (read - lastReport >= 256 * 1024) {
                             lastReport = read
-                            progress(read)
+                            progress(read.coerceAtMost(expectedBytes))
                         }
                     }
                 }
             }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (read != model.bytes || hash != model.sha256) {
+            if (verifyHash) {
+                val hash = digest!!.digest().joinToString("") { "%02x".format(it) }
+                if (read != model.bytes || hash != model.sha256) {
+                    part.delete()
+                    throw IOException("${model.fileName} failed verification ($read bytes, sha256 $hash)")
+                }
+            } else if (read < 10_000_000L) {
                 part.delete()
-                throw IOException("${model.fileName} failed verification ($read bytes, sha256 $hash)")
+                throw IOException("${model.fileName} download incomplete ($read bytes)")
             }
         }
         if (!part.renameTo(target)) {

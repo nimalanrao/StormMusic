@@ -91,6 +91,7 @@ fun AdvancedLiquidGlassScreen(
     val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
     val progressiveBlurDepth by AppSettings.progressiveBlurDepth.collectAsStateWithLifecycle()
+    val progressiveBlurLength by AppSettings.progressiveBlurLength.collectAsStateWithLifecycle()
 
     val glassDiffusion by AppSettings.glassDiffusion.collectAsStateWithLifecycle()
     val glassTintStrength by AppSettings.glassTintStrength.collectAsStateWithLifecycle()
@@ -249,13 +250,25 @@ fun AdvancedLiquidGlassScreen(
                 GlasmioSettingSliderRow(
                     icon = LiquidGlassIcons.BlurRadius,
                     title = "Progressive Blur Depth",
-                    subtitle = "How far the top fade extends",
+                    subtitle = "Top edge blur intensity",
                     valueText = "${(progressiveBlurDepth * 100f).roundToInt()}%",
                     value = progressiveBlurDepth,
                     valueRange = 0.15f..1.5f,
                     enabled = true,
                     backdrop = sliderBackdrop,
                     onValueChange = AppSettings::setProgressiveBlurDepth,
+                )
+                RowDivider()
+                GlasmioSettingSliderRow(
+                    icon = LiquidGlassIcons.ProgressiveFade,
+                    title = "Progressive Blur Length",
+                    subtitle = "How far down the progressive blur extends",
+                    valueText = "${(progressiveBlurLength * 100f).roundToInt()}%",
+                    value = progressiveBlurLength,
+                    valueRange = 0.5f..3.0f,
+                    enabled = true,
+                    backdrop = sliderBackdrop,
+                    onValueChange = AppSettings::setProgressiveBlurLength,
                 )
             }
         }

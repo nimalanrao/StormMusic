@@ -275,11 +275,12 @@ fun BrowseActionsMenu(
             }
             if (onDelete != null) {
                 if (confirmingDelete) {
-                    ActionRow(
+                    HoldToConfirmRow(
                         icon = SfIcons.Trash,
                         label = stringResource(R.string.delete_playlist_confirmation, target.title),
                         tint = MaterialTheme.colorScheme.error,
-                        onClick = onDelete,
+                        centered = false,
+                        onConfirmed = onDelete,
                     )
                 } else {
                     ActionRow(SfIcons.Trash, stringResource(R.string.delete_playlist)) { confirmingDelete = true }
@@ -287,11 +288,12 @@ fun BrowseActionsMenu(
             }
             if (onDeleteDownload != null) {
                 if (confirmingDeleteDownload) {
-                    ActionRow(
+                    HoldToConfirmRow(
                         icon = SfIcons.Trash,
                         label = stringResource(R.string.delete_download_confirmation, target.title),
                         tint = MaterialTheme.colorScheme.error,
-                        onClick = onDeleteDownload,
+                        centered = false,
+                        onConfirmed = onDeleteDownload,
                     )
                 } else {
                     ActionRow(SfIcons.Trash, stringResource(R.string.delete_download)) {

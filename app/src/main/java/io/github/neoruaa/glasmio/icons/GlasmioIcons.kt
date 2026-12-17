@@ -18,6 +18,10 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -79,6 +83,10 @@ private fun resolveSystemName(name: String): ImageVector = when (name) {
     "gearshape", "gearshape.fill" -> Icons.Rounded.Settings
     "radio", "dot.radiowaves.left.and.right" -> Icons.Rounded.Radio
     "music.note.list", "rectangle.stack" -> Icons.Rounded.LibraryMusic
+    "speaker.slash.fill", "speaker.slash" -> Icons.AutoMirrored.Rounded.VolumeOff
+    "speaker.wave.1.fill" -> Icons.AutoMirrored.Rounded.VolumeMute
+    "speaker.wave.2.fill" -> Icons.AutoMirrored.Rounded.VolumeDown
+    "speaker.wave.3.fill", "speaker.fill" -> Icons.AutoMirrored.Rounded.VolumeUp
     else -> Icons.Rounded.MoreHoriz
 }
 

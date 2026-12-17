@@ -122,6 +122,110 @@ object Backup {
         }
     }
 
+    enum class MigrationSource(
+        val label: String,
+        val appTag: String,
+        val packages: List<String>,
+        val fileHint: String,
+    ) {
+        BITCHORD(
+            label = "BitChord",
+            appTag = BITCHORD_APP_TAG,
+            packages = listOf("com.music.bitchord", "com.music.bitchord.dev"),
+            fileHint = "bitchord-backup.json",
+        ),
+        RECHORD(
+            label = "ReChord",
+            appTag = RECHORD_APP_TAG,
+            packages = listOf("com.music.rechord", "com.rechord.preview"),
+            fileHint = "rechord-backup.json",
+        ),
+    }
+
+    /** Detailed pre-import breakdown shown to the user before confirming migration. */
+    data class Preview(
+        val sourceApp: String,
+        val detectedSource: MigrationSource?,
+        val versionName: String,
+        val exportedAt: String,
+        val months: Int,
+        val totalPlays: Int,
+        val uniqueTracks: Int,
+        val uniqueArtists: Int,
+        val listeningMinutes: Long,
+        val settingsCount: Int,
+        val skippedSettingsCount: Int,
+        val categories: List<String>,
+        val hasSearchHistory: Boolean,
+        val pinnedPlaylistsCount: Int,
+    )
+
+    /** Launches BitChord or ReChord if installed on this device; returns true when launched. */
+    fun launchExternalApp(context: Context, source: MigrationSource): Boolean {
+        val pm = context.packageManager
+        for (pkg in source.packages) {
+            val intent = pm.getLaunchIntentForPackage(pkg) ?: continue
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            return runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+        return false
+    }
+
+    /** Checks whether any variant of [source] is installed on this device. */
+    fun isExternalAppInstalled(context: Context, source: MigrationSource): Boolean {
+        val pm = context.packageManager
+        return source.packages.any { pm.getLaunchIntentForPackage(it) != null }
+    }
+
+    /**
+     * Parses a backup file and builds an exact [Preview] of what will be imported
+     * without touching any on-device settings or listening history.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    suspend fun inspectFrom(
+        context: Context,
+        source: Uri,
+        expected: MigrationSource? = null,
+    ): Result<Preview> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = context.contentResolver.openInputStream(source)
+                ?.use { decodeAndValidate(it, expected = expected) }
+                ?: error("Couldn't open that file")
+            buildPreview(file)
+        }
+    }
+
+    /**
+     * Dedicated migration entrypoint for BitChord or ReChord: validates the `.json` export,
+     * normalizes preferences for Storm, and imports selected sections cleanly.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    suspend fun importMigrationFrom(
+        context: Context,
+        source: Uri,
+        expected: MigrationSource,
+        includeListening: Boolean = true,
+        includeSettings: Boolean = true,
+        preserveOnboarding: Boolean = false,
+    ): Result<Summary> = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openInputStream(source)
+                ?.use {
+                    readFrom(
+                        input = it,
+                        expectedSource = expected,
+                        includeListening = includeListening,
+                        includeSettings = includeSettings,
+                        preserveOnboarding = preserveOnboarding,
+                    )
+                }
+                ?: error("Couldn't open that file")
+        }
+    }
+
     /**
      * Dedicated BitChord migration entrypoint: reads a BitChord export (`.json`),
      * validates it, automatically normalizes and maps BitChord preferences into
@@ -131,11 +235,135 @@ object Backup {
         context: Context,
         source: Uri,
         preserveOnboarding: Boolean = false,
-    ): Result<Summary> = withContext(Dispatchers.IO) {
-        runCatching {
-            context.contentResolver.openInputStream(source)
-                ?.use { readFrom(it, requireBitChord = true, preserveOnboarding = preserveOnboarding) }
-                ?: error("Couldn't open that file")
+    ): Result<Summary> = importMigrationFrom(
+        context = context,
+        source = source,
+        expected = MigrationSource.BITCHORD,
+        preserveOnboarding = preserveOnboarding,
+    )
+
+    /** Dedicated ReChord migration entrypoint. */
+    suspend fun importReChordFrom(
+        context: Context,
+        source: Uri,
+        preserveOnboarding: Boolean = false,
+    ): Result<Summary> = importMigrationFrom(
+        context = context,
+        source = source,
+        expected = MigrationSource.RECHORD,
+        preserveOnboarding = preserveOnboarding,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun decodeAndValidate(
+        input: InputStream,
+        expected: MigrationSource? = null,
+    ): BackupFile {
+        val file = runCatching { json.decodeFromStream(BackupFile.serializer(), input) }
+            .getOrElse {
+                val label = expected?.label ?: "Storm, BitChord, or ReChord"
+                error("That doesn't look like a $label backup (.json)")
+            }
+        val fromBitChord = file.app.equals(BITCHORD_APP_TAG, ignoreCase = true)
+        val fromReChord = file.app.equals(RECHORD_APP_TAG, ignoreCase = true)
+        val fromStorm = file.app.equals(APP_TAG, ignoreCase = true)
+        when (expected) {
+            MigrationSource.BITCHORD -> require(fromBitChord) {
+                "Please select a backup exported from BitChord (bitchord-backup-*.json)"
+            }
+            MigrationSource.RECHORD -> require(fromReChord || fromBitChord) {
+                "Please select a backup exported from ReChord (rechord-backup-*.json)"
+            }
+            null -> require(fromStorm || fromBitChord || fromReChord) {
+                "That backup is from another app"
+            }
+        }
+        require(file.version <= SCHEMA_VERSION) {
+            val appName = when {
+                fromReChord -> "ReChord"
+                fromBitChord -> "BitChord"
+                else -> "Storm"
+            }
+            "That backup was written by a newer version of $appName"
+        }
+        return file
+    }
+
+    private fun buildPreview(file: BackupFile): Preview {
+        val fromBitChord = file.app.equals(BITCHORD_APP_TAG, ignoreCase = true)
+        val fromReChord = file.app.equals(RECHORD_APP_TAG, ignoreCase = true)
+        val detected = when {
+            fromReChord -> MigrationSource.RECHORD
+            fromBitChord -> MigrationSource.BITCHORD
+            else -> null
+        }
+        val decodedPrefs = file.settings.mapValues { it.value.decoded() }
+        val normalizedPrefs = if (detected != null) {
+            formatExternalPrefsForStorm(decodedPrefs, source = detected, preserveOnboarding = true)
+        } else {
+            decodedPrefs
+        }
+        val skipped = decodedPrefs.keys.count { key -> key in DROPPED_EXTERNAL_KEYS }
+        val totalPlays = file.listening.sumOf { bucket -> bucket.tracks.sumOf { it.plays } }
+        val uniqueTracks = file.listening.flatMap { bucket -> bucket.tracks.map { it.id } }.toSet().size
+        val uniqueArtists = file.listening.flatMap { bucket -> bucket.artists.map { it.name } }.toSet().size
+        val listeningMinutes = file.listening.sumOf { bucket -> bucket.tracks.sumOf { it.ms } } / 60_000L
+        val hasSearchHistory = normalizedPrefs.keys.any { it.contains("search", ignoreCase = true) }
+        val pinnedCount = (normalizedPrefs["pinned_playlists"] as? Set<*>)?.size ?: 0
+        val categories = categorizeSettings(normalizedPrefs.keys)
+        val appName = when {
+            fromReChord -> "ReChord"
+            fromBitChord -> "BitChord"
+            else -> "Storm"
+        }
+        return Preview(
+            sourceApp = appName,
+            detectedSource = detected,
+            versionName = file.versionName,
+            exportedAt = file.exportedAt,
+            months = file.listening.size,
+            totalPlays = totalPlays,
+            uniqueTracks = uniqueTracks,
+            uniqueArtists = uniqueArtists,
+            listeningMinutes = listeningMinutes,
+            settingsCount = normalizedPrefs.size,
+            skippedSettingsCount = skipped,
+            categories = categories,
+            hasSearchHistory = hasSearchHistory,
+            pinnedPlaylistsCount = pinnedCount,
+        )
+    }
+
+    private fun categorizeSettings(keys: Set<String>): List<String> = buildList {
+        if (keys.any { it.startsWith("audio_quality") || it.contains("crossfade") || it.contains("smart_fade") || it.contains("replay_gain") || it.contains("skip_silence") || it.contains("dolby") || it.contains("bit_perfect") || it.contains("bluetooth") }) {
+            add("Playback & Audio Quality")
+        }
+        if (keys.any { it.startsWith("eq_") || it.contains("equalizer") || it.contains("spatial") }) {
+            add("Equalizer & Spatial DSP")
+        }
+        if (keys.any { it.contains("karaoke") }) {
+            add("Karaoke & Stems")
+        }
+        if (keys.any { it.contains("lyric") || it.contains("translation") }) {
+            add("Lyrics & Translation")
+        }
+        if (keys.any { it.contains("theme") || it.contains("canvas") || it.contains("artwork") || it.contains("cover") || it.contains("font") || it.contains("blur") || it.contains("glass") || it.contains("player_") }) {
+            add("Appearance & Player")
+        }
+        if (keys.any { it.contains("home_") || it.contains("hide_recents") || it.contains("hide_top_picks") || it.contains("hide_home") }) {
+            add("Home & Speed Dial")
+        }
+        if (keys.any { it.contains("search") }) {
+            add("Search History")
+        }
+        if (keys.any { it.contains("pinned_playlists") || it.contains("library_") || it.contains("local_music") || it.contains("download") }) {
+            add("Library & Downloads")
+        }
+        if (keys.any { it.contains("lastfm") || it.contains("listenbrainz") || it.contains("resonance") || it.contains("discord") || it.contains("scrobble") }) {
+            add("Scrobbling & Discord")
+        }
+        if (keys.any { it.contains("proxy_") }) {
+            add("Network & Proxy")
         }
     }
 
@@ -144,84 +372,92 @@ object Backup {
      * rule as [importFrom]: everything is parsed and checked before anything on
      * this device is touched. [input] is left open: the caller owns it.
      *
-     * Accepts both Storm (`"storm"`) and BitChord (`"bitchord"`) exports; when a
-     * BitChord export is detected, preferences are automatically formatted for Storm.
+     * Accepts Storm (`"storm"`), BitChord (`"bitchord"`), and ReChord (`"rechord"`) exports.
      */
     @OptIn(ExperimentalSerializationApi::class)
     suspend fun readFrom(
         input: InputStream,
         requireBitChord: Boolean = false,
+        expectedSource: MigrationSource? = if (requireBitChord) MigrationSource.BITCHORD else null,
+        includeListening: Boolean = true,
+        includeSettings: Boolean = true,
         preserveOnboarding: Boolean = false,
     ): Summary = withContext(Dispatchers.IO) {
-        val file = runCatching { json.decodeFromStream(BackupFile.serializer(), input) }
-            .getOrElse {
-                error(
-                    if (requireBitChord) {
-                        "That doesn't look like a BitChord backup (.json)"
-                    } else {
-                        "That doesn't look like a Storm or BitChord backup"
-                    },
-                )
-            }
+        val file = decodeAndValidate(input, expected = expectedSource)
         val fromBitChord = file.app.equals(BITCHORD_APP_TAG, ignoreCase = true)
-        if (requireBitChord) {
-            require(fromBitChord) {
-                "Please select a backup exported from BitChord (bitchord-backup-*.json)"
-            }
-        } else {
-            require(file.app == APP_TAG || fromBitChord) { "That backup is from another app" }
-        }
-        require(file.version <= SCHEMA_VERSION) {
-            "That backup was written by a newer version of ${if (fromBitChord) "BitChord" else "Storm"}"
+        val fromReChord = file.app.equals(RECHORD_APP_TAG, ignoreCase = true)
+        val externalSource = when {
+            fromReChord -> MigrationSource.RECHORD
+            fromBitChord -> MigrationSource.BITCHORD
+            else -> null
         }
 
         val decodedPrefs = file.settings.mapValues { it.value.decoded() }
-        val normalizedPrefs = if (fromBitChord) {
-            formatBitChordPrefsForStorm(decodedPrefs, preserveOnboarding = preserveOnboarding)
+        val normalizedPrefs = if (externalSource != null) {
+            formatExternalPrefsForStorm(decodedPrefs, source = externalSource, preserveOnboarding = preserveOnboarding)
         } else if (preserveOnboarding) {
             decodedPrefs - KEY_ONBOARDING_COMPLETE
         } else {
             decodedPrefs
         }
 
-        ListeningStats.importAll(file.listening)
-        AppSettings.importPrefs(normalizedPrefs)
-        // Shares AppSettings' preference file, so it has already been
-        // overwritten by the line above — it just doesn't know yet.
-        SearchHistory.reload()
+        val importedMonths = if (includeListening) {
+            ListeningStats.importAll(file.listening)
+            file.listening.size
+        } else {
+            0
+        }
+        val importedSettings = if (includeSettings) {
+            AppSettings.importPrefs(normalizedPrefs)
+            SearchHistory.reload()
+            normalizedPrefs.size
+        } else {
+            0
+        }
         Summary(
-            months = file.listening.size,
-            settings = normalizedPrefs.size,
+            months = importedMonths,
+            settings = importedSettings,
             from = file.versionName,
             at = file.exportedAt,
             migratedFromBitChord = fromBitChord,
+            migratedFromReChord = fromReChord,
         )
     }
 
     /**
-     * Converts a BitChord preference map into clean Storm preferences:
-     * - Strips BitChord-only keys (karaoke, incompatible glass/updater flags)
-     * - Keeps Storm defaults for Storm-specific features (Rust decoders, Legacy Liquid Glass, Listen Together off)
+     * Converts a BitChord or ReChord preference map into clean Storm preferences:
+     * - Strips incompatible app-only keys (updater flags, ReChord-specific hub toggles)
+     * - Carries over audio quality, EQ, loudness, karaoke, lyrics, home layout, playback, search history, theme, etc.
      * - Preserves onboarding state when invoked mid-setup so the user finishes cleanly
-     * - Carries over audio quality, EQ, loudness, lyrics, playback, search history, theme, etc.
      */
-    private fun formatBitChordPrefsForStorm(
+    private fun formatExternalPrefsForStorm(
         raw: Map<String, Any?>,
+        source: MigrationSource,
         preserveOnboarding: Boolean,
     ): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>(raw.size)
         for ((key, value) in raw) {
             if (value == null) continue
-            if (key in BITCHORD_DROPPED_KEYS) continue
+            if (key in DROPPED_EXTERNAL_KEYS) continue
             if (preserveOnboarding && key == KEY_ONBOARDING_COMPLETE) continue
+            // Map external PlayerTheme names safely onto Storm's PlayerTheme enum
+            if (key == "player_theme" && value is String) {
+                val mapped = when (value.uppercase()) {
+                    "SIMPLE" -> "SIMPLE"
+                    "LEGACY" -> "LEGACY"
+                    "POSTER" -> "POSTER"
+                    else -> "DEFAULT"
+                }
+                out[key] = mapped
+                continue
+            }
             out[key] = value
         }
-        // Keep Listen Together disabled in Storm while WIP, and preserve Storm's default glass mode
-        out["show_listen_together_button"] = false
-        out.putIfAbsent("liquid_glass", true)
-        out.putIfAbsent("liquid_glass_mode", "LEGACY")
         out.putIfAbsent("custom_audio_decoders_enabled", true)
-        out.putIfAbsent("canvas_over_cellular", true)
+        out.putIfAbsent("hide_status_bar_in_player", true)
+        if (source == MigrationSource.BITCHORD || source == MigrationSource.RECHORD) {
+            out.putIfAbsent("canvas_over_cellular", true)
+        }
         return out
     }
 
@@ -232,18 +468,24 @@ object Backup {
         val from: String,
         val at: String,
         val migratedFromBitChord: Boolean = false,
+        val migratedFromReChord: Boolean = false,
     )
 
     private const val APP_TAG = "storm"
     private const val BITCHORD_APP_TAG = "bitchord"
+    private const val RECHORD_APP_TAG = "rechord"
     private const val KEY_ONBOARDING_COMPLETE = "onboarding_complete"
-    private val BITCHORD_DROPPED_KEYS = setOf(
-        "karaoke_feature",
-        "karaoke_vocal_level",
-        "show_listen_together_button",
+    private val DROPPED_EXTERNAL_KEYS = setOf(
         "liquid_glass_mode",
         "update_skipped_version",
         "last_update_check",
+        // ReChord-only local hub keys not used by Storm
+        "library_scroll_style",
+        "local_music_layout",
+        "local_hub_hidden_categories",
+        "app_mode",
+        "local_music_respect_nomedia",
+        "discord_artwork_source",
     )
 
     /**

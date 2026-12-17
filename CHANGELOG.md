@@ -1,5 +1,41 @@
 # Storm Changelog
 
+## v0.8.0 Beta
+
+```diff
++ Rebuilt the Flagship Player Editor bottom dock as a Glasmio Liquid Glass sheet (`GlasmioSheetSurface`) with smooth morph animations across Overview, elements, and sub-tabs, pixel-accurate measured element outlines, and isolated touch layers so controls never bleed through to the preview
++ Restricted Player Style editing to the Flagship theme (hidden for Poster) and moved Hide Player Handle from Settings -> Miscellaneous into Flagship Editor -> Overview
++ Upgraded the Flagship Background Blur slider to full 0%–100% control (0% completely removes background blur over pure black, 60% matches the Flagship default, and 61%–100% adds extra GPU blur & bloom)
++ Moved the drag-to-move X/Y coordinates banner exclusively to the top of the Player Editor with smooth fade-in, fade-out, and blur-fade animations on both pill and text
++ Redesigned both the Audio Output menu and the Karaoke mixer as thick Glasmio Liquid Glass sheets with GlasmioVolumeSlider, GlasmioSwitch, GlasmioSegmentedControl, and GlasmioSlider controls
++ Added hold-to-slide continuous menu selection on the top-right Home account button and the Player 3-dot menu
++ Added app-wide multi-second Hold-to-Delete and Hold-to-Reset confirmation animations across Storage, Cached Lyrics, model deletions, Settings resets, alerts, and the Player Editor
++ Added live Liquid Glass download progress bars for Automix, Karaoke SCNet, and BS-RoFormer ONNX models (with TeamBitChord/BitChord release fallback URLs)
++ Upgraded Cached Lyrics viewer to a Liquid Glass sheet with smooth spring navigation transitions and per-item / clear-all Hold-to-Delete
++ Added Karaoke 4-stem vocal separation (SCNet & BS-RoFormer ONNX engines) with real-time Vocals, Drums, Bass, and Other sliders in the lyrics view (from BitChord v1.11)
++ Redesigned the Up Next Queue header and playback controls with smooth header state transitions, AutoMix toggle, AutoPlay repeat notes, circular active indicators, and animated shuffle/repeat badges on the queue button (from BitChord v1.11)
++ Added playback-synced lyrics strip marquee for both word-synced and line-synced lyrics, plus smooth lyric slot open/collapse animations (from BitChord v1.11)
++ Added YouTube Speed Dial shelf ("Listen again" grid with loading skeleton), YouTube Music category chips, customizable Home section order & visibility, and shuffled Find Your Mood on refresh (from BitChord v1.11)
++ Added Resonance scrobbling (configurable server, credentials, threshold, now-playing, and durable offline listen queue) (from BitChord v1.11)
++ Added Auto-play on Bluetooth connection, Keep Screen On in Now Playing, in-app Haptic Feedback toggle with manual playback haptics, and Disable artist's looping video toggle (from BitChord v1.11)
++ Added configurable HTTP/SOCKS proxy support for addons, plain-HTTP local-network addon support in prod, base64 addon share blobs, and Replace Videos with Tracks fast addon resolution (from BitChord v1.11)
++ Added credited artist picker dialog, AC-4 Dolby Atmos platform decoding & tagging, LDAC Bluetooth codec suggestion, playlist song suggestions, and full Swedish & Persian translations (from BitChord v1.11)
++ Overhauled Android Auto with four root tabs, sharp inline cover grids, Listen Together in the car, resumable playback, offline fixes, and stable queue scrolling (from BitChord v1.11)
++ Added YouTube stream refusal recovery: PlayabilityLog diagnostics, per-network IPv4 dual-stack fallback with automatic connect guard, signed-in WEB_REMIX priority with 30-minute backoff, 1.5s hedged audio asks, visionOS audio & video fallbacks, and NewPipe video-only fallback (from BitChord v1.11.1)
+
+= Fixed app crashes when opening and closing the lyrics view (non-bouncy collapse spring & safe geometry clamping)
+= Fixed Karaoke sheet crashes and non-working vocal separation (hoisted sheet above lyrics idle-fade timer, removed layout-pass state mutation & recursive slider backdrop loops, fixed PlaybackService timeline/slider syncing, Downloads/sibling cache lookup, linear resampler fallback, and cold-start benchmark false TooSlow deletion)
+= Fixed overlapping element outlines, mis-sized hitboxes, skeleton clutter, and touch-through glitches in the Flagship Player Editor
+= Fixed `[bg:]` background vocal rows and double-stamped syllable splitting in Enhanced LRC & LRCLIB lyrics, plus HTML entity decoding, duet `v1:`/`v2:` tag stripping, and RTL Arabic/Hebrew alignment (from BitChord v1.11 & v1.11.1)
+= Fixed shared OkHttp dispatcher shutdown crash when closing Ktor clients and moved source/proxy connection eviction off the main thread (from BitChord v1.11.1)
+= Fixed unclickable Edit button in the Player Styles editing menu and blank album artwork / background after returning from background
+= Fixed BS-RoFormer ONNX vocal separation model (official full-opset ONNX Runtime 1.28.0, verified 931 MB SHA-256 manifest, low-memory session options, and live mode switching) and dual-download progress bar glitch
+= Fixed Spotify in-app sign-in email step & 50-song import batch drops, Last.fm browser sign-in, Cast adjustable background volume, Discord button label preview & `{song_name}` crash, History "Remove from history" option, artist-video toggle leaving album animated covers intact, playlist "Download all", Automix RAM usage, and lyrics share card jitter (from BitChord v1.11)
+= Replaced remaining plain Material sliders and Karaoke settings pills with Glasmio Liquid Glass sliders and segmented controls
+= Reordered Settings -> Storage cache actions to Clear song cache, Clear image cache, Clear lyrics cache, Cached lyrics
+- Removed Hide Player Handle from Settings -> Miscellaneous (now lives inside Flagship Editor -> Overview)
+```
+
 ## v0.6.0
 
 ```diff
