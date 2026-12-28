@@ -7,6 +7,7 @@ import io.github.neoruaa.glasmio.icons.*
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RenderEffect
+import android.os.Build
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -239,8 +240,13 @@ class NavigationDropShadowRenderer(
         if (blurDensity != scope.density || activeRadius != radiusPoints) {
             // SDF profiles retain native inverse-radius packing; ordinary CALayer sigma is opt-in.
             val sigma = (radiusPoints * if (useNativeShader || gaussianRadiusIsSigma) 1f else 0.5f).coerceAtLeast(0f) * scope.density
-            val radius = ((sigma * renderScale - 0.5f) / 0.57735f).coerceAtLeast(0.001f)
-            mask.setRenderEffect(if (useNativeShader) null else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+            val radius = ((sigma * renderScale - 0.5f) / 0.57735f).let { if (it.isFinite()) it.coerceIn(0.001f, 120f) else 0.001f }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                mask.setRenderEffect(
+                    if (useNativeShader) null
+                    else runCatching { RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) }.getOrNull(),
+                )
+            }
             verticalOffset = shadowOffsetY.value * scope.density
             horizontalOffset = shadowOffsetX.value * scope.density
             padding = if (nativePaint != null) {

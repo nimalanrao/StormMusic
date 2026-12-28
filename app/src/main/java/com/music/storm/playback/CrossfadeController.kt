@@ -788,15 +788,25 @@ class CrossfadeController(
             val held = heldAtEnd ?: return
             if (held !== listeningTo) return
             val into = incoming
-            if (phase == Phase.FADING && !handedOff && into != null) {
-                // The blend is running and the incoming track is already
-                // playing under it: this is just the handoff, a little late.
+            if ((phase == Phase.FADING || phase == Phase.LOOP_RUNNING) &&
+                !handedOff &&
+                into != null &&
+                into.playerError == null &&
+                into.playbackState != Player.STATE_IDLE
+            ) {
+                // The blend is running and the incoming track is ready under it:
+                // ensure incoming is playing and hand off cleanly.
+                if (!into.playWhenReady) into.playWhenReady = true
                 handOff(held, into)
                 return
             }
             // No blend to hand to. Let the queue move on as it would have.
             releaseHold()
-            if (phase == Phase.ARMING) bail()
+            when (phase) {
+                Phase.ARMING -> bail()
+                Phase.LOOP_ARMING, Phase.LOOP_RUNNING -> loopBail("reached end", settle = false)
+                else -> Unit
+            }
             held.play()
         }
     }
@@ -1556,6 +1566,7 @@ class CrossfadeController(
 
         // Carried across so the incoming track inherits the listener's own
         // settings rather than whatever the standby was left on last time.
+        into.pauseAtEndOfMediaItems = false
         into.skipSilenceEnabled = out.skipSilenceEnabled
         into.repeatMode = out.repeatMode
         into.shuffleModeEnabled = false
@@ -1816,6 +1827,10 @@ class CrossfadeController(
 
         // Before the swap, so the listener follows the session rather than
         // firing on a player this class is about to demote.
+        into.pauseAtEndOfMediaItems = false
+        if ((out.playWhenReady || phase == Phase.FADING || phase == Phase.LOOP_RUNNING) && !into.playWhenReady) {
+            into.playWhenReady = true
+        }
         listenTo(into)
         handedOff = true
         AutoMixVisualFeed.pending(visualGeneration)?.let { visual ->
@@ -2737,6 +2752,7 @@ class CrossfadeController(
     ) {
         val items = (0 until out.mediaItemCount).map { out.getMediaItemAt(it) }
         queuedItemCount = items.size
+        into.pauseAtEndOfMediaItems = false
         into.skipSilenceEnabled = false
         into.repeatMode = out.repeatMode
         into.shuffleModeEnabled = false
@@ -2773,6 +2789,10 @@ class CrossfadeController(
     /** Waits for the outgoing sink to splice over to the renderer. */
     private fun driveLoopArming() {
         val out = outgoing ?: return loopBail("no outgoing player")
+        val into = incoming
+        if (into != null && into.playerError != null) {
+            return loopBail("incoming failed during arming", settle = false)
+        }
         if (!out.playWhenReady) return loopBail("paused before the loop")
         val session = loopSession
         if (session == null) {
@@ -2805,6 +2825,9 @@ class CrossfadeController(
         val out = outgoing ?: return loopBail("no outgoing player")
         val into = incoming ?: return loopBail("no incoming player")
         val sessionPlayer = if (handedOff) into else out
+        if (!handedOff && (into.playerError != null || (loopIncomingStarted && into.playbackState == Player.STATE_IDLE))) {
+            return loopBail("incoming failed", settle = false)
+        }
         if (session.outPort.interrupted || (loopIncomingStarted && session.inPort.interrupted)) {
             return loopBail("a sink was flushed", settle = false)
         }
@@ -2823,6 +2846,10 @@ class CrossfadeController(
         val visualEnd = session.clock.releaseAt
         if (m >= 0.0) AutoMixVisualFeed.start(visualGeneration, m.coerceAtMost(visualEnd))
         if (!handedOff && m >= session.clock.handoffAt) {
+            if (!into.playWhenReady) {
+                into.playWhenReady = true
+                loopIncomingStarted = true
+            }
             handOff(out, into, m, visualEnd)
         }
         if (m >= 0.0) {

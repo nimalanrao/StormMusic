@@ -1,6 +1,7 @@
 package io.github.neoruaa.glasmio.scaffold
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -106,15 +107,12 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
     var sourceIconBounds by remember { mutableStateOf<Rect?>(null) }
     val sourceIconCenter = remember { derivedStateOf { sourceIconBounds?.center?.minus(hostOrigin) } }
-    BottomNavigationContact(
-        backdrop = backdrop,
-        modifier = modifier,
-        mergedProgress = if (detachTrailingItem) null else compactProgress,
-    ) {
+    val navRowContent: @Composable () -> Unit = {
         // UIKit retains the auxiliary identity in both targets. The expanded merged
         // target contributes only its main-row item; its auxiliary is an unplaced dummy.
         Layout(
-            modifier = Modifier.weight(1f).onGloballyPositioned { hostOrigin = it.positionInWindow() },
+            modifier = (if (detachTrailingItem) modifier else Modifier.fillMaxWidth())
+                .onGloballyPositioned { hostOrigin = it.positionInWindow() },
             content = {
                 GlasmioNavigationBar(
                     items = mainItems,
@@ -195,6 +193,21 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
                     }
                 }
             }
+        }
+    }
+    if (detachTrailingItem) {
+        // Detached pills keep independent exact Capsule() surfaces so no metaball
+        // contact union stretches or double-edges the right side of the tab bar.
+        CompositionLocalProvider(LocalBottomControlContact provides null) {
+            navRowContent()
+        }
+    } else {
+        BottomNavigationContact(
+            backdrop = backdrop,
+            modifier = modifier,
+            mergedProgress = compactProgress,
+        ) {
+            navRowContent()
         }
     }
 }

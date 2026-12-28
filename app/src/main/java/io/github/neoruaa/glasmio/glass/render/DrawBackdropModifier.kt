@@ -151,6 +151,10 @@ private class DirectBackdropNode(
     }
 
     override fun ContentDrawScope.draw() {
+        if (!size.width.isFinite() || !size.height.isFinite() || size.width <= 0f || size.height <= 0f) {
+            drawContent()
+            return
+        }
         if (backdrop.hasDeferredSharedCapture()) {
             backdrop.observeDetachedSharedBackdrop(this@DirectBackdropNode, layoutCoordinates, drawContext.canvas)
         }
@@ -676,7 +680,8 @@ private class DrawBackdropNode(
 
     private val drawBackdropLayer: DrawScope.() -> Unit = {
         val layer = graphicsLayer
-        if (layer != null) {
+        if (layer != null && !layer.isReleased && effectScope.size.width > 0f && effectScope.size.height > 0f) {
+            try {
             val baseSize = IntSize(
                 ceil(effectScope.size.width + padding * 2f).toInt().coerceAtLeast(1),
                 ceil(effectScope.size.height + padding * 2f).toInt().coerceAtLeast(1)
@@ -769,6 +774,9 @@ private class DrawBackdropNode(
             layer.topLeft = IntOffset.Zero
             drawRecordedBackdrop()
             recordedSourceSignature = sourceSignature(layoutCoordinates)
+            } catch (_: Throwable) {
+                recordedSourceSignature = null
+            }
         } else recordedSourceSignature = null
     }
 
@@ -784,6 +792,10 @@ private class DrawBackdropNode(
     }
 
     override fun ContentDrawScope.draw() {
+        if (!size.width.isFinite() || !size.height.isFinite() || size.width <= 0f || size.height <= 0f) {
+            drawContent()
+            return
+        }
         if (backdrop.hasDeferredSharedCapture()) {
             backdrop.observeDetachedSharedBackdrop(this@DrawBackdropNode, layoutCoordinates, drawContext.canvas)
         }
@@ -1191,12 +1203,21 @@ private class DrawBackdropNode(
 
     private fun updateEffects() {
         if (!isRenderEffectSupported()) return
-        if (!effectScope.size.width.isFinite() || !effectScope.size.height.isFinite()) return
+        if (!effectScope.size.width.isFinite() || !effectScope.size.height.isFinite() ||
+            effectScope.size.width <= 0f || effectScope.size.height <= 0f
+        ) return
 
-        effectScope.apply(effects)
-        completedLayout = effectScope.nativeMaterialCompleted
-        graphicsLayer?.renderEffect = effectScope.renderEffect
-        padding = effectScope.padding
+        try {
+            effectScope.apply(effects)
+            completedLayout = effectScope.nativeMaterialCompleted
+            graphicsLayer?.renderEffect = effectScope.renderEffect
+            padding = effectScope.padding
+        } catch (_: Throwable) {
+            effectScope.reset()
+            completedLayout = false
+            graphicsLayer?.renderEffect = null
+            padding = 0f
+        }
     }
 
     override fun onAttach() {

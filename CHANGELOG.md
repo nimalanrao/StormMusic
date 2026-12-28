@@ -1,5 +1,26 @@
 # Storm Changelog
 
+## v0.9.0 Beta
+
+```diff
++ Upgraded InnerTubeX YouTube stream extractor from v0.7.0 to v0.14.0 to fix broken YouTube audio & video streaming playback
++ Added Zenith iOS 27 Liquid Glass engine (`ZENITH` mode) with AGSL rim shader, clarity presets, and full navigation bar & indicator tuning
++ Added full-screen Lock Screen Player with compact/large clock styles, animated Canvas & motion artwork, tall 3:4 cover crop, flashlight & Open Storm quick actions, show-while-paused, and keep-screen-awake options (from BitChord v1.12)
++ Added 1:1 Melzo Spotify redesign pages (Home with sticky avatar/filter pills & 2-column shortcuts, Explore "Browse all" vibrant tilted-cover grid, and Your Library with list/grid toggle) plus the 1:1 Melzo app theme and Music Player theme
++ Added Settings -> Fun Mode with Apple Music-style per-glyph Lyrics Shader, ultra-detailed AGSL Lyrics Shader Background (domain-warped fluid silk/aurora gradient with OLED dithering), Rockly Flow (Beta) swirling fluid backdrop, and Beat-Reactive Player Particles with sensitivity, intensity, amount, size, speed, and glow controls
++ Added LastWave Lyrics (open-source line & word-synced catalog) and Spicy Lyrics (syllable & line-synced lyrics with optional Bearer API key) sources
++ Added encrypted DNS-over-HTTPS (DoH) resolver and in-app DNS provider selector
++ Replaced the Player Editor top drag coordinates banner with thin low-opacity alignment guide lines directly on the player preview (center axes, element crosshairs, and edge snap guides)
++ Gated Mochy-Music player theme modules compatibility and the Styles "+" importer cleanly under Settings -> Fun Mode
++ Bundled MonaSans Expanded Bold font and added LastWave, Melzo, and Zenith credits avatars
++ Renamed Performance Mode to Low End Mode across Setup and Settings
+
+= Fixed app crashes and optimized performance across Glasmio, Zenith Liquid Glass blur options, and dynamic blur effects (safe empty backdrop fallbacks, capped resolution/blur radii, zero/released GraphicsLayer guards, re-entrant capture protection, API-guarded RenderEffect blur, and AGSL shader fallbacks)
+= Fixed AutoMix & Crossfade handoff stalls and incoming track error recovery during loop arming and blending
+= Fixed addon rate-limit cooldown stalls (fails fast to fallback sources on long Retry-After headers) and skipped byte-range preloading on manifest streams
+= Fixed LAN Connect server port bind conflicts by verifying port availability before binding
+```
+
 ## v0.8.0 Beta
 
 ```diff

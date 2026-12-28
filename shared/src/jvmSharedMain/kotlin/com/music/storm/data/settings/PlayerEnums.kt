@@ -40,6 +40,9 @@ enum class PlayerTheme {
 
     /** Mochy-Music 1:1 Poster style: giant circular cover, curved rim visualizer & seek arc, expressive lyrics, vertical pills. */
     POSTER,
+
+    /** Melzo 1:1 Spotify player: cover-tinted gradient, hairline seek bar, white play disc, green check, inline lyrics card. */
+    MELZO,
 }
 
 /** Background treatment behind the Poster Style player. */

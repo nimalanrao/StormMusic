@@ -70,6 +70,7 @@ class StormApplication : Application(), SingletonImageLoader.Factory, Configurat
         // The player is drawn by the shared UI module; this is what it reads
         // underneath — settings, the Canvas decoder, outputs, the party.
         AndroidStreamHooks.installEarly()
+        com.music.storm.data.mochy.MochyThemeRegistry.init(this)
         PlayerPlatform.install(AndroidPlayerHost(this))
         com.music.storm.ui.AppUi.install(com.music.storm.ui.AndroidAppUiHost)
         com.music.storm.ui.screens.SpeedDialSetting.enabled = AppSettings.homeSpeedDial
@@ -267,6 +268,9 @@ class StormApplication : Application(), SingletonImageLoader.Factory, Configurat
      */
     private val coilHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(com.music.storm.data.StormDnsResolver)
+            .proxySelector(com.music.storm.data.proxy.ProxyRouter.selector)
+            .proxyAuthenticator(com.music.storm.data.proxy.ProxyRouter.proxyAuthenticator)
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()

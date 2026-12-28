@@ -42,8 +42,6 @@ fun normalizeGlassTintStrength(value: Float): Float =
 data class GlassAppearance(
     val liquidGlassEnabled: Boolean = true,
     val reduceTransparency: Boolean = false,
-    /** Resolve an individual glass surface from its sampled backdrop, with hysteresis. */
-    val adaptiveColorScheme: Boolean = false,
     /** Normalized Clear-to-Tinted diffusion amount in 0f..1f (0.5f = native default). */
     val glassDiffusion: Float = DefaultGlassDiffusion,
     /** Chromatic aberration / dispersion multiplier in 0f..2f (1f = stock Glasmio). */

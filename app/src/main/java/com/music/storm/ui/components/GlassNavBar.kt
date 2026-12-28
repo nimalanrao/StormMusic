@@ -138,6 +138,19 @@ fun GlassNavBar(
     // this shape, and a fresh RoundedCornerShape each pass means a fresh factory
     // lambda, which the tab bar sees as a changed argument and recomposes on.
     val pillShape = remember { RoundedCornerShape(percent = 50) }
+    val glassMode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
+    val isZenith = glassMode == com.music.storm.data.settings.LiquidGlassMode.ZENITH
+    val barLayout = if (isZenith) com.music.storm.data.settings.GlassBarMetrics.layout else null
+    val sideMargin = barLayout?.sideMargin?.dp ?: NAV_BAR_GUTTER
+    val bottomLift = barLayout?.bottomLift?.dp ?: NAV_BAR_LIFT
+    val pillInset = barLayout?.pillInset?.dp ?: PILL_INSET
+    val tabVertPad = barLayout?.tabPadding?.dp ?: TAB_VERTICAL_PADDING
+    val inlineGap = barLayout?.inlineGap?.dp ?: INLINE_SPACING
+    val inlineGutter = barLayout?.inlineGutter?.dp ?: INLINE_GUTTER
+    val inlineLift = barLayout?.inlineLift?.dp ?: INLINE_LIFT
+    val tabIconSize = barLayout?.tabIconSize?.dp ?: TAB_ICON_SIZE
+    val tabLabelGap = barLayout?.labelGap?.dp ?: TAB_ICON_LABEL_GAP
+    val edgeDepth = barLayout?.edgeDepth ?: 1f
     val contentColor = glassContentColor()
     val selectedColor = contentColor
     val unselectedColor = contentColor.copy(alpha = 0.65f)
@@ -158,15 +171,15 @@ fun GlassNavBar(
     // A factory, not a value — see the note in FloatingTabBar's header. Each of
     // the three surfaces gets its own glass modifier and so its own shape cache.
     // The theme's own glass tint, as the liquid top bar has it — no white wash.
-    val glassSurface: @Composable () -> Modifier = { Modifier.liquidGlass(shape = pillShape) }
+    val glassSurface: @Composable () -> Modifier = { Modifier.liquidGlass(shape = pillShape, edgeDepth = edgeDepth) }
 
     FloatingTabBar(
         selectedTabKey = selectedIndex,
         scrollConnection = scrollConnection,
         modifier = modifier
             .windowInsetsPadding(floatingBarInsets)
-            .padding(horizontal = NAV_BAR_GUTTER)
-            .padding(bottom = NAV_BAR_LIFT)
+            .padding(horizontal = sideMargin)
+            .padding(bottom = bottomLift)
             .fillMaxWidth(),
         tabBarContentModifier = glassSurface,
         inlineAccessory = song?.let { current ->
@@ -237,16 +250,13 @@ fun GlassNavBar(
         // way the plain bar's do, so a per-tab horizontal padding would only
         // inset the ripple.
         sizes = FloatingTabBarDefaults.sizes(
-            tabBarContentPadding = PaddingValues(PILL_INSET),
-            tabExpandedContentPadding = PaddingValues(vertical = TAB_VERTICAL_PADDING),
-            // Collapsed, Apple's row is narrower and more spaced: 48pt circles
-            // 28pt in from the screen's sides, 14pt apart, centred on the line
-            // the expanded bar's middle runs along.
-            inlineComponentSpacing = INLINE_SPACING,
+            tabBarContentPadding = PaddingValues(pillInset),
+            tabExpandedContentPadding = PaddingValues(vertical = tabVertPad),
+            inlineComponentSpacing = inlineGap,
             inlineBarPadding = PaddingValues(
-                start = INLINE_GUTTER - NAV_BAR_GUTTER,
-                end = INLINE_GUTTER - NAV_BAR_GUTTER,
-                bottom = INLINE_LIFT,
+                start = (inlineGutter - sideMargin).coerceAtLeast(0.dp),
+                end = (inlineGutter - sideMargin).coerceAtLeast(0.dp),
+                bottom = inlineLift,
             ),
         ),
         // Held too: this is declared `Any?`, so a fresh list every pass is a
@@ -274,7 +284,7 @@ fun GlassNavBar(
                     imageVector = tab.icon,
                     contentDescription = tab.label,
                     tint = tint,
-                    modifier = Modifier.size(TAB_ICON_SIZE),
+                    modifier = Modifier.size(tabIconSize),
                 )
             }
             val title = @Composable {
@@ -287,7 +297,7 @@ fun GlassNavBar(
                     // The library's Tab stacks the glyph and the label
                     // with nothing between them; the plain bar spaces
                     // them, and this is where that gap goes.
-                    modifier = Modifier.padding(top = TAB_ICON_LABEL_GAP),
+                    modifier = Modifier.padding(top = tabLabelGap),
                 )
             }
             if (index == standaloneIndex) {
@@ -349,13 +359,17 @@ private fun GlassNowPlaying(
         label = "accessoryPressScale",
     )
 
+    val glassMode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
+    val zenithBar = if (glassMode == com.music.storm.data.settings.LiquidGlassMode.ZENITH) {
+        com.music.storm.data.settings.GlassBarMetrics.layout
+    } else null
     val titleStyle = MaterialTheme.typography.titleMedium.copy(
-        fontSize = ACCESSORY_TITLE_SIZE,
+        fontSize = zenithBar?.playerTitleSize?.sp ?: ACCESSORY_TITLE_SIZE,
         fontWeight = ACCESSORY_TITLE_WEIGHT,
         letterSpacing = ACCESSORY_TITLE_TRACKING,
     )
     val artistStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = ACCESSORY_ARTIST_SIZE,
+        fontSize = zenithBar?.playerArtistSize?.sp ?: ACCESSORY_ARTIST_SIZE,
         letterSpacing = ACCESSORY_ARTIST_TRACKING,
     )
     // Clean static densities matching BitChord so FloatingTabBar's sharedElement

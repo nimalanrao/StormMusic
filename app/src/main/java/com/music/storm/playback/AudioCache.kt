@@ -1572,7 +1572,10 @@ object AudioCache {
                     if (addon == null) DirectSourceGate.startedOnYouTube(id, upcoming.target)
                 }
             }
-            fetch(id, 0, PRELOAD_BYTES)
+            val chosen = StreamChoice.of(id)
+            if (chosen == null || !com.music.storm.playback.StreamContainer.isManifest(chosen.url)) {
+                fetch(id, 0, PRELOAD_BYTES)
+            }
         }
     }
 

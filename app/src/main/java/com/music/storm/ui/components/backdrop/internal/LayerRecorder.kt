@@ -26,14 +26,17 @@ internal fun DrawScope.recordLayer(
     size: IntSize = this.size.toIntSize(),
     block: DrawScope.() -> Unit
 ) {
-    val density = node.requireDensity()
-    layer.record(size) {
-        val prevDensity = drawContext.density
-        drawContext.density = density
-        try {
-            this.block()
-        } finally {
-            drawContext.density = prevDensity
+    if (size.width <= 0 || size.height <= 0 || layer.isReleased) return
+    val density = runCatching { node.requireDensity() }.getOrNull() ?: this
+    runCatching {
+        layer.record(size) {
+            val prevDensity = drawContext.density
+            drawContext.density = density
+            try {
+                this.block()
+            } finally {
+                drawContext.density = prevDensity
+            }
         }
     }
 }

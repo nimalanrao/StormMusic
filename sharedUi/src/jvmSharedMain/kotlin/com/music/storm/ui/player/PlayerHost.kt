@@ -307,6 +307,9 @@ interface PlayerSettingsSource {
     val lastPlayerScreen: StateFlow<LastPlayerScreen>
     val playerTheme: StateFlow<PlayerTheme>
     val lyricsBlur: StateFlow<Boolean>
+    val lyricsShaderEnabled: StateFlow<Boolean> get() = defaultFalse
+    val lyricsShaderBackgroundEnabled: StateFlow<Boolean> get() = defaultFalse
+    val rocklyFlowEnabled: StateFlow<Boolean> get() = defaultFalse
     val lyricsOffsetMs: StateFlow<Int>
     val lyricsSourceOrder: StateFlow<List<LyricsSource>>
     val meteredConnection: StateFlow<Boolean?>
@@ -376,6 +379,7 @@ internal val PlayerSettings: PlayerSettingsSource
     get() = PlayerPlatform.host.settings
 
 private val defaultAutoMixArtwork: StateFlow<AutoMixArtworkPreferences> = MutableStateFlow(AutoMixArtworkPreferences())
+private val defaultFalse: StateFlow<Boolean> = MutableStateFlow(false)
 private val defaultZeroFloat: StateFlow<Float> = MutableStateFlow(0f)
 private val defaultZeroInt: StateFlow<Int> = MutableStateFlow(0)
 private val defaultOneFloat: StateFlow<Float> = MutableStateFlow(1f)

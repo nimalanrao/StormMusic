@@ -120,6 +120,7 @@ private class LayerBackdropNode(
 
     private var registeredLayer: GraphicsLayer? = null
     private var contentLayer: GraphicsLayer? = null
+    private var isRecording = false
 
     fun updateBackdrop(value: LayerBackdrop) {
         if (backdrop === value) return
@@ -151,11 +152,19 @@ private class LayerBackdropNode(
     }
 
     override fun ContentDrawScope.draw() {
-        if (!captureEnabled) {
+        if (!captureEnabled || isRecording || !size.width.isFinite() || !size.height.isFinite() ||
+            size.width <= 0f || size.height <= 0f
+        ) {
             drawContent()
             return
         }
         val layer = backdrop.graphicsLayer
+        if (layer.isReleased) {
+            drawContent()
+            return
+        }
+        isRecording = true
+        try {
         if (maxCaptureHeight.value.isFinite()) {
             val full = size.toIntSize()
             val canReuse = reuseContent && backdrop.recordsContent && CaptureOwners[layer]?.size == 1
@@ -203,6 +212,9 @@ private class LayerBackdropNode(
             recordLayer(this@LayerBackdropNode, layer) { backdrop.onDraw(this@draw) }
         }
         backdrop.notifySourceRecorded()
+        } finally {
+            isRecording = false
+        }
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {

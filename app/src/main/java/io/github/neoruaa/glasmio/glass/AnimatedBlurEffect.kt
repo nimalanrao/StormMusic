@@ -102,7 +102,8 @@ fun createAnimatedBlurRenderEffect(
     if (!radiusPx.isFinite() || radiusPx <= 0.01f) return null
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
     if (!isRuntimeShaderSupported()) {
-        return AndroidRenderEffect.createBlurEffect(radiusPx, radiusPx, tileMode)
+        val safeRadius = radiusPx.coerceAtMost(120f)
+        return runCatching { AndroidRenderEffect.createBlurEffect(safeRadius, safeRadius, tileMode) }.getOrNull()
     }
     val clamp = tileMode == Shader.TileMode.CLAMP &&
         bounds.width.isFinite() && bounds.height.isFinite() &&
@@ -111,14 +112,19 @@ fun createAnimatedBlurRenderEffect(
     val minY = if (clamp) 0.5f else -AnimatedBlurDecalExtent
     val maxX = if (clamp) (bounds.width - 0.5f).coerceAtLeast(0.5f) else AnimatedBlurDecalExtent
     val maxY = if (clamp) (bounds.height - 0.5f).coerceAtLeast(0.5f) else AnimatedBlurDecalExtent
-    return if (radiusPx <= AnimatedBlurMaxSinglePassSigma) {
-        AnimatedBlurShaders.singlePass(radiusPx, minX, minY, maxX, maxY, input = null)
-    } else {
-        // Two chained passes of sigma/sqrt(2) match sigma up to ~22.6px using the same pipeline;
-        // cap at 2 passes so extreme fade-out tails (alpha ~ 0) never stack >2 separable passes.
-        val passSigma = (radiusPx / sqrt(2f)).coerceAtMost(AnimatedBlurMaxSinglePassSigma)
-        val first = AnimatedBlurShaders.singlePass(passSigma, minX, minY, maxX, maxY, input = null)
-        AnimatedBlurShaders.singlePass(passSigma, minX, minY, maxX, maxY, input = first)
+    return runCatching {
+        if (radiusPx <= AnimatedBlurMaxSinglePassSigma) {
+            AnimatedBlurShaders.singlePass(radiusPx, minX, minY, maxX, maxY, input = null)
+        } else {
+            // Two chained passes of sigma/sqrt(2) match sigma up to ~22.6px using the same pipeline;
+            // cap at 2 passes so extreme fade-out tails (alpha ~ 0) never stack >2 separable passes.
+            val passSigma = (radiusPx / sqrt(2f)).coerceAtMost(AnimatedBlurMaxSinglePassSigma)
+            val first = AnimatedBlurShaders.singlePass(passSigma, minX, minY, maxX, maxY, input = null)
+            AnimatedBlurShaders.singlePass(passSigma, minX, minY, maxX, maxY, input = first)
+        }
+    }.getOrElse {
+        val safeRadius = radiusPx.coerceAtMost(120f)
+        runCatching { AndroidRenderEffect.createBlurEffect(safeRadius, safeRadius, tileMode) }.getOrNull()
     }
 }
 

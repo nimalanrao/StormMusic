@@ -37,12 +37,19 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.storm.data.settings.AppSettings
+import com.music.storm.data.settings.LiquidGlassMode
+import com.music.storm.data.settings.ZenithGlassSettings
 import com.music.storm.ui.components.LocalAppBackdrop
 import com.music.storm.ui.components.backdrop.Backdrop
+import com.music.storm.ui.components.backdrop.GlassRim
 import com.music.storm.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.storm.ui.components.backdrop.drawBackdrop
+import com.music.storm.ui.components.backdrop.effects.blur
+import com.music.storm.ui.components.backdrop.effects.colorControls
 import com.music.storm.ui.components.backdrop.effects.lens
 import com.music.storm.ui.components.backdrop.highlight.Highlight
+import com.music.storm.ui.components.backdrop.isRuntimeShaderSupported
+import com.music.storm.ui.components.backdrop.shadow.InnerShadow
 import com.music.storm.ui.components.backdrop.shadow.Shadow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -497,29 +504,65 @@ internal fun Modifier.pillPlacement(center: () -> Offset, size: () -> Size): Mod
         }
     }
 
-/** The flat pill: a fill and nothing else. */
+/** The flat pill: plain fill in Legacy, or Zenith's resting curved-edge glass indicator. */
 @Composable
 internal fun FlatSelectionPill(
     color: Color,
     modifier: Modifier,
 ) {
     val shape = remember { RoundedCornerShape(percent = 50) }
-    Box(modifier.background(color, shape))
+    val mode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
+    val reduceBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    if (mode != LiquidGlassMode.ZENITH || reduceBlur) {
+        Box(modifier.background(color, shape))
+        return
+    }
+    val frosted by ZenithGlassSettings.frostedGlass.collectAsStateWithLifecycle()
+    val ind by ZenithGlassSettings.glassIndicator.collectAsStateWithLifecycle()
+    val page = LocalAppBackdrop.current
+    val fill = color.copy(alpha = (color.alpha * ind.fill).coerceIn(0f, 1f))
+    val useRestLens = ind.restLens && !frosted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val rimSpec = remember(ind.rim) { GlassRim.Indicator.scaled(ind.rim) }
+    val innerShadowSpec = remember(ind.innerShadow, ind.innerRadius) {
+        if (ind.innerShadow > 0.01f) {
+            InnerShadow(
+                radius = (4.dp * ind.innerRadius).coerceAtLeast(0.5.dp),
+                color = Color.Black.copy(alpha = (0.12f * ind.innerShadow).coerceIn(0f, 0.8f)),
+            )
+        } else null
+    }
+    Box(
+        modifier.drawBackdrop(
+            backdrop = page,
+            shape = { shape },
+            effects = {
+                if (!frosted) {
+                    val b = (ind.brightness - 1f) * 0.08f
+                    colorControls(brightness = b, saturation = ind.saturation)
+                    val blurPx = (6.dp.toPx() * ind.blur).coerceAtLeast(0f)
+                    if (blurPx > 0.5f) blur(blurPx)
+                }
+                if (useRestLens) {
+                    lens(
+                        refractionHeight = LENS_HEIGHT.toPx() * ind.restRefractionWidth,
+                        refractionAmount = LENS_AMOUNT.toPx() * ind.restRefraction,
+                        depthEffect = ind.depth,
+                        chromaticAberration = false,
+                    )
+                }
+            },
+            highlight = { if (!isRuntimeShaderSupported() && ind.rim > 0.01f) Highlight.Default.copy(alpha = ind.rim.coerceIn(0f, 1f)) else null },
+            shadow = { null },
+            innerShadow = { innerShadowSpec },
+            onDrawSurface = { drawRect(color = fill, size = size) },
+            rim = if (isRuntimeShaderSupported() && ind.rim > 0.01f) ({ rimSpec }) else null,
+        ),
+    )
 }
 
 /**
  * The lifted pill: a lens over the tab bar that refracts the bar's own glass
  * and its tab row, drawn above both and free to stand past the bar's edges.
- *
- * Clear while it is lifted — the selection fill fades out as the material
- * comes on and back in as it goes — with a rim and a contact shadow that are
- * the first things shed on landing, and refraction that eases out behind them.
- * At the end of that it is drawing the bar, the fill and the tabs with no lens,
- * which is exactly what [FlatSelectionPill] under the tabs draws.
- *
- * Under [AppSettings.glassPerformance] it makes the same moves with no lens. The
- * fill stays on throughout, because with nothing bending behind it, a clear pill
- * would be a rim around nothing.
  */
 @Composable
 internal fun GlassSelectionPill(
@@ -531,34 +574,57 @@ internal fun GlassSelectionPill(
 ) {
     val page = LocalAppBackdrop.current
     val shape = remember { RoundedCornerShape(percent = 50) }
+    val mode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
+    val isZenith = mode == LiquidGlassMode.ZENITH
     val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
-    val backdrop = remember(page, barGlass, tabRow, fillColor, glassPerformance) {
+    val zenithFrosted by ZenithGlassSettings.frostedGlass.collectAsStateWithLifecycle()
+    val ind by ZenithGlassSettings.glassIndicator.collectAsStateWithLifecycle()
+    val skipLens = if (isZenith) zenithFrosted else glassPerformance
+    val effectiveFill = if (isZenith) fillColor.copy(alpha = (fillColor.alpha * ind.fill).coerceIn(0f, 1f)) else fillColor
+    val backdrop = remember(page, barGlass, tabRow, effectiveFill, skipLens) {
         SelectionPillBackdrop(page, barGlass, tabRow) {
-            if (glassPerformance) fillColor
-            else fillColor.copy(alpha = fillColor.alpha * (1f - motion.material))
+            if (skipLens) effectiveFill
+            else effectiveFill.copy(alpha = effectiveFill.alpha * (1f - motion.material))
         }
     }
+    val rimSpec = remember(ind.rim) { GlassRim.Indicator.scaled(ind.rim) }
     Box(
         modifier.drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
             effects = {
-                if (!glassPerformance && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (isZenith && !skipLens) {
+                    val b = (ind.brightness - 1f) * 0.08f
+                    colorControls(brightness = b, saturation = ind.saturation)
+                    val blurPx = (6.dp.toPx() * ind.blur * motion.glassPresence).coerceAtLeast(0f)
+                    if (blurPx > 0.5f) blur(blurPx)
+                }
+                if (!skipLens && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     lens(
-                        refractionHeight = LENS_HEIGHT.toPx() * motion.glassPresence,
-                        refractionAmount = LENS_AMOUNT.toPx() * motion.material,
-                        chromaticAberration = true,
+                        refractionHeight = LENS_HEIGHT.toPx() * motion.glassPresence * if (isZenith) ind.liftRefractionWidth else 1f,
+                        refractionAmount = LENS_AMOUNT.toPx() * motion.material * if (isZenith) ind.liftRefraction else 1f,
+                        depthEffect = if (isZenith) ind.depth else false,
+                        chromaticAberration = !isZenith || ind.rainbow > 0.01f,
+                        chromaticStrength = if (isZenith) ind.rainbow else 1f,
                     )
                 }
             },
             highlight = {
-                val alpha = motion.material * rimOf(motion.glassPresence)
-                if (alpha > 0f) Highlight.Default.copy(alpha = alpha) else null
+                val scale = if (isZenith) ind.rim else 1f
+                val alpha = (motion.material * rimOf(motion.glassPresence) * scale).coerceIn(0f, 1f)
+                if (alpha > 0f && (!isZenith || !isRuntimeShaderSupported())) Highlight.Default.copy(alpha = alpha) else null
             },
             shadow = {
-                val alpha = motion.material * rimOf(motion.glassPresence)
+                val scale = if (isZenith) ind.shadow else 1f
+                val alpha = (motion.material * rimOf(motion.glassPresence) * scale).coerceIn(0f, 1f)
                 if (alpha > 0f) PILL_SHADOW.copy(alpha = alpha) else null
             },
+            rim = if (isZenith && isRuntimeShaderSupported()) {
+                {
+                    val alpha = (motion.material * rimOf(motion.glassPresence)).coerceIn(0f, 1f)
+                    if (alpha > 0.01f) rimSpec.scaled(alpha) else null
+                }
+            } else null,
         ),
     )
 }

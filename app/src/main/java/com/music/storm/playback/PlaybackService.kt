@@ -1332,6 +1332,9 @@ class PlaybackService : MediaLibraryService() {
             invalidateQueueUndo()
             val previous = lastRepeatMode
             lastRepeatMode = repeatMode
+            if (AppSettings.repeatMode.value != repeatMode) {
+                AppSettings.setRepeatMode(repeatMode)
+            }
             speakers.onLocalRepeatChanged(repeatMode)
             player?.let { WearBridge.republish(this@PlaybackService, it) }
             // Repeat-one makes the "next" track this one again.
@@ -1645,6 +1648,16 @@ class PlaybackService : MediaLibraryService() {
         }
 
         bluetoothTracker.start()
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            screenStateReceiver,
+            android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            },
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         scope.launch {
             // A codec change (LDAC 24-bit ↔ SBC) can flip float output on or off,
             // which needs a sink rebuild, not just a route refresh. Any other real
@@ -3018,8 +3031,14 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun adoptPlayerForVersionSwap(outgoing: ExoPlayer, incoming: ExoPlayer) {
+        val shouldPlay = outgoing.playWhenReady || incoming.playWhenReady
+        outgoing.pauseAtEndOfMediaItems = false
+        incoming.pauseAtEndOfMediaItems = false
         setSessionOwner(outgoing, owns = false)
         setSessionOwner(incoming, owns = true)
+        if (shouldPlay && !incoming.playWhenReady) {
+            incoming.playWhenReady = true
+        }
 
         outgoing.removeListener(playbackListener)
         outgoing.removeAnalyticsListener(formatListener)
@@ -4120,7 +4139,17 @@ class PlaybackService : MediaLibraryService() {
                         val fresh = resolved
                             .filterNot { song -> queuedNow.any { QueueBuilder.isSameRecording(it, song) } }
                             .take(room.coerceAtLeast(0))
-                        if (fresh.isNotEmpty()) latestPlayer.addMediaItems(fresh.map { it.toMediaItem() })
+                        if (fresh.isNotEmpty()) {
+                            latestPlayer.addMediaItems(fresh.map { it.toMediaItem() })
+                            if (latestPlayer.playbackState == Player.STATE_ENDED &&
+                                latestPlayer.playWhenReady &&
+                                latestPlayer.hasNextMediaItem()
+                            ) {
+                                latestPlayer.seekToNextMediaItem()
+                                latestPlayer.prepare()
+                                latestPlayer.play()
+                            }
+                        }
                     }
                     if (AppSettings.dontRepeatSuggestions.value) sessionSongHistory += resolved
                     return@launch
@@ -4139,9 +4168,13 @@ class PlaybackService : MediaLibraryService() {
                 if (emptyRefreshesRemaining-- > 0) {
                     delay(AUTOPLAY_EMPTY_REFRESH_DELAY_MS)
                 } else {
-                    delay(AUTOPLAY_WATCHDOG_MS)
-                    // Paused: wait for play rather than asking on behalf of nobody.
-                    while (isActive && player?.playWhenReady == false) delay(AUTOPLAY_WATCHDOG_MS)
+                    if (player?.playWhenReady == false) {
+                        // Paused: poll lightly so resuming (e.g. via Android Auto) wakes
+                        // AutoPlay immediately instead of waiting a full 15s window.
+                        while (isActive && player?.playWhenReady == false) delay(2_000L)
+                    } else {
+                        delay(AUTOPLAY_WATCHDOG_MS)
+                    }
                     // This song's radio came back with nothing new: seed from an earlier one.
                     seedBack = if (at - (seedBack + 1) >= 0) seedBack + 1 else 0
                 }
@@ -4381,8 +4414,14 @@ class PlaybackService : MediaLibraryService() {
      * requests at once and never briefly holds none.
      */
     private fun adoptPlayer(outgoing: ExoPlayer, incoming: ExoPlayer) {
+        val shouldPlay = outgoing.playWhenReady || incoming.playWhenReady
+        outgoing.pauseAtEndOfMediaItems = false
+        incoming.pauseAtEndOfMediaItems = false
         setSessionOwner(outgoing, owns = false)
         setSessionOwner(incoming, owns = true)
+        if (shouldPlay && !incoming.playWhenReady) {
+            incoming.playWhenReady = true
+        }
 
         outgoing.removeListener(playbackListener)
         outgoing.removeAnalyticsListener(formatListener)
@@ -5981,7 +6020,7 @@ class PlaybackService : MediaLibraryService() {
             // fetch Automix makes that neither of those two gates, and a
             // megabyte pulled for an analysis that will not run is a megabyte
             // taken off the connection the party is syncing over.
-            if (!ListenTogether.state.value.inParty) {
+            if (!ListenTogether.state.value.inParty && !StreamContainer.isManifest(stream.url)) {
                 launch(Dispatchers.IO) {
                     AudioCache.warmRange(Uri.parse(upgradedUri), 0, ANALYSIS_HEAD_BYTES)
                 }
@@ -6323,8 +6362,19 @@ class PlaybackService : MediaLibraryService() {
         //   upgrade landing at 39889ms, past the 32496ms warmed for it
         // ```
         if (buffered >= wantedThrough || audition.bufferedPercentage >= 100) {
-            // Measured: "buffered through 23466ms" with 2.7kB actually cached, and the swap then looped.
-            if (!StreamContainer.hasProvenAudioBytes(stream.url, bytesLoaded, MIN_PROVEN_LOAD_BYTES)) return Audition.Waiting
+            // A short track (or the short tail left of one) can be wholly
+            // buffered in under a megabyte, and holding it to the full floor
+            // meant it could never finish upgrading. Fully buffered, the floor
+            // shrinks with what is left to play, at a bitrate no real stream
+            // falls below, so a few kilobytes claiming a whole song still wait.
+            val minBytes = if (audition.bufferedPercentage >= 100) {
+                val remainingMs = (length - (player?.currentPosition ?: 0L)).coerceAtLeast(0L)
+                (remainingMs * MIN_SHORT_TRACK_BYTES_PER_SECOND / 1000)
+                    .coerceIn(MIN_SHORT_TRACK_BYTES, MIN_PROVEN_LOAD_BYTES)
+            } else {
+                MIN_PROVEN_LOAD_BYTES
+            }
+            if (!StreamContainer.hasProvenAudioBytes(stream.url, bytesLoaded, minBytes)) return Audition.Waiting
             return Audition.Ready(buffered)
         }
         return Audition.Waiting
@@ -7108,11 +7158,12 @@ class PlaybackService : MediaLibraryService() {
             BoundedContextPersistence.clear()
             return
         }
-        val range = LastPlayed.window(player.mediaItemCount, player.currentMediaItemIndex)
+        val totalItems = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) } + repeatAllStash
+        val range = LastPlayed.window(totalItems.size, player.currentMediaItemIndex)
         if (range.isEmpty()) return
         persistedQueueStart = range.first
         LastPlayed.saveQueue(
-            songs = range.map { player.getMediaItemAt(it).toSong() },
+            songs = range.map { totalItems[it].toSong() },
             index = player.currentMediaItemIndex - range.first,
         )
         saveBoundedContextSnapshot(player)
@@ -8953,7 +9004,22 @@ class PlaybackService : MediaLibraryService() {
     }
 
 
+    /** Screen off, on and unlocked, for the lock screen player. */
+    private val screenStateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val playing = player?.let {
+                it.mediaItemCount > 0 && (it.playWhenReady || AppSettings.lockScreenWhenPaused.value)
+            } == true
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> com.music.storm.ui.lockscreen.LockScreenController.onScreenOff(context, playing)
+                Intent.ACTION_SCREEN_ON -> com.music.storm.ui.lockscreen.LockScreenController.onScreenOn(context, playing)
+                Intent.ACTION_USER_PRESENT -> com.music.storm.ui.lockscreen.LockScreenController.onUserPresent()
+            }
+        }
+    }
+
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenStateReceiver) }
         if (StableSessionPlayer.running === sessionFacade) StableSessionPlayer.running = null
         crossfade?.cancelAutoMixVisual()
         invalidateQueueUndo()
@@ -10294,22 +10360,42 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future(Dispatchers.IO) {
-            // 1. If player currently holds items in its queue, resume from it
-            val activePlayer = player
-            if (activePlayer != null && activePlayer.mediaItemCount > 0) {
-                // A head unit gets the same bounded window used for queue
-                // restoration, not a multi-megabyte Binder payload of thousands
-                // of fully-described MediaItems.
-                val count = activePlayer.mediaItemCount
-                val currentIndex = activePlayer.currentMediaItemIndex.coerceIn(0, count - 1)
-                val window = LastPlayed.window(count, currentIndex)
-                val currentItems = window.map { activePlayer.getMediaItemAt(it) }
-                val startIndex = currentIndex - window.first
-                val startPositionMs = activePlayer.currentPosition.coerceAtLeast(0L)
+            // 1. Read active player state safely on the main thread (ExoPlayer enforces app-thread access)
+            val activeSnapshot = withContext(Dispatchers.Main.immediate) {
+                val activePlayer = player
+                if (activePlayer != null && activePlayer.mediaItemCount > 0) {
+                    val count = activePlayer.mediaItemCount
+                    val currentIndex = activePlayer.currentMediaItemIndex.coerceIn(0, count - 1)
+                    val window = LastPlayed.window(count, currentIndex)
+                    val currentItems = window.map { activePlayer.getMediaItemAt(it) }
+                    val startIndex = currentIndex - window.first
+                    val startPositionMs = activePlayer.currentPosition.coerceAtLeast(0L)
+                    // Ensure AutoPlay refills immediately when resuming near the end of a queue (e.g. Android Auto)
+                    autoplaySeed = null
+                    loadAutoplayForCurrentTrack()
+                    MediaSession.MediaItemsWithStartPosition(
+                        ImmutableList.copyOf(currentItems),
+                        startIndex,
+                        startPositionMs,
+                    )
+                } else {
+                    null
+                }
+            }
+            if (activeSnapshot != null) return@future activeSnapshot
+
+            // 1b. Restore the user's persisted queue & exact track/position before falling back to library
+            val saved = LastPlayed.load()
+            if (saved != null && saved.songs.isNotEmpty()) {
+                val safeIndex = saved.index.coerceIn(0, saved.songs.lastIndex)
+                val items = saved.songs.map { it.toMediaItem() }
+                withContext(Dispatchers.Main.immediate) {
+                    autoplaySeed = null
+                }
                 return@future MediaSession.MediaItemsWithStartPosition(
-                    ImmutableList.copyOf(currentItems),
-                    startIndex,
-                    startPositionMs,
+                    ImmutableList.copyOf(items),
+                    safeIndex,
+                    saved.positionMs.coerceAtLeast(0L),
                 )
             }
 
@@ -11092,6 +11178,10 @@ class PlaybackService : MediaLibraryService() {
 
         /** Loaded media bytes an audition needs before its buffered position is believed. */
         const val MIN_PROVEN_LOAD_BYTES = UPGRADE_HEADER_BYTES
+
+        /** The floor for a fully buffered short track: 32 kbps, below any real stream. */
+        const val MIN_SHORT_TRACK_BYTES_PER_SECOND = 4_000L
+        const val MIN_SHORT_TRACK_BYTES = 16L * 1024
 
         /**
          * Opening fetched after an upgrade so the track stays analysable. Four

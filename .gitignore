@@ -42,6 +42,7 @@ keystore.properties
 
 # AI agent configuration
 AGENTS.md
+.agent/
 /output/
 
 # Built packages — release APKs/bundles are handed out, never committed
@@ -53,6 +54,9 @@ AGENTS.md
 
 # Local reference repos & non-mobile targets (excluded from mobile repo)
 BitChord-main/
+Zenith/
+LastWaveLyricsAPI/
+Melzo/
 rust rework/
 Classipod-master/
 Convx-main/

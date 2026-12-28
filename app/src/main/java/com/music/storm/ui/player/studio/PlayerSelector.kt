@@ -52,6 +52,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -100,6 +101,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
+import com.music.storm.data.mochy.MochyStyleEntry
 import com.music.storm.data.settings.AppSettings
 import com.music.storm.data.settings.PlayerTheme
 import com.music.storm.ui.components.HoldToConfirmButton
@@ -122,12 +124,29 @@ import io.github.neoruaa.glasmio.ui.LocalPlayerGlasmioBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Selector display name ("Flagship", "Simple", "Glassy", "Poster"). */
+/** Selector display name ("Flagship", "Simple", "Glassy", "Poster", "Melzo"). */
 fun PlayerTheme.studioDisplayName(): String = when (this) {
     PlayerTheme.DEFAULT -> "Flagship"
     PlayerTheme.SIMPLE -> "Simple"
     PlayerTheme.LEGACY -> "Glassy"
     PlayerTheme.POSTER -> "Poster"
+    PlayerTheme.MELZO -> "Melzo"
+}
+
+/** Unified style item inside the Styles carousel: Storm built-ins + imported Mochy player themes. */
+sealed interface PlayerStyleOption {
+    val stableKey: String
+    val displayName: String
+
+    data class BuiltIn(val theme: PlayerTheme) : PlayerStyleOption {
+        override val stableKey: String get() = "builtin:${theme.name}"
+        override val displayName: String get() = theme.studioDisplayName()
+    }
+
+    data class Mochy(val entry: MochyStyleEntry) : PlayerStyleOption {
+        override val stableKey: String get() = "mochy:${entry.key}"
+        override val displayName: String get() = entry.displayName
+    }
 }
 
 /** 1:1 Mochy selector card geometry at progress [e] (0 = full player, 1 = cards). */
@@ -301,10 +320,13 @@ private data class EditorSheetKey(
 @Composable
 fun PlayerSelectorOverlay(
     studio: PlayerStudioState,
-    styles: List<PlayerTheme>,
+    styles: List<PlayerStyleOption>,
     onSet: (Int, Float) -> Unit,
     onEdit: (Int) -> Unit,
-    previewContent: @Composable (PlayerTheme) -> Unit,
+    showMochyAddButton: Boolean = false,
+    onAddMochyTheme: () -> Unit = {},
+    onCustomiseMochy: (MochyStyleEntry) -> Unit = {},
+    previewContent: @Composable (PlayerStyleOption) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shown by remember(studio) {
@@ -339,6 +361,7 @@ fun PlayerSelectorOverlay(
     val volThickness by AppSettings.playerVolumeBarThicknessDp.collectAsStateWithLifecycle()
     val layoutCustom by AppSettings.playerLayoutCustomization.collectAsStateWithLifecycle()
     val hidePlayerHandle by AppSettings.hidePlayerHandle.collectAsStateWithLifecycle()
+    val hideVolumeBar by AppSettings.hideVolumeBar.collectAsStateWithLifecycle()
 
     val interactiveReady by remember(studio) {
         derivedStateOf {
@@ -372,11 +395,12 @@ fun PlayerSelectorOverlay(
     val focused by remember(studio, lastColumn) {
         derivedStateOf { studio.page.value.roundToInt().coerceIn(0, lastColumn) }
     }
-    val focusedTheme = styles.getOrNull(focused)
-    // Only Flagship supports Edit Style for now (not Poster).
-    val canEditFocusedStyle = focusedTheme == PlayerTheme.DEFAULT
-    LaunchedEffect(canEditFocusedStyle) {
-        if (!canEditFocusedStyle && editMode) {
+    val focusedOption = styles.getOrNull(focused)
+    val canEditFlagship = (focusedOption as? PlayerStyleOption.BuiltIn)?.theme == PlayerTheme.DEFAULT
+    val focusedMochy = (focusedOption as? PlayerStyleOption.Mochy)?.entry
+    val showBottomEditButton = canEditFlagship || focusedMochy != null
+    LaunchedEffect(canEditFlagship) {
+        if (!canEditFlagship && editMode) {
             editMode = false
             selectedTarget = null
             draggingElement = false
@@ -407,11 +431,7 @@ fun PlayerSelectorOverlay(
             label = "editSheetHeight",
         )
 
-        // Reserve extra top breathing room when the top coordinates banner is visible
-        val topBannerExtraPx = with(density) {
-            if (editMode && selectedTarget != null && selectedTarget!!.canMove) 30.dp.toPx() else 0f
-        }
-        val editViewportTopPx = cardsTopPx + topBannerExtraPx
+        val editViewportTopPx = cardsTopPx + with(density) { 18.dp.toPx() }
         val editViewportBottomPx = (h - animSheetHeightPx - with(density) { 12.dp.toPx() })
             .coerceAtLeast(editViewportTopPx + with(density) { 140.dp.toPx() })
         val editViewportHeightPx = (editViewportBottomPx - editViewportTopPx).coerceAtLeast(140f)
@@ -430,50 +450,15 @@ fun PlayerSelectorOverlay(
             fit
         }
 
-        // Compute exact focus box from live measured bounds + element's current custom offset
-        val selectedTargetRect = if (editMode && selectedTarget != null) {
-            val el = selectedTarget!!
-            if (el == PlayerEditableElement.BACKDROP_BLUR) {
-                Rect(0.04f, 0.04f, 0.96f, 0.96f)
-            } else {
-                val base = boundsRegistry?.unionRectFor(el)
-                    ?: FallbackSlots.filter { it.element == el }.let { list ->
-                        if (list.isEmpty()) Rect(0.1f, 0.4f, 0.9f, 0.6f)
-                        else Rect(
-                            list.minOf { it.rect.left },
-                            list.minOf { it.rect.top },
-                            list.maxOf { it.rect.right },
-                            list.maxOf { it.rect.bottom },
-                        )
-                    }
-                val tr = layoutCustom[el]
-                val dxNorm = (tr.offsetX * density.density / w.coerceAtLeast(1f))
-                val dyNorm = (tr.offsetY * density.density / h.coerceAtLeast(1f))
-                Rect(
-                    left = (base.left + dxNorm).coerceIn(0f, 1f),
-                    top = (base.top + dyNorm).coerceIn(0f, 1f),
-                    right = (base.right + dxNorm).coerceIn(0f, 1f),
-                    bottom = (base.bottom + dyNorm).coerceIn(0f, 1f),
-                )
-            }
-        } else null
-
+        // Zoom-only focus: cleanly frame the player preview above the editor sheet without
+        // ever panning or chasing elements while dragging them around.
         val targetZoom = when {
             !editMode -> 1f
-            selectedTarget == null -> overviewFitScale
-            selectedTarget == PlayerEditableElement.BACKDROP_BLUR -> overviewFitScale
-            else -> selectedTarget!!.preferredFocusZoom()
+            selectedTarget == null || selectedTarget == PlayerEditableElement.BACKDROP_BLUR -> overviewFitScale
+            else -> (overviewFitScale * 1.06f).coerceIn(0.76f, 1.04f)
         }
-        val targetPanX = if (selectedTargetRect != null && selectedTarget != PlayerEditableElement.BACKDROP_BLUR) {
-            val relX = (selectedTargetRect.center.x - 0.5f) * w
-            val effScale = resting.scale * targetZoom
-            (-relX * effScale).coerceIn(-w * 0.20f, w * 0.20f)
-        } else 0f
-        val targetPanY = if (selectedTargetRect != null && selectedTarget != PlayerEditableElement.BACKDROP_BLUR) {
-            val relY = (selectedTargetRect.center.y - 0.5f) * h
-            val effScale = resting.scale * targetZoom
-            (editViewportCenterY - resting.centerY - relY * effScale).coerceIn(-h * 0.40f, h * 0.34f)
-        } else if (editMode) {
+        val targetPanX = 0f
+        val targetPanY = if (editMode) {
             (editViewportCenterY - resting.centerY).coerceIn(-h * 0.24f, h * 0.08f)
         } else 0f
 
@@ -523,12 +508,15 @@ fun PlayerSelectorOverlay(
                     .then(
                         if (!active) Modifier else Modifier.pointerInput(columnCount, w, h, cardsTopPx, editMode) {
                             awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = true)
+                                // Non-live preview cards use .inert() on Initial pass to block inner controls,
+                                // so requireUnconsumed must be false here to still allow swiping/tapping them.
+                                val down = awaitFirstDown(requireUnconsumed = false)
                                 if (editMode) {
                                     // Double-guard: ignore any touch inside the measured Glasmio sheet or top header
                                     if (down.position.y >= h - currentSheetHeightPx || down.position.y < cardsTopPx) {
                                         return@awaitEachGesture
                                     }
+                                    down.consume()
                                     val sel = currentSelected
                                     val gNow = CardGeometry(1f, w, h, gapPx)
                                     val cx = gNow.centerX(focused, studio.page.value)
@@ -547,6 +535,7 @@ fun PlayerSelectorOverlay(
                                             val event = awaitPointerEvent()
                                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                             if (!change.pressed) {
+                                                change.consume()
                                                 released = true
                                                 break
                                             }
@@ -702,7 +691,7 @@ fun PlayerSelectorOverlay(
                         }
                     }
                     if (mountCard) {
-                        key(style) {
+                        key(style.stableKey) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -806,23 +795,88 @@ fun PlayerSelectorOverlay(
                                 }
                             }
 
-                            // Selected element crisp glowing outline ONLY (no overlapping skeleton clutter!)
+                            // Selected element crisp glowing outline + thin opacity alignment guide lines on the player
                             val activeSel = selectedTarget
                             if (activeSel != null && selectedOutlineAlpha > 0.01f) {
-                                boxes.forEach { box ->
-                                    if (box.element != activeSel) return@forEach
-                                    val r = minOf(maxCorner, box.rect.height * 0.36f, box.rect.width * 0.36f)
+                                val cardLeft = cx - effW / 2f
+                                val cardRight = cx + effW / 2f
+                                val cardTop = cy - effH / 2f
+                                val cardBottom = cy + effH / 2f
+                                val guideStroke = 0.75.dp.toPx()
+                                val snapThreshold = 3.dp.toPx()
+                                val selBox = boxes.firstOrNull { it.element == activeSel }
+
+                                // Thin player center-axis alignment guides
+                                val alignedCardCenterX = selBox != null && abs(selBox.rect.center.x - cx) <= snapThreshold
+                                val alignedCardCenterY = selBox != null && abs(selBox.rect.center.y - cy) <= snapThreshold
+                                val baseAxisAlpha = (if (draggingElement) 0.24f else 0.14f) * selectedOutlineAlpha
+                                val snapAxisAlpha = (if (draggingElement) 0.58f else 0.36f) * selectedOutlineAlpha
+
+                                drawLine(
+                                    color = Color.White.copy(alpha = if (alignedCardCenterX) snapAxisAlpha else baseAxisAlpha),
+                                    start = Offset(cx, cardTop + 8.dp.toPx()),
+                                    end = Offset(cx, cardBottom - 8.dp.toPx()),
+                                    strokeWidth = if (alignedCardCenterX) 1.dp.toPx() else guideStroke,
+                                )
+                                drawLine(
+                                    color = Color.White.copy(alpha = if (alignedCardCenterY) snapAxisAlpha else baseAxisAlpha),
+                                    start = Offset(cardLeft + 8.dp.toPx(), cy),
+                                    end = Offset(cardRight - 8.dp.toPx(), cy),
+                                    strokeWidth = if (alignedCardCenterY) 1.dp.toPx() else guideStroke,
+                                )
+
+                                if (selBox != null) {
+                                    // Element's own thin cross-hair alignment lines across the player card
+                                    val elemGuideAlpha = (if (draggingElement) 0.34f else 0.18f) * selectedOutlineAlpha
+                                    if (!alignedCardCenterX) {
+                                        drawLine(
+                                            color = Color.White.copy(alpha = elemGuideAlpha),
+                                            start = Offset(selBox.rect.center.x, cardTop + 8.dp.toPx()),
+                                            end = Offset(selBox.rect.center.x, cardBottom - 8.dp.toPx()),
+                                            strokeWidth = guideStroke,
+                                        )
+                                    }
+                                    if (!alignedCardCenterY) {
+                                        drawLine(
+                                            color = Color.White.copy(alpha = elemGuideAlpha),
+                                            start = Offset(cardLeft + 8.dp.toPx(), selBox.rect.center.y),
+                                            end = Offset(cardRight - 8.dp.toPx(), selBox.rect.center.y),
+                                            strokeWidth = guideStroke,
+                                        )
+                                    }
+                                    // Edge alignment lines when matching another player element's left/right edge
+                                    val edgeGuideAlpha = (if (draggingElement) 0.42f else 0.22f) * selectedOutlineAlpha
+                                    val matchesLeft = boxes.any { it.element != activeSel && abs(it.rect.left - selBox.rect.left) <= snapThreshold }
+                                    val matchesRight = boxes.any { it.element != activeSel && abs(it.rect.right - selBox.rect.right) <= snapThreshold }
+                                    if (matchesLeft) {
+                                        drawLine(
+                                            color = Color.White.copy(alpha = edgeGuideAlpha),
+                                            start = Offset(selBox.rect.left, cardTop + 8.dp.toPx()),
+                                            end = Offset(selBox.rect.left, cardBottom - 8.dp.toPx()),
+                                            strokeWidth = guideStroke,
+                                        )
+                                    }
+                                    if (matchesRight) {
+                                        drawLine(
+                                            color = Color.White.copy(alpha = edgeGuideAlpha),
+                                            start = Offset(selBox.rect.right, cardTop + 8.dp.toPx()),
+                                            end = Offset(selBox.rect.right, cardBottom - 8.dp.toPx()),
+                                            strokeWidth = guideStroke,
+                                        )
+                                    }
+
+                                    val r = minOf(maxCorner, selBox.rect.height * 0.36f, selBox.rect.width * 0.36f)
                                         .coerceAtLeast(6.dp.toPx())
                                     drawRoundRect(
                                         color = Color.White.copy(alpha = 0.14f * selectedOutlineAlpha),
-                                        topLeft = box.rect.topLeft,
-                                        size = box.rect.size,
+                                        topLeft = selBox.rect.topLeft,
+                                        size = selBox.rect.size,
                                         cornerRadius = CornerRadius(r),
                                     )
                                     drawRoundRect(
                                         color = Color.White.copy(alpha = 0.96f * selectedOutlineAlpha),
-                                        topLeft = box.rect.topLeft,
-                                        size = box.rect.size,
+                                        topLeft = selBox.rect.topLeft,
+                                        size = selBox.rect.size,
                                         cornerRadius = CornerRadius(r),
                                         style = Stroke(width = 2.dp.toPx()),
                                     )
@@ -855,7 +909,7 @@ fun PlayerSelectorOverlay(
                 }
             }
 
-            // 2. Top Header: "<" blurred back button + "Styles / Edit" title + TOP-ONLY blur-fade drag coordinates banner
+            // 2. Top Header: "<" blurred back button + "Styles / Edit" title
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -933,7 +987,7 @@ fun PlayerSelectorOverlay(
                             targetState = if (editMode && selectedTarget != null) {
                                 selectedTarget!!.shortLabel
                             } else {
-                                styles.getOrNull(focused)?.studioDisplayName().orEmpty()
+                                styles.getOrNull(focused)?.displayName.orEmpty()
                             },
                             transitionSpec = {
                                 (slideInVertically(tween(240)) { it } + fadeIn(tween(200))) togetherWith
@@ -950,86 +1004,44 @@ fun PlayerSelectorOverlay(
                             )
                         }
                     }
-                }
 
-                // Top-ONLY drag hint & live X/Y coordinate pill with smooth fade-in/out + blur-fade animation
-                val showTopDragPill = editMode && selectedTarget != null && selectedTarget!!.canMove
-                var lastMovableTarget by remember { mutableStateOf<PlayerEditableElement?>(null) }
-                if (showTopDragPill) lastMovableTarget = selectedTarget
-                val topPillAlpha by animateFloatAsState(
-                    targetValue = if (showTopDragPill) 1f else 0f,
-                    animationSpec = tween(durationMillis = if (showTopDragPill) 240 else 180),
-                    label = "topDragPillAlpha",
-                )
-                val topPillBlur by animateDpAsState(
-                    targetValue = if (showTopDragPill) 0.dp else 10.dp,
-                    animationSpec = tween(durationMillis = if (showTopDragPill) 240 else 180),
-                    label = "topDragPillBlur",
-                )
-                val topPillScale by animateFloatAsState(
-                    targetValue = if (showTopDragPill) 1f else 0.94f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                    label = "topDragPillScale",
-                )
-
-                if (topPillAlpha > 0.01f && lastMovableTarget != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                alpha = topPillAlpha
-                                scaleX = topPillScale
-                                scaleY = topPillScale
-                            }
-                            .blur(topPillBlur.coerceAtLeast(0.dp), BlurredEdgeTreatment.Unbounded)
-                            .clip(Capsule())
-                            .background(Color.Black.copy(alpha = if (draggingElement) 0.72f else 0.56f))
-                            .border(
-                                width = 0.75.dp,
-                                color = Color.White.copy(alpha = if (draggingElement) 0.40f else 0.22f),
-                                shape = Capsule(),
+                    // Top-right "+" button to import a Mochy player theme style
+                    if (!editMode && showMochyAddButton) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = interactiveReady) {
+                                    haptics.play(Haptic.Tap)
+                                    onAddMochyTheme()
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(12.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.24f),
+                                                Color.White.copy(alpha = 0.12f),
+                                            ),
+                                        ),
+                                    ),
                             )
-                            .padding(horizontal = 13.dp, vertical = 6.dp),
-                    ) {
-                        AnimatedContent(
-                            targetState = Pair(lastMovableTarget, draggingElement),
-                            transitionSpec = {
-                                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                            },
-                            label = "topDragTextBlurFade",
-                        ) { (targetEl, isDragging) ->
-                            val curTr = targetEl?.let { layoutCustom[it] } ?: layoutCustom.artwork
-                            val curText = if (isDragging) {
-                                "X ${formatSignedDp(curTr.offsetX)} · Y ${formatSignedDp(curTr.offsetY)}"
-                            } else {
-                                "Drag preview to move · X ${formatSignedDp(curTr.offsetX)}, Y ${formatSignedDp(curTr.offsetY)}"
-                            }
-                            val textBlur by transition.animateDp(
-                                transitionSpec = { tween(200) },
-                                label = "topDragInnerTextBlur",
-                            ) { state ->
-                                if (state == EnterExitState.Visible) 0.dp else 7.dp
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.blur(textBlur.coerceAtLeast(0.dp), BlurredEdgeTreatment.Unbounded),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.OpenWith,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = if (isDragging) 0.96f else 0.78f),
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Text(
-                                    text = curText,
-                                    color = Color.White.copy(alpha = if (isDragging) 0.98f else 0.86f),
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .border(0.9.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add Theme",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
                         }
                     }
                 }
@@ -1067,9 +1079,9 @@ fun PlayerSelectorOverlay(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    // Only show Edit Style for Flagship (PlayerTheme.DEFAULT); hidden on Poster.
+                    // Show Edit Style for Flagship (inline layout editor) and Mochy themes (customise/remove).
                     AnimatedVisibility(
-                        visible = canEditFocusedStyle,
+                        visible = showBottomEditButton,
                         enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.94f, animationSpec = tween(200)),
                         exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150)),
                     ) {
@@ -1082,14 +1094,20 @@ fun PlayerSelectorOverlay(
                         ) {
                             StudioPillButton(
                                 label = "Edit",
-                                enabled = interactiveReady && canEditFocusedStyle,
+                                enabled = interactiveReady && showBottomEditButton,
                                 onClick = {
                                     haptics.play(Haptic.Tap)
-                                    if (AppSettings.playerTheme.value != PlayerTheme.DEFAULT) {
-                                        AppSettings.setPlayerTheme(PlayerTheme.DEFAULT)
+                                    val mochyEntry = focusedMochy
+                                    if (mochyEntry != null) {
+                                        onCustomiseMochy(mochyEntry)
+                                    } else {
+                                        com.music.storm.data.mochy.MochyThemeRegistry.select(null)
+                                        if (AppSettings.playerTheme.value != PlayerTheme.DEFAULT) {
+                                            AppSettings.setPlayerTheme(PlayerTheme.DEFAULT)
+                                        }
+                                        editMode = true
+                                        selectedTarget = null
                                     }
-                                    editMode = true
-                                    selectedTarget = null
                                 },
                                 modifier = Modifier.weight(1f),
                             )
@@ -1107,9 +1125,8 @@ fun PlayerSelectorOverlay(
                 enter = fadeIn(tween(220)) + slideInVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) { it / 2 },
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },
             ) {
-                val baseColors = LocalGlassColors.current
-                val darkEditorColors = remember(baseColors.accent) {
-                    defaultGlassColors(isDark = true, accent = baseColors.accent)
+                val darkEditorColors = remember {
+                    defaultGlassColors(isDark = true, accent = Color.White)
                 }
                 val sheetShape = remember {
                     ContinuousRoundedRectangle(
@@ -1146,6 +1163,7 @@ fun PlayerSelectorOverlay(
                             applyDragScale = false,
                             interactive = false,
                             glassFraction = 1f,
+                            crossWindow = false,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -1293,32 +1311,61 @@ fun PlayerSelectorOverlay(
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically,
                                                 ) {
-                                                    Column(
+                                                    Text(
+                                                        text = "Hide Player Handle",
+                                                        color = Color.White,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f),
-                                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                    ) {
-                                                        Text(
-                                                            text = "Hide Player Handle",
-                                                            color = Color.White,
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                        Text(
-                                                            text = "Hide the top pull-down handle bar",
-                                                            color = Color.White.copy(alpha = 0.58f),
-                                                            fontSize = 12.sp,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
+                                                    )
                                                     Spacer(Modifier.width(12.dp))
                                                     GlasmioSwitch(
                                                         checked = hidePlayerHandle,
                                                         onCheckedChange = { next ->
                                                             haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
                                                             AppSettings.setHidePlayerHandle(next)
+                                                        },
+                                                        backdrop = controlBackdrop,
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(0.75.dp)
+                                                        .background(Color.White.copy(alpha = 0.10f)),
+                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null,
+                                                        ) {
+                                                            val next = !hideVolumeBar
+                                                            haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                                                            AppSettings.setHideVolumeBar(next)
+                                                        }
+                                                        .padding(vertical = 2.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(
+                                                        text = "Hide Volume Slider",
+                                                        color = Color.White,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Spacer(Modifier.width(12.dp))
+                                                    GlasmioSwitch(
+                                                        checked = hideVolumeBar,
+                                                        onCheckedChange = { next ->
+                                                            haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                                                            AppSettings.setHideVolumeBar(next)
                                                         },
                                                         backdrop = controlBackdrop,
                                                     )
@@ -1435,6 +1482,48 @@ fun PlayerSelectorOverlay(
                                                         backdrop = controlBackdrop,
                                                         modifier = Modifier.fillMaxWidth(),
                                                     )
+                                                    if (target == PlayerEditableElement.VOLUME_BAR) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(0.75.dp)
+                                                                .background(Color.White.copy(alpha = 0.10f)),
+                                                        )
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clickable(
+                                                                    interactionSource = remember { MutableInteractionSource() },
+                                                                    indication = null,
+                                                                ) {
+                                                                    val next = !hideVolumeBar
+                                                                    haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                                                                    AppSettings.setHideVolumeBar(next)
+                                                                }
+                                                                .padding(vertical = 2.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Text(
+                                                                text = "Hide Volume Slider",
+                                                                color = Color.White,
+                                                                fontSize = 14.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                            Spacer(Modifier.width(12.dp))
+                                                            GlasmioSwitch(
+                                                                checked = hideVolumeBar,
+                                                                onCheckedChange = { next ->
+                                                                    haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                                                                    AppSettings.setHideVolumeBar(next)
+                                                                },
+                                                                backdrop = controlBackdrop,
+                                                            )
+                                                        }
+                                                    }
                                                 } else {
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth(),
@@ -1561,14 +1650,6 @@ private fun ElementSelectorPill(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
-        if (modified) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) Color(0xFF0A84FF) else Color(0xFF64D2FF)),
-            )
-        }
     }
 }
 

@@ -65,6 +65,16 @@ enum class LyricsSource(
         detail = "Syllable by syllable, on community mirrors",
         wordSynced = true,
     ),
+    LASTWAVE(
+        label = "LastWave Lyrics",
+        detail = "Open-source line & word-synced catalog (clashgram.org)",
+        wordSynced = true,
+    ),
+    SPICY_LYRICS(
+        label = "Spicy Lyrics",
+        detail = "Syllable & line-synced lyrics (api.spicylyrics.org)",
+        wordSynced = true,
+    ),
     SIMP_MUSIC(
         label = "SimpMusic",
         detail = "Matched on the video, so never the wrong edit",

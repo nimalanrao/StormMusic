@@ -1,10 +1,24 @@
 package com.music.storm.ui.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
@@ -128,4 +142,51 @@ internal actual fun DrawScope.clipShiftedDown(
     }
     canvas.restore()
     paint.close()
+}
+
+@Composable
+internal actual fun LyricsFluidShaderBackdrop(
+    colors: List<Color>,
+    active: Boolean,
+    rocklySwirl: Boolean,
+    modifier: Modifier,
+) {
+    val c0 by animateColorAsState(colors.getOrElse(0) { Color(0xFF1A1038) }, tween(750), label = "jvmFluidC0")
+    val c1 by animateColorAsState(colors.getOrElse(1) { Color(0xFF3E1854) }, tween(750), label = "jvmFluidC1")
+    val c2 by animateColorAsState(colors.getOrElse(2) { Color(0xFF143C5C) }, tween(750), label = "jvmFluidC2")
+    val c3 by animateColorAsState(colors.getOrElse(3) { Color(0xFF561D3A) }, tween(750), label = "jvmFluidC3")
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (lastNanos != 0L) {
+                    timeSec = (timeSec + ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)) % 3600f
+                }
+                lastNanos = now
+            }
+        }
+    }
+    Canvas(modifier = modifier) {
+        drawRect(color = Color(0xFF0A0A0E), size = size)
+        val t = timeSec * if (rocklySwirl) 0.45f else 0.32f
+        val r = size.maxDimension * 0.78f
+        listOf(
+            c0 to Offset(size.width * (0.30f + 0.20f * sin(t)), size.height * (0.28f + 0.16f * cos(t * 0.8f))),
+            c1 to Offset(size.width * (0.72f + 0.18f * cos(t * 0.9f)), size.height * (0.36f + 0.18f * sin(t * 0.7f))),
+            c2 to Offset(size.width * (0.38f + 0.22f * cos(t * 0.7f)), size.height * (0.74f + 0.14f * sin(t * 1.1f))),
+            c3 to Offset(size.width * (0.70f + 0.16f * sin(t * 1.05f)), size.height * (0.68f + 0.16f * cos(t * 0.95f))),
+        ).forEach { (color, center) ->
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(color.copy(alpha = 0.72f), Color.Transparent),
+                    center = center,
+                    radius = r,
+                ),
+                size = size,
+            )
+        }
+        drawRect(color = Color.Black.copy(alpha = 0.24f), size = size)
+    }
 }

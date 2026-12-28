@@ -67,6 +67,15 @@ object StormFontRepository {
         "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts"
 
     val marketplaceCatalog: List<MarketplaceFont> = listOf(
+        // Built-in Sans & Clean
+        MarketplaceFont(
+            id = "mona_sans_expanded",
+            name = "Mona Sans Expanded",
+            subtitle = "Wide geometric display sans-serif (Built-in)",
+            category = FontCategory.SANS_CLEAN,
+            source = "Built-in",
+            downloadUrl = "asset://fonts/MonaSans_Expanded-Bold.ttf",
+        ),
         // Pixel & Retro
         MarketplaceFont(
             id = "monocraft",
@@ -241,7 +250,8 @@ object StormFontRepository {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             appPrefs = prefs
 
-            val stored = readInstalledList(prefs).filter { File(it.path).let { f -> f.exists() && f.length() > 0L } }
+            val stored = readInstalledList(prefs).filter { File(it.path).let { f -> f.exists() && f.length() > 0L } }.toMutableList()
+            ensureBuiltInFonts(context.applicationContext, stored)
             _installedFonts.value = stored
             writeInstalledList(prefs, stored)
 
@@ -322,6 +332,26 @@ object StormFontRepository {
                 val fontsDir = File(context.applicationContext.filesDir, FONTS_DIR).apply { mkdirs() }
                 val destFile = File(fontsDir, "${font.id}.ttf")
                 val tempFile = File(fontsDir, "${font.id}.ttf.tmp")
+
+                if (font.downloadUrl.startsWith("asset://")) {
+                    val assetPath = font.downloadUrl.removePrefix("asset://")
+                    context.applicationContext.assets.open(assetPath).use { input ->
+                        destFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    validateFontFile(destFile)
+                    val installed = InstalledFont(
+                        id = font.id,
+                        name = font.name,
+                        path = destFile.absolutePath,
+                        isCustomImport = false,
+                        source = font.source,
+                    )
+                    val updated = (_installedFonts.value.filterNot { it.id == installed.id } + installed)
+                    _installedFonts.value = updated
+                    appPrefs?.let { writeInstalledList(it, updated) }
+                    fontFamilyCache.remove(destFile.absolutePath)
+                    return@withContext Result.success(installed)
+                }
 
                 val urls = listOfNotNull(font.downloadUrl, font.fallbackUrl)
                 var lastError: Throwable? = null
@@ -543,5 +573,34 @@ object StormFontRepository {
             )
         }
         prefs.edit().putString(KEY_INSTALLED_JSON, array.toString()).apply()
+    }
+
+    private fun ensureBuiltInFonts(context: Context, installed: MutableList<InstalledFont>) {
+        val fontsDir = File(context.filesDir, FONTS_DIR).apply { mkdirs() }
+        marketplaceCatalog
+            .filter { it.downloadUrl.startsWith("asset://") }
+            .forEach { font ->
+                val destFile = File(fontsDir, "${font.id}.ttf")
+                runCatching {
+                    if (!destFile.exists() || destFile.length() == 0L) {
+                        val assetPath = font.downloadUrl.removePrefix("asset://")
+                        context.assets.open(assetPath).use { input ->
+                            destFile.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
+                    if (destFile.exists() && destFile.length() > 0L && installed.none { it.id == font.id }) {
+                        installed.add(
+                            0,
+                            InstalledFont(
+                                id = font.id,
+                                name = font.name,
+                                path = destFile.absolutePath,
+                                isCustomImport = false,
+                                source = font.source,
+                            ),
+                        )
+                    }
+                }
+            }
     }
 }

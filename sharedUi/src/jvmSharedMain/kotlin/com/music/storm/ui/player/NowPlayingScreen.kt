@@ -666,7 +666,7 @@ fun fullBleedArtworkAvailable(windowWidth: Dp): Boolean =
  * Whether a player given the whole of a window this wide is still narrow enough
  * to run its artwork edge to edge.
  */
-private fun playerFillsWindow(windowWidth: Dp): Boolean =
+internal fun playerFillsWindow(windowWidth: Dp): Boolean =
     windowWidth <= PLAYER_MAX_WIDTH + PLAYER_GUTTER * 2
 
 /**
@@ -2789,17 +2789,16 @@ fun NowPlayingScreen(
             }
         } else {
             val boundsRegistry = LocalPlayerElementBounds.current
+            var portraitRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            var headerActionsPos by remember { mutableStateOf<Offset?>(null) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { playerBounds = it }
-                    .then(
-                        if (boundsRegistry != null) {
-                            Modifier.onGloballyPositioned { boundsRegistry.updateRoot(it) }
-                        } else {
-                            Modifier
-                        },
-                    )
+                    .onGloballyPositioned { coords ->
+                        portraitRootCoords = coords
+                        boundsRegistry?.updateRoot(coords)
+                    }
                     .then(dockHost)
                     .background(Color.Black),
             ) {
@@ -2927,6 +2926,35 @@ fun NowPlayingScreen(
                                 )
                             },
                     )
+                    // Fun Mode: Ultra-detailed AGSL Lyrics Shader Background & Rockly Flow (Beta) swirling backdrop
+                    val lyricsShaderBgOn by PlayerSettings.lyricsShaderBackgroundEnabled.collectAsStateWithLifecycle()
+                    val rocklyFlowOn by PlayerSettings.rocklyFlowEnabled.collectAsStateWithLifecycle()
+                    val reduceFluidMotion by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+                    val showFluidBackdrop = (lyricsOpen && lyricsShaderBgOn) || (rocklyFlowOn && !spotifyCanvasPresentation)
+                    val fluidBackdropAlpha by animateFloatAsState(
+                        targetValue = if (showFluidBackdrop) 1f else 0f,
+                        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                        label = "lyricsFluidShaderAlpha",
+                    )
+                    if (fluidBackdropAlpha > 0.002f) {
+                        val fluidPalette = com.music.storm.ui.theme.rememberArtworkPalette(remoteArt)
+                        val fluidColors = remember(fluidPalette) {
+                            val c0 = fluidPalette.background.takeIf { it != Color.Transparent } ?: Color(0xFF1A1038)
+                            val c1 = fluidPalette.wash.takeIf { it != Color.Transparent } ?: Color(0xFF3E1854)
+                            val c2 = fluidPalette.accent.takeIf { it != Color.Transparent } ?: Color(0xFF1B527A)
+                            val c3 = androidx.compose.ui.graphics.lerp(c1, c2, 0.55f)
+                            listOf(c0, c1, c2, c3)
+                        }
+                        LyricsFluidShaderBackdrop(
+                            colors = fluidColors,
+                            active = !reduceFluidMotion,
+                            rocklySwirl = rocklyFlowOn && !(lyricsOpen && lyricsShaderBgOn),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (!frostOff) Modifier.hazeSource(queueHaze, zIndex = -1f) else Modifier)
+                                .graphicsLayer { alpha = fluidBackdropAlpha },
+                        )
+                    }
                 }
 
                 // Mount once, behind the controls. A known portrait aspect changes the
@@ -4399,126 +4427,29 @@ fun NowPlayingScreen(
                                 }
                             }
                             Spacer(Modifier.width(10.dp))
-                            // Beside the credits rather than down in the toggle row:
-                            // liking is about *this song*, and the row below is about
-                            // how the queue plays. Guests get nothing to tap, since
-                            // there's no account to record it against — except on a
-                            // song using the device's Liked playlist, which needs no
-                            // account. YouTube downloads keep their account identity.
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            // Resting slot anchor for Star & 3-dot buttons. The actual interactive
+                            // buttons are rendered in a topmost full-screen zIndex(100f) layer inside
+                            // the portrait root Box so moving them anywhere on screen never clips
+                            // their hit bounds or puts them behind any other player element.
+                            val showLikeAction = signedIn || song.usesDeviceLikes(signedIn)
+                            Box(
                                 modifier = Modifier
+                                    .size(
+                                        width = if (showLikeAction) 76.dp else 34.dp,
+                                        height = 34.dp,
+                                    )
                                     .reportPlayerElementBounds(
                                         slotKey = "actions",
                                         element = PlayerEditableElement.HEADER_ACTIONS,
                                         enabled = !collapsePastSettling,
                                     )
-                                    .graphicsLayer {
-                                    val restFactor = (1f - p()).coerceIn(0f, 1f)
-                                    val customScale = 1f + (layoutCustom.headerActions.scale - 1f) * restFactor
-                                    scaleX = customScale
-                                    scaleY = customScale
-                                    translationX = layoutCustom.headerActions.offsetX.dp.toPx() * restFactor
-                                    translationY = layoutCustom.headerActions.offsetY.dp.toPx() * restFactor
-                                },
-                            ) {
-                                if (signedIn || song.usesDeviceLikes(signedIn)) {
-                                    val liked = likeStatus == LikeStatus.LIKE
-                                    val fillAlpha by animateFloatAsState(
-                                        targetValue = if (liked) 1f else 0f,
-                                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                                        label = "likeStarFill",
-                                    )
-                                    val starScale by animateFloatAsState(
-                                        targetValue = if (liked) 1.06f else 1f,
-                                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                                        label = "likeStarScale",
-                                    )
-                                    val desc = stringResource(
-                                        if (liked) Res.string.remove_from_liked else Res.string.like,
-                                    )
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .graphicsLayer {
-                                                scaleX = starScale
-                                                scaleY = starScale
-                                            }
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                            ) {
-                                                haptics.play(if (liked) Haptic.ToggleOff else Haptic.ToggleOn)
-                                                onToggleLike()
-                                            },
-                                    ) {
-                                        Icon(
-                                            imageVector = StormIcons.Star,
-                                            contentDescription = desc,
-                                            tint = Color.White.copy(alpha = 0.85f * (1f - fillAlpha * 0.4f)),
-                                            modifier = Modifier.size(25.dp),
-                                        )
-                                        if (fillAlpha > 0.005f) {
-                                            Icon(
-                                                imageVector = StormIcons.StarFilled,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier
-                                                    .size(25.dp)
-                                                    .graphicsLayer { alpha = fillAlpha },
-                                            )
+                                    .onGloballyPositioned { coords ->
+                                        val root = portraitRootCoords
+                                        if (root != null && root.isAttached && coords.isAttached) {
+                                            headerActionsPos = root.localPositionOf(coords, Offset.Zero)
                                         }
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                }
-                                // While the lyrics are up the menu glyph becomes the share
-                                // entry: the same pick mode a long-press on a line opens,
-                                // only on phones where a card can actually be made. While
-                                // picking it is the way back out again — the bar below
-                                // already holds Share.
-                                // Only once the sleeve has fully collapsed: the moment it starts
-                                // coming back the glyph is the menu again.
-                                // And only while the half player under the lyrics is tucked
-                                // away: with it up, the screen is the player again and the
-                                // glyph is its menu. A pick in progress keeps its Close
-                                // whichever way the controls are.
-                                val lyricsShareGlyphVisible = lyricsOpen && collapseDone && lyricsShareEnabled &&
-                                    !lyrics.isNullOrEmpty() && (!lyricsControlsOpen || lyricPicker.picking)
-                                CircleGlyph(
-                                    icon = when {
-                                        showRevertCue -> Icons.AutoMirrored.Rounded.Undo
-                                        lyricsShareGlyphVisible && lyricPicker.picking -> Icons.Rounded.Close
-                                        lyricsShareGlyphVisible -> StormIcons.Share
-                                        else -> Icons.Rounded.MoreHoriz
                                     },
-                                    contentDescription = stringResource(
-                                        when {
-                                            showRevertCue -> Res.string.more
-                                            lyricsShareGlyphVisible && lyricPicker.picking -> Res.string.cancel
-                                            lyricsShareGlyphVisible -> Res.string.share
-                                            else -> Res.string.more
-                                        },
-                                    ),
-                                    onClick = when {
-                                        showRevertCue -> onOpenMenu
-                                        lyricsShareGlyphVisible && lyricPicker.picking -> lyricPicker.cancel
-                                        lyricsShareGlyphVisible -> lyricPicker.beginPicking
-                                        else -> onOpenMenu
-                                    },
-                                    haptic = if (lyricsShareGlyphVisible && !showRevertCue) {
-                                        Haptic.Select
-                                    } else {
-                                        Haptic.Tap
-                                    },
-                                    modifier = Modifier.menuAnchor(
-                                        onHoldOpen = if (!lyricsShareGlyphVisible || showRevertCue) onOpenMenu else null,
-                                    ),
-                                    showDisc = false,
-                                    iconSize = 25.dp,
-                                )
-                            }
+                            )
                         }
 
                         // [lyricsOpen] asked first: a close has already hidden the
@@ -4926,6 +4857,119 @@ fun NowPlayingScreen(
                     }
                     }
                     }
+                    }
+                }
+                // Topmost overlay for Star & 3-dot header actions so they stay above every
+                // player element and remain tappable regardless of custom X/Y placement.
+                headerActionsPos?.let { anchor ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(100f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .offset {
+                                    val restFactor = (1f - p()).coerceIn(0f, 1f)
+                                    IntOffset(
+                                        x = (anchor.x + layoutCustom.headerActions.offsetX.dp.toPx() * restFactor).roundToInt(),
+                                        y = (anchor.y + layoutCustom.headerActions.offsetY.dp.toPx() * restFactor).roundToInt(),
+                                    )
+                                }
+                                .graphicsLayer {
+                                    val restFactor = (1f - p()).coerceIn(0f, 1f)
+                                    val customScale = 1f + (layoutCustom.headerActions.scale - 1f) * restFactor
+                                    scaleX = customScale
+                                    scaleY = customScale
+                                },
+                        ) {
+                            if (signedIn || song.usesDeviceLikes(signedIn)) {
+                                val liked = likeStatus == LikeStatus.LIKE
+                                val fillAlpha by animateFloatAsState(
+                                    targetValue = if (liked) 1f else 0f,
+                                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                    label = "likeStarFill",
+                                )
+                                val starScale by animateFloatAsState(
+                                    targetValue = if (liked) 1.06f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                                    label = "likeStarScale",
+                                )
+                                val desc = stringResource(
+                                    if (liked) Res.string.remove_from_liked else Res.string.like,
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .graphicsLayer {
+                                            scaleX = starScale
+                                            scaleY = starScale
+                                        }
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            haptics.play(if (liked) Haptic.ToggleOff else Haptic.ToggleOn)
+                                            onToggleLike()
+                                        },
+                                ) {
+                                    Icon(
+                                        imageVector = StormIcons.Star,
+                                        contentDescription = desc,
+                                        tint = Color.White.copy(alpha = 0.85f * (1f - fillAlpha * 0.4f)),
+                                        modifier = Modifier.size(25.dp),
+                                    )
+                                    if (fillAlpha > 0.005f) {
+                                        Icon(
+                                            imageVector = StormIcons.StarFilled,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .size(25.dp)
+                                                .graphicsLayer { alpha = fillAlpha },
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            val lyricsShareGlyphVisible = lyricsOpen && collapseDone && lyricsShareEnabled &&
+                                !lyrics.isNullOrEmpty() && (!lyricsControlsOpen || lyricPicker.picking)
+                            CircleGlyph(
+                                icon = when {
+                                    showRevertCue -> Icons.AutoMirrored.Rounded.Undo
+                                    lyricsShareGlyphVisible && lyricPicker.picking -> Icons.Rounded.Close
+                                    lyricsShareGlyphVisible -> StormIcons.Share
+                                    else -> Icons.Rounded.MoreHoriz
+                                },
+                                contentDescription = stringResource(
+                                    when {
+                                        showRevertCue -> Res.string.more
+                                        lyricsShareGlyphVisible && lyricPicker.picking -> Res.string.cancel
+                                        lyricsShareGlyphVisible -> Res.string.share
+                                        else -> Res.string.more
+                                    },
+                                ),
+                                onClick = when {
+                                    showRevertCue -> onOpenMenu
+                                    lyricsShareGlyphVisible && lyricPicker.picking -> lyricPicker.cancel
+                                    lyricsShareGlyphVisible -> lyricPicker.beginPicking
+                                    else -> onOpenMenu
+                                },
+                                haptic = if (lyricsShareGlyphVisible && !showRevertCue) {
+                                    Haptic.Select
+                                } else {
+                                    Haptic.Tap
+                                },
+                                modifier = Modifier.menuAnchor(
+                                    onHoldOpen = if (!lyricsShareGlyphVisible || showRevertCue) onOpenMenu else null,
+                                ),
+                                showDisc = false,
+                                iconSize = 25.dp,
+                            )
+                        }
                     }
                 }
             }

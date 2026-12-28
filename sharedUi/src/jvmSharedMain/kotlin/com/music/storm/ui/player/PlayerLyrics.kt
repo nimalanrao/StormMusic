@@ -1829,6 +1829,8 @@ internal fun LyricsPanel(
      * read from its top edge leaves most of the screen below the words.
      */
     centerFocus: Boolean = false,
+    /** Top padding when [centerFocus] is false — lets the lock screen sit lyrics under its clock. */
+    focusTop: Dp? = null,
     modifier: Modifier = Modifier,
 ) {
     val panelPlaying = isPlaying && active
@@ -2094,7 +2096,7 @@ internal fun LyricsPanel(
             top = if (centered) {
                 with(LocalDensity.current) { viewportHeight.toDp() } * 0.5f
             } else {
-                40.dp - GLOW_ROOM
+                (focusTop ?: 40.dp) - GLOW_ROOM
             },
             bottom = with(LocalDensity.current) { viewportHeight.toDp() } * 0.8f,
             start = PLAYER_GUTTER - GLOW_ROOM,
@@ -2614,7 +2616,22 @@ private fun PanelVoice(
         val vazirmatn = Font(Res.font.vazirmatn_regular)
         remember(style, vazirmatn) { style.copy(fontFamily = FontFamily(vazirmatn)) }
     } else style
-    if (line.isWordSynced && !browsing) {
+    val lyricsShader by PlayerSettings.lyricsShaderEnabled.collectAsStateWithLifecycle()
+    if (lyricsShader && line.isWordSynced && rise) {
+        val tail by animateFloatAsState(
+            targetValue = if (sung) 1f else UNSUNG_ALPHA,
+            label = "lyricShaderTail",
+        )
+        AppleMusicShaderLyricLine(
+            line = line,
+            positionProvider = { clock.longValue },
+            style = lyricStyle,
+            inactiveColor = Color.White.copy(alpha = tail),
+            activeColor = Color.White,
+            modifier = modifier.padding(room),
+            sparkle = isActive,
+        )
+    } else if (line.isWordSynced && !browsing) {
         // Every word-synced line goes through the sweep, not just the playing
         // one — a line that has already been sung is fully revealed and one
         // still to come is not, which falls out of the same arithmetic.
@@ -2682,9 +2699,20 @@ private fun PanelVoice(
             label = "lyricLit",
         )
         var layout by remember(line.text) { mutableStateOf<TextLayoutResult?>(null) }
+        val lineShaderStyle = if (lyricsShader && isActive) {
+            lyricStyle.copy(
+                shadow = androidx.compose.ui.graphics.Shadow(
+                    color = Color.White.copy(alpha = 0.55f),
+                    offset = Offset.Zero,
+                    blurRadius = 26f,
+                ),
+            )
+        } else {
+            lyricStyle
+        }
         Text(
             text = line.text,
-            style = lyricStyle,
+            style = lineShaderStyle,
             color = Color.White.copy(alpha = lit),
             onTextLayout = { layout = it },
             modifier = modifier.lyricParticles(layout, translationProgress, room).padding(room),

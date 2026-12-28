@@ -131,6 +131,7 @@ fun GlasmioSheetSurface(
     applyDragScale: Boolean = true,
     interactive: Boolean = true,
     glassFraction: Float = 1f,
+    crossWindow: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) = GlasmioSheetSurface(
     modifier = modifier,
@@ -141,6 +142,7 @@ fun GlasmioSheetSurface(
     interactive = interactive,
     glassFraction = glassFraction,
     glassFractionProvider = null,
+    crossWindow = crossWindow,
     content = content,
 )
 
@@ -154,6 +156,7 @@ internal fun GlasmioSheetSurface(
     interactive: Boolean = true,
     glassFraction: Float = 1f,
     glassFractionProvider: (() -> Float)? = null,
+    crossWindow: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val materialContext = rememberGlassMaterialContext(inheritLuminance = false)
@@ -199,7 +202,7 @@ internal fun GlasmioSheetSurface(
         null
     }
     val backdropRenderer = if (appearance.usesBackdrop) {
-        rememberCrossWindowBackdrop(backdrop)
+        if (crossWindow) rememberCrossWindowBackdrop(backdrop) else backdrop
     } else {
         emptyBackdrop()
     }
@@ -318,6 +321,52 @@ private class SheetDragInteractions : MutableInteractionSource {
     override fun tryEmit(interaction: Interaction): Boolean { track(interaction); return delegate.tryEmit(interaction) }
 }
 
+/**
+ * Tracks active [GlasmioBottomSheet] presentation progress so the app root (and any
+ * underlying stacked sheet) can apply a smooth Apple-style spring depth zoom-out with
+ * curved corners, synced 1:1 with sheet presentation and interactive swipe-dismiss.
+ */
+object GlasmioSheetDepth {
+    private val sheetOrder = androidx.compose.runtime.mutableStateListOf<Int>()
+    private val sheetProgress = androidx.compose.runtime.mutableStateMapOf<Int, Float>()
+    private var nextToken = 1
+
+    val activeCount: Int get() = sheetOrder.size
+
+    val maxProgress: Float
+        get() = sheetProgress.values.maxOrNull()?.coerceIn(0f, 1f) ?: 0f
+
+    internal fun register(): Int {
+        val token = nextToken++
+        sheetOrder.add(token)
+        sheetProgress[token] = 0f
+        return token
+    }
+
+    internal fun update(token: Int, progress: Float) {
+        if (token in sheetProgress) {
+            sheetProgress[token] = progress.coerceIn(0f, 1f)
+        }
+    }
+
+    internal fun unregister(token: Int) {
+        sheetOrder.remove(token)
+        sheetProgress.remove(token)
+    }
+
+    /** Progress [0..1] of the highest sheet stacked strictly above [token]. */
+    internal fun stackedAboveProgress(token: Int): Float {
+        val idx = sheetOrder.indexOf(token)
+        if (idx < 0 || idx >= sheetOrder.lastIndex) return 0f
+        var maxAbove = 0f
+        for (i in (idx + 1) until sheetOrder.size) {
+            val p = sheetProgress[sheetOrder[i]] ?: 0f
+            if (p > maxAbove) maxAbove = p
+        }
+        return maxAbove.coerceIn(0f, 1f)
+    }
+}
+
 @Composable
 fun GlasmioBottomSheet(
     onDismissRequest: () -> Unit,
@@ -329,6 +378,8 @@ fun GlasmioBottomSheet(
     contentNavigationBarInsets: @Composable () -> WindowInsets = { WindowInsets.navigationBars },
     visible: Boolean = true,
     fitContent: Boolean = false,
+    alwaysGlass: Boolean = false,
+    enableDepth: Boolean = true,
     dismissOnClickOutside: Boolean = true,
     dismissOnBackPress: Boolean = true,
     prefersScrollingExpandsWhenScrolledToEdge: Boolean = true,
@@ -345,6 +396,21 @@ fun GlasmioBottomSheet(
     val currentVisible by rememberUpdatedState(visible)
     var presented by remember { mutableStateOf(visible) }
     var shown by remember(sheetState) { mutableStateOf(false) }
+    var depthToken by remember { mutableStateOf<Int?>(null) }
+    androidx.compose.runtime.DisposableEffect(presented, enableDepth) {
+        val token = if (presented && enableDepth) GlasmioSheetDepth.register() else null
+        depthToken = token
+        onDispose {
+            if (token != null) GlasmioSheetDepth.unregister(token)
+            if (depthToken == token) depthToken = null
+        }
+    }
+    LaunchedEffect(depthToken, sheetState) {
+        val token = depthToken ?: return@LaunchedEffect
+        snapshotFlow { sheetState.presentationProgress }.collect { p ->
+            GlasmioSheetDepth.update(token, p)
+        }
+    }
     LaunchedEffect(visible) {
         if (visible) {
             if (!presented) shown = false
@@ -507,7 +573,9 @@ fun GlasmioBottomSheet(
                     )
                 }
             }
-            val glass = remember(sheetState, contentSized) { Animatable(if (contentSized || !sheetState.skipPartiallyExpanded) 1f else 0f) }
+            val glass = remember(sheetState, contentSized, alwaysGlass) {
+                Animatable(if (alwaysGlass || contentSized || !sheetState.skipPartiallyExpanded) 1f else 0f)
+            }
             val largeBackground by remember(frame) {
                 derivedStateOf(structuralEqualityPolicy()) { frame.value.expansionProgress > 0.5f }
             }
@@ -518,9 +586,9 @@ fun GlasmioBottomSheet(
                 }
             }
             val closing = controllerTop != null && sheetState.targetValue == GlasmioSheetValue.Hidden
-            LaunchedEffect(largeBackground, closing) {
+            LaunchedEffect(largeBackground, closing, alwaysGlass) {
                 glass.animateTo(
-                    if (largeBackground && !closing) 0f else 1f,
+                    if (!alwaysGlass && largeBackground && !closing) 0f else 1f,
                     if (controllerTop != null) IosSheetPresentationMotion else IosSheetMotion.materialSpringSpec(),
                 )
             }
@@ -578,6 +646,7 @@ fun GlasmioBottomSheet(
             val contentMaterial = IosSheetMaterialContext(
                 isDark = colors.isDark,
                 vibrancy = when {
+                    alwaysGlass -> 1f
                     largeBackground && closing -> 1f - sheetState.presentationProgress
                     largeBackground -> 0f
                     else -> 1f
@@ -585,6 +654,7 @@ fun GlasmioBottomSheet(
                 groupedListStyle = LocalGlasmioSheetGroupedListStyle.current,
                 directBackplateVisible = contentBackground == null && topBarBlurProgress <= 0.001f,
             )
+            val stackedDepth = depthToken?.let { GlasmioSheetDepth.stackedAboveProgress(it) } ?: 0f
             CompositionLocalProvider(LocalIosSheetMaterialContext provides contentMaterial) {
                 GlasmioSheetSurface(
                     modifier = Modifier
@@ -597,9 +667,12 @@ fun GlasmioBottomSheet(
                         }
                         .width(with(density) { layout.naturalWidth.toDp() })
                         .graphicsLayer {
-                            alpha = if (!sheetState.hasAnchors || contentSized && measuredContentHeight == 0) 0f else 1f
-                            scaleX = frame.value.scale
+                            alpha = if (!sheetState.hasAnchors || contentSized && measuredContentHeight == 0) 0f else (1f - 0.14f * stackedDepth)
+                            val stackScale = 1f - 0.055f * stackedDepth
+                            scaleX = frame.value.scale * stackScale
                             scaleY = scaleX
+                            translationX = layout.naturalWidth * frame.value.scale * (1f - stackScale) * 0.5f
+                            translationY = -10.dp.toPx() * stackedDepth
                             transformOrigin = TransformOrigin(0f, 0f)
                         }
                         .then(modifier)

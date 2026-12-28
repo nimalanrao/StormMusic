@@ -3,8 +3,10 @@ package com.music.storm.ui.theme
 import android.app.Activity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -20,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -49,6 +52,60 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 // Apple Music's signature red. No longer the primary accent, but kept for the
 // spots (Replay's rank badge) that want that specific red regardless of theme.
 val AccentRed = Color(0xFFFA2D48)
+
+// 1:1 Melzo Spotify Redesign tokens (ported from prakha194/Melzo).
+val MelzoAccent = Color(0xFF1ED760)
+val MelzoBackground = Color(0xFF121212)
+val MelzoCardSurface = Color(0xFF242424)
+val MelzoMuted = Color(0xFFB3B3B3)
+
+val LocalMelzoTheme = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+private val MelzoColors = darkColorScheme(
+    primary = MelzoAccent,
+    onPrimary = Color.Black,
+    primaryContainer = MelzoAccent,
+    onPrimaryContainer = Color.Black,
+    secondary = Color.White,
+    onSecondary = MelzoBackground,
+    secondaryContainer = Color(0xFF2A2A2A),
+    onSecondaryContainer = Color.White,
+    background = MelzoBackground,
+    onBackground = Color.White,
+    surface = Color(0xFF181818),
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF242424),
+    onSurfaceVariant = MelzoMuted,
+    surfaceContainerLowest = MelzoBackground,
+    surfaceContainerLow = Color(0xFF181818),
+    surfaceContainer = Color(0xFF1F1F1F),
+    surfaceContainerHigh = Color(0xFF282828),
+    surfaceContainerHighest = Color(0xFF3E3E3E),
+    outline = Color(0xFF727272),
+    outlineVariant = Color(0xFF3E3E3E),
+    error = Color(0xFFF3727F),
+    surfaceTint = Color.Transparent,
+)
+
+val MelzoSans = FontFamily(
+    Font(R.font.melzo_sans, FontWeight.W400),
+    Font(R.font.melzo_sans, FontWeight.W500),
+    Font(R.font.melzo_sans, FontWeight.W600),
+    Font(R.font.melzo_sans, FontWeight.W700),
+    Font(R.font.melzo_sans, FontWeight.W800),
+)
+
+private val MelzoTypography = Typography(
+    displayLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 32.sp, letterSpacing = (-0.4).sp),
+    headlineLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 28.sp, letterSpacing = (-0.3).sp),
+    headlineMedium = TextStyle(fontWeight = FontWeight.W700, fontSize = 22.sp, letterSpacing = (-0.2).sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.W700, fontSize = 20.sp, letterSpacing = (-0.2).sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.W700, fontSize = 16.sp, letterSpacing = (-0.2).sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.W400, fontSize = 16.sp, letterSpacing = (-0.2).sp),
+    bodyMedium = TextStyle(fontWeight = FontWeight.W400, fontSize = 14.sp, letterSpacing = (-0.2).sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 12.sp, letterSpacing = (-0.1).sp),
+    labelSmall = TextStyle(fontWeight = FontWeight.W600, fontSize = 11.sp, letterSpacing = (-0.1).sp),
+).withFamily(MelzoSans)
 
 private val DarkColors = darkColorScheme(
     primary = Color.White,
@@ -214,13 +271,13 @@ private fun Typography.withFamily(family: FontFamily) = Typography(
 @Composable
 fun StormTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    isMelzoTheme: Boolean = false,
     font: AppFont = AppFont.DEFAULT,
     content: @Composable () -> Unit,
 ) {
     val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val glassDiffusion by AppSettings.glassDiffusion.collectAsStateWithLifecycle()
-    val glassAdaptiveColor by AppSettings.glassAdaptiveColor.collectAsStateWithLifecycle()
     val glassTintStrength by AppSettings.glassTintStrength.collectAsStateWithLifecycle()
     val glassChromaticAberration by AppSettings.glassChromaticAberration.collectAsStateWithLifecycle()
     val glassRefractionStrength by AppSettings.glassRefractionStrength.collectAsStateWithLifecycle()
@@ -258,7 +315,32 @@ fun StormTheme(
     }
     val textAlpha = textFadeAlpha.value.coerceIn(0f, 1f)
 
-    val rawColorScheme = if (darkTheme) DarkColors else LightColors
+    val darkProgress by animateFloatAsState(
+        targetValue = if (darkTheme) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (reduceAnimation) 0 else 280,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "stormThemeFade",
+    )
+    val melzoProgress by animateFloatAsState(
+        targetValue = if (isMelzoTheme) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (reduceAnimation) 0 else 280,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "melzoThemeFade",
+    )
+    val baseColorScheme = when {
+        darkProgress <= 0.001f -> LightColors
+        darkProgress >= 0.999f -> DarkColors
+        else -> lerpColorScheme(LightColors, DarkColors, darkProgress)
+    }
+    val rawColorScheme = when {
+        melzoProgress <= 0.001f -> baseColorScheme
+        melzoProgress >= 0.999f -> MelzoColors
+        else -> lerpColorScheme(baseColorScheme, MelzoColors, melzoProgress)
+    }
     val stormColorScheme = if (textAlpha >= 0.999f) {
         rawColorScheme
     } else {
@@ -271,7 +353,7 @@ fun StormTheme(
             onSurfaceVariant = rawColorScheme.onSurfaceVariant.copy(alpha = rawColorScheme.onSurfaceVariant.alpha * textAlpha),
         )
     }
-    val baseTypography = StormTypography
+    val baseTypography = if (isMelzoTheme) MelzoTypography else StormTypography
     val stormTypography = remember(
         baseTypography,
         displayedFontFamily,
@@ -301,8 +383,8 @@ fun StormTheme(
         )
     }
     val baseGlassColors = defaultGlassColors(
-        isDark = darkTheme,
-        accent = if (darkTheme) Color.White else Color.Black,
+        isDark = darkTheme || isMelzoTheme,
+        accent = if (isMelzoTheme) MelzoAccent else if (darkTheme) Color.White else Color.Black,
     )
     val resolvedContainerBase = if (customGlassSurfaceTint != 0) Color(customGlassSurfaceTint) else baseGlassColors.container
     val resolvedContainerAlpha = (baseGlassColors.container.alpha * glassTintStrength.coerceIn(
@@ -322,8 +404,7 @@ fun StormTheme(
         colors = glassColors,
         appearance = GlassAppearance(
             liquidGlassEnabled = liquidGlass && !reduceDynamicBlur,
-            reduceTransparency = reduceDynamicBlur,
-            adaptiveColorScheme = glassAdaptiveColor && liquidGlass && !reduceDynamicBlur,
+            reduceTransparency = reduceDynamicBlur || !liquidGlass,
             glassDiffusion = normalizeGlassDiffusion(glassDiffusion),
             chromaticAberration = normalizeGlassChromaticAberration(glassChromaticAberration),
             refractionStrength = normalizeGlassRefractionStrength(glassRefractionStrength),
@@ -345,6 +426,7 @@ fun StormTheme(
             ) {
                 CompositionLocalProvider(
                     LocalContentColor provides stormColorScheme.onBackground,
+                    LocalMelzoTheme provides isMelzoTheme,
                     content = content,
                 )
             }
@@ -374,4 +456,34 @@ fun SystemBarIcons(dark: Boolean) {
         }
     }
 }
+
+private fun lerpColorScheme(a: ColorScheme, b: ColorScheme, t: Float): ColorScheme = a.copy(
+    primary = lerp(a.primary, b.primary, t),
+    onPrimary = lerp(a.onPrimary, b.onPrimary, t),
+    primaryContainer = lerp(a.primaryContainer, b.primaryContainer, t),
+    onPrimaryContainer = lerp(a.onPrimaryContainer, b.onPrimaryContainer, t),
+    secondary = lerp(a.secondary, b.secondary, t),
+    onSecondary = lerp(a.onSecondary, b.onSecondary, t),
+    secondaryContainer = lerp(a.secondaryContainer, b.secondaryContainer, t),
+    onSecondaryContainer = lerp(a.onSecondaryContainer, b.onSecondaryContainer, t),
+    tertiary = lerp(a.tertiary, b.tertiary, t),
+    onTertiary = lerp(a.onTertiary, b.onTertiary, t),
+    background = lerp(a.background, b.background, t),
+    onBackground = lerp(a.onBackground, b.onBackground, t),
+    surface = lerp(a.surface, b.surface, t),
+    onSurface = lerp(a.onSurface, b.onSurface, t),
+    surfaceVariant = lerp(a.surfaceVariant, b.surfaceVariant, t),
+    onSurfaceVariant = lerp(a.onSurfaceVariant, b.onSurfaceVariant, t),
+    surfaceContainerLowest = lerp(a.surfaceContainerLowest, b.surfaceContainerLowest, t),
+    surfaceContainerLow = lerp(a.surfaceContainerLow, b.surfaceContainerLow, t),
+    surfaceContainer = lerp(a.surfaceContainer, b.surfaceContainer, t),
+    surfaceContainerHigh = lerp(a.surfaceContainerHigh, b.surfaceContainerHigh, t),
+    surfaceContainerHighest = lerp(a.surfaceContainerHighest, b.surfaceContainerHighest, t),
+    outline = lerp(a.outline, b.outline, t),
+    outlineVariant = lerp(a.outlineVariant, b.outlineVariant, t),
+    inverseSurface = lerp(a.inverseSurface, b.inverseSurface, t),
+    inverseOnSurface = lerp(a.inverseOnSurface, b.inverseOnSurface, t),
+    error = lerp(a.error, b.error, t),
+    onError = lerp(a.onError, b.onError, t),
+)
 

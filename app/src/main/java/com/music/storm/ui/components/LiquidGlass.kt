@@ -21,12 +21,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.DpOffset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.storm.data.settings.AppSettings
+import com.music.storm.data.settings.GlassBarMetrics
+import com.music.storm.data.settings.LiquidGlassMode
+import com.music.storm.data.settings.ZenithGlassSettings
 import com.music.storm.ui.components.backdrop.Backdrop
+import com.music.storm.ui.components.backdrop.GlassRim
+import com.music.storm.ui.components.backdrop.backdrops.emptyBackdrop
 import com.music.storm.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.storm.ui.components.backdrop.drawBackdrop
 import com.music.storm.ui.components.backdrop.effects.blur
@@ -36,6 +47,7 @@ import com.music.storm.ui.components.backdrop.highlight.Highlight
 import com.music.storm.ui.components.backdrop.highlight.HighlightElement
 import com.music.storm.ui.components.backdrop.highlight.HighlightStyle
 import com.music.storm.ui.components.backdrop.internal.ShapeProvider
+import com.music.storm.ui.components.backdrop.isRuntimeShaderSupported
 import com.music.storm.ui.components.backdrop.shadow.Shadow
 import androidx.compose.ui.unit.dp
 
@@ -43,7 +55,7 @@ import androidx.compose.ui.unit.dp
 val LocalLiquidGlassEnabled = staticCompositionLocalOf { false }
 
 /** The backdrop content (app UI) that a liquid glass surface samples from. */
-val LocalAppBackdrop = staticCompositionLocalOf<Backdrop> { error("No AppBackdrop provided") }
+val LocalAppBackdrop = staticCompositionLocalOf<Backdrop> { emptyBackdrop() }
 
 /**
  * Where a [liquidGlass] surface composed under it also records the glass it
@@ -68,7 +80,7 @@ fun preloadLiquidGlassEngine() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         // Pre-compiles TransitionRefractionShader, TransitionHighlightShader, LiquidMenuPortalShader
         // and loads libglasmio_liquid_menu_sdf.so via LiquidMenuNativeField.warmUp().
-        SharedLiquidMenuShaders.programs
+        runCatching { SharedLiquidMenuShaders.programs }
         runCatching {
             android.graphics.RuntimeShader(
                 com.music.storm.ui.components.backdrop.internal.RoundedRectRefractionShaderString,
@@ -242,12 +254,18 @@ fun Modifier.liquidGlass(
     shape: CornerBasedShape,
     /** Drawn over the glass in place of the theme's default tint, when set. */
     surfaceTint: Color? = null,
+    refract: Boolean = true,
+    edgeDepth: Float = 1f,
 ): Modifier {
     if (!isGlassSupported()) return this
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     if (reduceDynamicBlur) {
         return background(MaterialTheme.colorScheme.surface, shape)
             .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)
+    }
+    val mode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
+    if (mode == LiquidGlassMode.ZENITH) {
+        return zenithLiquidGlass(shape = shape, surfaceTint = surfaceTint, refract = refract, edgeDepth = edgeDepth)
     }
     val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
     val glassUltraSmooth by AppSettings.glassUltraSmooth.collectAsStateWithLifecycle()
@@ -314,4 +332,143 @@ fun Modifier.liquidGlass(
         exportedBackdrop = exportedBackdrop,
         backdropScale = resolutionScale,
     )
+}
+
+private val ZENITH_LIGHT_BODY = Color(0x87F8F8F8)
+private val ZENITH_DARK_BODY = Color(0x1FFFFFFF)
+private const val ZENITH_DARK_BODY_SHADE = 0.18f
+private const val ZENITH_LIGHT_SATURATION = 2.1f
+private const val ZENITH_DARK_SATURATION = 1.4f
+private const val ZENITH_LIGHT_SHADOW = 0.07f
+private const val ZENITH_BLUR_RADIUS_DP = 10f
+private const val ZENITH_SURFACE_OPACITY = 0.30f
+
+private fun Color.scaleAlpha(factor: Float): Color =
+    copy(alpha = (alpha * factor).coerceIn(0f, 1f))
+
+private fun Modifier.zenithGlassEdge(shape: CornerBasedShape, strength: Float = 1f): Modifier = drawWithContent {
+    drawContent()
+    val contactWidth = 0.5.dp.toPx()
+    if (size.width <= contactWidth || size.height <= contactWidth) return@drawWithContent
+    inset(contactWidth / 2f) {
+        drawOutline(
+            outline = shape.createOutline(size, layoutDirection, this),
+            brush = Brush.horizontalGradient(
+                0.00f to Color.Black.copy(alpha = (0.35f * strength).coerceIn(0f, 1f)),
+                0.50f to Color.Black.copy(alpha = (0.20f * strength).coerceIn(0f, 1f)),
+                1.00f to Color.Black.copy(alpha = (0.35f * strength).coerceIn(0f, 1f)),
+            ),
+            style = Stroke(width = contactWidth),
+        )
+    }
+    val ringInset = 0.8.dp.toPx()
+    if (size.width > ringInset * 2f && size.height > ringInset * 2f) {
+        inset(ringInset) {
+            drawOutline(
+                outline = shape.createOutline(size, layoutDirection, this),
+                brush = Brush.verticalGradient(
+                    0.00f to Color(0x40FFFFFF).scaleAlpha(strength),
+                    0.14f to Color(0x0DFFFFFF).scaleAlpha(strength),
+                    0.50f to Color(0x0A000000).scaleAlpha(strength),
+                    0.86f to Color(0x0DFFFFFF).scaleAlpha(strength),
+                    1.00f to Color(0x26FFFFFF).scaleAlpha(strength),
+                ),
+                style = Stroke(width = 0.6.dp.toPx()),
+            )
+        }
+    }
+}
+
+/** 1:1 Zenith Liquid Glass rendering pipeline with iOS 27 AGSL [GlassRim] shader. */
+@Composable
+private fun Modifier.zenithLiquidGlass(
+    shape: CornerBasedShape,
+    surfaceTint: Color?,
+    refract: Boolean,
+    edgeDepth: Float,
+): Modifier {
+    val frosted by ZenithGlassSettings.frostedGlass.collectAsStateWithLifecycle()
+    val clarity by ZenithGlassSettings.glassClarity.collectAsStateWithLifecycle()
+    val custom by ZenithGlassSettings.glassCustom.collectAsStateWithLifecycle()
+    val backdrop = LocalAppBackdrop.current
+    val exportedBackdrop = LocalGlassExport.current
+    val density = LocalDensity.current
+    val effectiveEdge = (if (edgeDepth > 1f) edgeDepth else GlassBarMetrics.layout.edgeDepth).coerceIn(1f, 2.5f)
+    // Cap effective offscreen resolution at 0.75f to prevent GPU memory spikes & frame drops while keeping razor-sharp glass.
+    val resolution = (clarity.resolutionScale * custom.quality).let { if (it.isFinite()) it.coerceIn(0.20f, 0.75f) else 0.35f }
+    val rawBlurPx = with(density) { ZENITH_BLUR_RADIUS_DP.dp.toPx() } * resolution * clarity.blurScale * custom.blur
+    val blurPx = if (rawBlurPx.isFinite()) rawBlurPx.coerceIn(0f, 48f) else 0f
+    val rawLensHeight = with(density) { (0.5f * LENS_MAX_DP).dp.toPx() } * resolution *
+        custom.refractionWidth * effectiveEdge
+    val lensHeightPx = if (rawLensHeight.isFinite()) rawLensHeight.coerceIn(0f, 96f) else 0f
+    val rawLensAmount = with(density) { (0.5f * LENS_MAX_DP).dp.toPx() } * resolution *
+        clarity.lensScale * custom.refraction * (1f + (effectiveEdge - 1f) * 0.5f)
+    val lensAmountPx = if (rawLensAmount.isFinite()) rawLensAmount.coerceIn(0f, 96f) else 0f
+    val rainbowStrength = custom.rainbowStrength(clarity.chromatic).let { if (it.isFinite()) it.coerceIn(0f, 2f) else 0f }
+    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val useLens = !frosted && refract && lensHeightPx > 0.5f && lensAmountPx > 0.5f &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val highlightSpec = remember(custom.rim, effectiveEdge) {
+        val rimWidth = 0.6.dp * (1f + (effectiveEdge - 1f) * 0.4f)
+        Highlight.Default.copy(
+            width = rimWidth,
+            blurRadius = rimWidth / 2f,
+            alpha = custom.rim.coerceIn(0f, 1f),
+            style = HighlightStyle.Default(angle = 90f),
+        )
+    }
+    val shadowSpec = remember(custom.shadow, isLightTheme) {
+        if (isLightTheme && !frosted && custom.shadow > 0.01f) {
+            Shadow(
+                radius = 10.dp,
+                offset = DpOffset(0.dp, 7.dp),
+                color = Color.Black.copy(alpha = (ZENITH_LIGHT_SHADOW * custom.shadow).coerceIn(0f, 1f)),
+            )
+        } else {
+            null
+        }
+    }
+    val tintFactor = (clarity.tintAlpha * custom.tint / ZENITH_SURFACE_OPACITY).let { if (it.isFinite()) it.coerceIn(0f, 3f) else 1f }
+    val baseSaturation = if (isLightTheme) ZENITH_LIGHT_SATURATION else ZENITH_DARK_SATURATION
+    val saturation = ((if (frosted) 1.15f else baseSaturation * clarity.saturation / 1.5f) * custom.saturation)
+        .let { if (it.isFinite()) it.coerceIn(0f, 3.5f) else 1.4f }
+    val packageRim = isRuntimeShaderSupported()
+    val rimSpec = remember(isLightTheme, custom.rim) { GlassRim.surface(isLightTheme).scaled(custom.rim.coerceIn(0f, 1f)) }
+    val rimBlock: (() -> GlassRim?)? = if (packageRim) remember(rimSpec) { { rimSpec } } else null
+
+    val glass = drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            if (saturation > 0.01f) colorControls(saturation = saturation)
+            val finalBlur = (if (frosted) blurPx * 1.4f else blurPx).coerceAtMost(56f)
+            if (finalBlur > 0.25f) blur(finalBlur)
+            if (useLens) {
+                lens(
+                    refractionHeight = lensHeightPx,
+                    refractionAmount = lensAmountPx,
+                    depthEffect = custom.depth,
+                    chromaticAberration = rainbowStrength > 0f,
+                    chromaticStrength = rainbowStrength,
+                )
+            }
+        },
+        highlight = { if (useLens) highlightSpec else null },
+        shadow = { shadowSpec },
+        innerShadow = null,
+        onDrawSurface = {
+            if (surfaceTint != null) {
+                drawRect(color = surfaceTint, size = size)
+            } else if (isLightTheme) {
+                drawRect(color = ZENITH_LIGHT_BODY.scaleAlpha(tintFactor), size = size)
+            } else {
+                drawRect(color = Color.Black.copy(alpha = (ZENITH_DARK_BODY_SHADE * tintFactor).coerceIn(0f, 1f)), size = size)
+                drawRect(color = ZENITH_DARK_BODY.scaleAlpha(tintFactor), size = size)
+            }
+        },
+        exportedBackdrop = exportedBackdrop,
+        backdropScale = resolution,
+        rim = rimBlock,
+    )
+    return glass.zenithGlassEdge(shape, strength = custom.rim.coerceIn(0.25f, 1f))
 }

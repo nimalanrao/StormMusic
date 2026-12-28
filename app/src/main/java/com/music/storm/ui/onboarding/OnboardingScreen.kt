@@ -125,7 +125,8 @@ fun OnboardingScreen(
     }
     var page by rememberSaveable { mutableIntStateOf(PAGE_NAME) }
     var name by rememberSaveable { mutableStateOf(initialName) }
-    var lowEndDevice by rememberSaveable { mutableStateOf(false) }
+    // 0 = High-End (Glasmio Liquid Glass), 1 = Low-End (BitChord Blur), 2 = Performance Mode (No Glass / Solid Grey)
+    var deviceTier by rememberSaveable { mutableIntStateOf(0) }
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -246,22 +247,33 @@ fun OnboardingScreen(
 
                         PAGE_DEVICE_TIER -> DevicePerformanceStep(
                             colors = colors,
-                            lowEndSelected = lowEndDevice,
-                            onSelect = { isLowEnd ->
-                                lowEndDevice = isLowEnd
-                                if (isLowEnd) {
-                                    // Low-end profile: 1:1 BitChord lightweight Haze blur effects
-                                    // without heavy Glasmio AGSL Liquid Glass refraction shaders.
-                                    AppSettings.setLiquidGlass(false)
-                                    AppSettings.setLiquidGlassMode(LiquidGlassMode.LEGACY)
-                                    AppSettings.setProgressiveBlur(false)
-                                    AppSettings.setReduceDynamicBlur(false)
-                                } else {
-                                    // High-end profile: full Glasmio Liquid Glass + progressive blur.
-                                    AppSettings.setLiquidGlass(true)
-                                    AppSettings.setLiquidGlassMode(LiquidGlassMode.ADVANCED)
-                                    AppSettings.setProgressiveBlur(true)
-                                    AppSettings.setReduceDynamicBlur(false)
+                            selectedTier = deviceTier,
+                            onSelect = { tier ->
+                                deviceTier = tier
+                                when (tier) {
+                                    0 -> {
+                                        // High-end profile: full Glasmio Liquid Glass + progressive blur.
+                                        AppSettings.setLiquidGlass(true)
+                                        AppSettings.setLiquidGlassMode(LiquidGlassMode.ADVANCED)
+                                        AppSettings.setProgressiveBlur(true)
+                                        AppSettings.setReduceDynamicBlur(false)
+                                    }
+                                    1 -> {
+                                        // Low-end profile: 1:1 BitChord lightweight Haze blur effects
+                                        // without heavy Glasmio AGSL Liquid Glass refraction shaders.
+                                        AppSettings.setLiquidGlass(false)
+                                        AppSettings.setLiquidGlassMode(LiquidGlassMode.LEGACY)
+                                        AppSettings.setProgressiveBlur(false)
+                                        AppSettings.setReduceDynamicBlur(false)
+                                    }
+                                    else -> {
+                                        // Performance Mode: disables Liquid Glass & all live blurs,
+                                        // using solid grey surfaces and simple animations.
+                                        AppSettings.setLiquidGlass(false)
+                                        AppSettings.setLiquidGlassMode(LiquidGlassMode.LEGACY)
+                                        AppSettings.setProgressiveBlur(false)
+                                        AppSettings.setReduceDynamicBlur(true)
+                                    }
                                 }
                             },
                             onContinue = ::goNext,
@@ -1170,8 +1182,8 @@ private fun StepDots(count: Int, active: Int, colors: SetupPalette) {
 @Composable
 private fun DevicePerformanceStep(
     colors: SetupPalette,
-    lowEndSelected: Boolean,
-    onSelect: (Boolean) -> Unit,
+    selectedTier: Int,
+    onSelect: (Int) -> Unit,
     onContinue: () -> Unit,
 ) {
     Column(
@@ -1202,18 +1214,27 @@ private fun DevicePerformanceStep(
             title = "High-End Phone",
             subtitle = "Full Glasmio Liquid Glass optics, refractive edges, and progressive top blur.",
             badge = "Glasmio Liquid Glass",
-            selected = !lowEndSelected,
+            selected = selectedTier == 0,
             colors = colors,
-            onClick = { onSelect(false) },
+            onClick = { onSelect(0) },
         )
         Spacer(Modifier.height(14.dp))
         DeviceTierCard(
             title = "Low-End Phone",
             subtitle = "BitChord's 1:1 lightweight frosted blur with lower GPU & battery load for smooth 60fps.",
             badge = "BitChord Blur",
-            selected = lowEndSelected,
+            selected = selectedTier == 1,
             colors = colors,
-            onClick = { onSelect(true) },
+            onClick = { onSelect(1) },
+        )
+        Spacer(Modifier.height(14.dp))
+        DeviceTierCard(
+            title = "Low End Mode",
+            subtitle = "Disables Liquid Glass and live blurs completely. Uses solid grey surfaces and simple animations.",
+            badge = "No Glass / Fastest",
+            selected = selectedTier == 2,
+            colors = colors,
+            onClick = { onSelect(2) },
         )
 
         Spacer(Modifier.weight(1f))
@@ -1223,7 +1244,7 @@ private fun DevicePerformanceStep(
             colors = colors,
             primary = true,
             onClick = {
-                onSelect(lowEndSelected)
+                onSelect(selectedTier)
                 onContinue()
             },
         )

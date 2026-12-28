@@ -214,7 +214,10 @@ fun createProgressiveBackdropBlurRenderEffect(
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            android.graphics.RenderEffect.createBlurEffect(maxRadius, maxRadius, Shader.TileMode.CLAMP).asComposeRenderEffect()
+            val safe = maxRadius.coerceAtMost(120f)
+            runCatching {
+                android.graphics.RenderEffect.createBlurEffect(safe, safe, Shader.TileMode.CLAMP).asComposeRenderEffect()
+            }.getOrNull()
         } else null
     }
     val resolvedRadius = maxRadius.coerceAtMost(150f)
@@ -222,21 +225,28 @@ fun createProgressiveBackdropBlurRenderEffect(
     val kernel = ProgressiveBlurKernel.entries.firstOrNull { maximumReach + 1f <= it.limit }
         ?: ProgressiveBlurKernel.Full
 
-    fun pass(source: String, extent: Float): android.graphics.RenderEffect {
-        val shader = android.graphics.RuntimeShader(source).apply {
-            setFloatUniform("blurRadius", resolvedRadius)
-            setFloatUniform("extent", extent)
-            setFloatUniform("startIntensity", startIntensity)
-            setFloatUniform("endIntensity", endIntensity)
-            setFloatUniform("startPoint", 0f, size.height * startYFraction)
-            setFloatUniform("endPoint", 0f, size.height * endYFraction)
+    return runCatching {
+        fun pass(source: String, extent: Float): android.graphics.RenderEffect {
+            val shader = android.graphics.RuntimeShader(source).apply {
+                setFloatUniform("blurRadius", resolvedRadius)
+                setFloatUniform("extent", extent)
+                setFloatUniform("startIntensity", startIntensity)
+                setFloatUniform("endIntensity", endIntensity)
+                setFloatUniform("startPoint", 0f, size.height * startYFraction)
+                setFloatUniform("endPoint", 0f, size.height * endYFraction)
+            }
+            return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content")
         }
-        return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content")
-    }
 
-    val horizontal = pass(kernel.horizontal, size.width)
-    val vertical = pass(kernel.vertical, size.height)
-    return android.graphics.RenderEffect.createChainEffect(vertical, horizontal).asComposeRenderEffect()
+        val horizontal = pass(kernel.horizontal, size.width)
+        val vertical = pass(kernel.vertical, size.height)
+        android.graphics.RenderEffect.createChainEffect(vertical, horizontal).asComposeRenderEffect()
+    }.getOrElse {
+        val safe = resolvedRadius.coerceAtMost(120f)
+        runCatching {
+            android.graphics.RenderEffect.createBlurEffect(safe, safe, Shader.TileMode.CLAMP).asComposeRenderEffect()
+        }.getOrNull()
+    }
 }
 
 /** Compatibility entry point. A progressive blur preserves source colors and never adds tint. */

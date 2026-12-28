@@ -116,7 +116,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
@@ -376,6 +378,7 @@ import com.music.storm.ui.player.studio.PlayerSnapshotCache
 import com.music.storm.ui.player.studio.holdAnywhere
 import com.music.storm.ui.player.studio.playHoldRamp
 import com.music.storm.ui.player.studio.rememberPlayerStudioState
+import com.music.storm.ui.player.studio.inert
 import com.music.storm.ui.player.studio.studioSheetLayer
 import com.music.storm.ui.player.poster.PosterPlayerScreen
 import com.music.storm.ui.player.rememberMiniAutoMixArtwork
@@ -562,10 +565,11 @@ class MainActivity : AppCompatActivity() {
             LaunchedEffect(highPerformance, performanceRefreshRate, composeView) {
                 applyPerformanceMode(highPerformance, performanceRefreshRate, composeView)
             }
+            val isMelzoTheme = theme == ThemeMode.MELZO
             val darkTheme = when (theme) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
+                ThemeMode.DARK, ThemeMode.MELZO -> true
             }
             val launchIntro = remember {
                 val plays = introRequested && !AppSettings.reduceAnimation.value
@@ -573,7 +577,7 @@ class MainActivity : AppCompatActivity() {
                 if (introRequested && !plays) LaunchGate.skip()
                 LaunchIntroState(plays)
             }
-            StormTheme(darkTheme = darkTheme, font = appFont) {
+            StormTheme(darkTheme = darkTheme, isMelzoTheme = isMelzoTheme, font = appFont) {
                 val windowBackground = MaterialTheme.colorScheme.background
                 val paintBackdrop: ContentDrawScope.() -> Unit = remember(windowBackground) {
                     {
@@ -593,20 +597,50 @@ class MainActivity : AppCompatActivity() {
                         LocalAppBackdrop provides appBackdrop,
                         LocalLaunchIntro provides launchIntro,
                     ) {
-                        BoxWithConstraints(Modifier.fillMaxSize()) {
-                            val showFps by AppSettings.showFpsCounter.collectAsStateWithLifecycle()
-                            StormApp(
-                                darkTheme = darkTheme,
-                                windowWidth = maxWidth,
-                                windowHeight = maxHeight,
-                                appBackdrop = appBackdrop,
-                                glasmioPageBackdrop = glasmioPageBackdrop,
-                                launchIntro = launchIntro,
-                            )
-                            if (showFps) {
-                                com.music.storm.ui.components.FpsCounterOverlay(
-                                    modifier = Modifier.align(Alignment.TopStart),
+                        val rootSheetDepth = io.github.neoruaa.glasmio.ui.GlasmioSheetDepth.maxProgress
+                        val rootReduceMotion by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+                        val smoothRootDepth by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = rootSheetDepth,
+                            animationSpec = if (rootReduceMotion) {
+                                androidx.compose.animation.core.snap()
+                            } else {
+                                androidx.compose.animation.core.spring(dampingRatio = 0.88f, stiffness = 340f)
+                            },
+                            label = "rootSheetDepth",
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(if (smoothRootDepth > 0.002f) Color.Black else Color.Transparent),
+                        ) {
+                            BoxWithConstraints(
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val d = smoothRootDepth
+                                        if (d > 0.001f) {
+                                            val s = 1f - 0.06f * d
+                                            scaleX = s
+                                            scaleY = s
+                                            shape = RoundedCornerShape(26.dp * d)
+                                            clip = true
+                                        }
+                                    },
+                            ) {
+                                val showFps by AppSettings.showFpsCounter.collectAsStateWithLifecycle()
+                                StormApp(
+                                    darkTheme = darkTheme,
+                                    windowWidth = maxWidth,
+                                    windowHeight = maxHeight,
+                                    appBackdrop = appBackdrop,
+                                    glasmioPageBackdrop = glasmioPageBackdrop,
+                                    launchIntro = launchIntro,
                                 )
+                                if (showFps) {
+                                    com.music.storm.ui.components.FpsCounterOverlay(
+                                        modifier = Modifier.align(Alignment.TopStart),
+                                    )
+                                }
                             }
                         }
                     }
@@ -689,7 +723,10 @@ private fun StormApp(
     // Unified Liquid Glass flag & engine mode: Legacy (BitChord) vs. Advanced (Convx + Glasmio).
     val glassActive = LocalLiquidGlassEnabled.current && isGlassSupported()
     val liquidGlassMode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
-    val useLegacyGlass = glassActive && liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.LEGACY
+    val useLegacyGlass = glassActive && (
+        liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.LEGACY ||
+            liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.ZENITH
+        )
     val useAdvancedGlass = glassActive && liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.ADVANCED
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
@@ -2749,7 +2786,7 @@ private fun StormApp(
 
     // The player's whole parameter list, kept apart from the sheet that
     // mounts it so the sheet's own setup reads on its own.
-    val nowPlaying: @Composable (Song, PlayerTheme?) -> Unit = { song, themeOverride ->
+    val nowPlaying: @Composable (Song, PlayerTheme?, com.music.storm.data.mochy.MochyStyleEntry?) -> Unit = { song, themeOverride, mochyOverride ->
         val effectiveSong = optimisticVersionSong?.takeIf {
             it.videoId == convertedAudioId || it.videoId == convertedVideoId || it.videoId == keepVideoId ||
             it.videoId == YtMusicRepository.cachedAudioVersion(song.videoId)?.videoId ||
@@ -2778,13 +2815,138 @@ private fun StormApp(
                     }?.displayName?.takeIf(String::isNotBlank)
             }
         val storedPlayerTheme by AppSettings.playerTheme.collectAsStateWithLifecycle()
+        val mochyModulesEnabled by AppSettings.mochyModulesEnabled.collectAsStateWithLifecycle()
+        val mochyStylesList by com.music.storm.data.mochy.MochyThemeRegistry.styles.collectAsStateWithLifecycle()
+        val activeMochyKey by com.music.storm.data.mochy.MochyThemeRegistry.activeStyleKey.collectAsStateWithLifecycle()
+        val activeMochyEntry = remember(mochyModulesEnabled, mochyOverride, themeOverride, activeMochyKey, mochyStylesList) {
+            if (!mochyModulesEnabled) null
+            else when {
+                mochyOverride != null -> mochyOverride
+                themeOverride != null -> null
+                activeMochyKey != null -> mochyStylesList.firstOrNull { it.key == activeMochyKey }
+                else -> null
+            }
+        }
         val activePlayerTheme = themeOverride ?: storedPlayerTheme
         val posterVisualizer by AppSettings.posterVisualizer.collectAsStateWithLifecycle()
         val posterVisualizerScale by AppSettings.posterVisualizerScale.collectAsStateWithLifecycle()
         val posterBackground by AppSettings.posterBackground.collectAsStateWithLifecycle()
         val posterSeekArc by AppSettings.posterSeekArc.collectAsStateWithLifecycle()
-        var posterSubScreen by remember(activePlayerTheme) { mutableStateOf<com.music.storm.data.settings.LastPlayerScreen?>(null) }
-        if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen == null) {
+        var posterSubScreen by remember(activePlayerTheme, activeMochyEntry?.key) { mutableStateOf<com.music.storm.data.settings.LastPlayerScreen?>(null) }
+        var mochyCustomiseEntry by remember { mutableStateOf<com.music.storm.data.mochy.MochyStyleEntry?>(null) }
+        if (activeMochyEntry != null) {
+            val sysVolume by com.music.storm.ui.player.PlayerPlatform.host.volume.level.collectAsStateWithLifecycle()
+            com.music.storm.ui.player.mochy.MochyPlayerScreen(
+                entry = activeMochyEntry,
+                song = displayedSong,
+                isPlaying = player.isPlaying,
+                position = player.position,
+                durationMs = player.durationMs,
+                likeStatus = likeStatusOf(displayedSong),
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = player.repeatMode,
+                hasNext = player.queueIndex in 0 until (player.queue.size - 1),
+                hasPrevious = player.queueIndex > 0,
+                volume = sysVolume,
+                lyrics = lyrics,
+                queue = player.queue,
+                currentQueueIndex = player.queueIndex,
+                accentColor = MaterialTheme.colorScheme.primary,
+                preview = mochyOverride != null,
+                onPlayPause = { togglePlayPause() },
+                onNext = { controller?.seekToNextMediaItem() },
+                onPrevious = { controller?.seekToPrevious() },
+                onSeek = { targetMs ->
+                    controller?.let { p ->
+                        val duration = p.duration
+                        if (duration > 0) {
+                            p.seekTo(targetMs.coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L)))
+                        }
+                    }
+                },
+                onVolumeChange = { com.music.storm.ui.player.PlayerPlatform.host.volume.set(it) },
+                onToggleLike = { toggleLikeOf(displayedSong) },
+                onToggleShuffle = { controller?.toggleShuffle() },
+                onCycleRepeat = {
+                    controller?.let {
+                        val next = when (it.repeatMode) {
+                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                            else -> Player.REPEAT_MODE_OFF
+                        }
+                        AppSettings.setRepeatMode(next)
+                        it.repeatMode = next
+                    }
+                },
+                onOpenMenu = {
+                    menuFromQueue = false
+                    menuFromPlayer = true
+                    songMenuOrigin = null
+                    songMenuAnchor = MenuAnchor.consume()
+                    songActions = song
+                    if (!AppSettings.reduceDynamicBlur.value && !playerLiveCanvas) playerBackdrop.capture()
+                },
+                onOpenCustomise = { mochyCustomiseEntry = activeMochyEntry },
+                onDismiss = { dismissPlayer() },
+                onPlayQueueIndex = { idx ->
+                    controller?.let { p ->
+                        if (idx in 0 until p.mediaItemCount) {
+                            p.seekToDefaultPosition(idx)
+                            p.play()
+                        }
+                    }
+                },
+                isDownloaded = displayedSong.videoId in savedDownloads,
+                onDownload = {
+                    if (displayedSong.videoId in savedDownloads) {
+                        scope.launch { Downloads.delete(context, displayedSong.videoId) }
+                    } else {
+                        Downloads.enqueue(context, displayedSong, null)
+                    }
+                },
+                onShare = {
+                    val shareUrl = "https://music.youtube.com/watch?v=${displayedSong.videoId}"
+                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, displayedSong.title)
+                        putExtra(android.content.Intent.EXTRA_TEXT, "${displayedSong.title} - ${displayedSong.artist}\n$shareUrl")
+                    }
+                    context.startActivity(android.content.Intent.createChooser(shareIntent, null))
+                },
+                onOpenArtist = {
+                    val artistId = displayedSong.artistId
+                    if (artistId != null) {
+                        dismissPlayer()
+                        viewModel.openDetail(artistId, displayedSong.artist, context.getString(R.string.artist), null, BrowseType.ARTIST)
+                    }
+                },
+                onOpenAlbum = {
+                    val albumId = displayedSong.albumId
+                    if (albumId != null) {
+                        dismissPlayer()
+                        viewModel.openDetail(albumId, displayedSong.albumName ?: displayedSong.title, displayedSong.artist, displayedSong.thumbnailUrl, BrowseType.ALBUM)
+                    }
+                },
+                onOpenEqualizer = {
+                    dismissPlayer()
+                    navigator.pushAll(AppRoute.Settings, AppRoute.Equalizer)
+                },
+                onOpenSleepTimer = {
+                    menuFromQueue = false
+                    menuFromPlayer = true
+                    songMenuOrigin = null
+                    songMenuAnchor = MenuAnchor.consume()
+                    songActions = song
+                },
+            )
+            mochyCustomiseEntry?.let { entryToEdit ->
+                com.music.storm.ui.player.mochy.MochyThemeCustomiseSheet(
+                    entry = entryToEdit,
+                    onRemoved = { mochyCustomiseEntry = null },
+                    onDismiss = { mochyCustomiseEntry = null },
+                )
+            }
+        } else if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen == null) {
             PosterPlayerScreen(
                 song = displayedSong,
                 isPlaying = player.isPlaying,
@@ -2846,6 +3008,67 @@ private fun StormApp(
                 onOpenAudioPipeline = { showPosterAudioPipeline = true },
                 onDismissAudioPipeline = { showPosterAudioPipeline = false },
             )
+        } else if (activePlayerTheme == PlayerTheme.MELZO && posterSubScreen == null) {
+            com.music.storm.ui.player.melzo.MelzoPlayerScreen(
+                song = displayedSong,
+                sourceLabel = playedBy ?: displayedSong.artist.ifBlank { "Now Playing" },
+                isPlaying = player.isPlaying,
+                position = player.position,
+                durationMs = player.durationMs,
+                repeatMode = player.repeatMode,
+                shuffleEnabled = shuffleEnabled,
+                isLiked = likeStatusOf(displayedSong) == LikeStatus.LIKE,
+                lyrics = lyrics.orEmpty(),
+                onPlayPause = { togglePlayPause() },
+                onNext = { controller?.seekToNextMediaItem() },
+                onPrevious = { controller?.seekToPrevious() },
+                onSeekMs = { targetMs ->
+                    controller?.let { p ->
+                        val duration = p.duration
+                        if (duration > 0) {
+                            p.seekTo(targetMs.coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L)))
+                        }
+                    }
+                },
+                onToggleShuffle = { controller?.toggleShuffle() },
+                onCycleRepeat = {
+                    controller?.let {
+                        val next = when (it.repeatMode) {
+                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                            else -> Player.REPEAT_MODE_OFF
+                        }
+                        AppSettings.setRepeatMode(next)
+                        it.repeatMode = next
+                    }
+                },
+                onToggleLike = { toggleLikeOf(displayedSong) },
+                onOpenSongMenu = {
+                    menuFromQueue = false
+                    menuFromPlayer = true
+                    songMenuOrigin = null
+                    songMenuAnchor = MenuAnchor.consume()
+                    songActions = song
+                    if (!AppSettings.reduceDynamicBlur.value && !playerLiveCanvas) playerBackdrop.capture()
+                },
+                onOpenFullLyrics = {
+                    AppSettings.setLastPlayerScreen(com.music.storm.data.settings.LastPlayerScreen.LYRICS)
+                    posterSubScreen = com.music.storm.data.settings.LastPlayerScreen.LYRICS
+                },
+                onOpenQueue = {
+                    AppSettings.setLastPlayerScreen(com.music.storm.data.settings.LastPlayerScreen.QUEUE)
+                    posterSubScreen = com.music.storm.data.settings.LastPlayerScreen.QUEUE
+                },
+                onOpenDevices = { showPosterCast = true },
+                onShare = {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "${displayedSong.title} - ${displayedSong.artist}\nhttps://music.youtube.com/watch?v=${displayedSong.videoId}")
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "Share"))
+                },
+                onDismiss = { dismissPlayer() },
+            )
         } else {
         LaunchedEffect(showNowPlaying) {
             if (!showNowPlaying) {
@@ -2854,7 +3077,7 @@ private fun StormApp(
                 showPosterAudioPipeline = false
             }
         }
-        if (activePlayerTheme == PlayerTheme.POSTER && posterSubScreen != null) {
+        if ((activePlayerTheme == PlayerTheme.POSTER || activePlayerTheme == PlayerTheme.MELZO) && posterSubScreen != null) {
             com.music.storm.ui.player.PlayerBackHandler(enabled = showNowPlaying) { posterSubScreen = null }
         }
         NowPlayingScreen(
@@ -3876,7 +4099,40 @@ private fun StormApp(
                         } else when ((destination as? AppDestination.Tab)?.index ?: selectedTab) {
                             TAB_HOME -> {
                                 ReportLaunchHomeComposed()
-                                HomeScreen(
+                                if (com.music.storm.ui.theme.LocalMelzoTheme.current) {
+                                    com.music.storm.ui.screens.MelzoHomeScreen(
+                                        state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
+                                        listState = homeListState,
+                                        chips = homeChips,
+                                        selectedChip = selectedHomeChip,
+                                        onChipSelect = if (hideHomeChips) null else { chip -> viewModel.selectHomeChip(chip) },
+                                        listenerName = account?.name,
+                                        avatarUrl = account?.thumbnailUrl,
+                                        onOpenSettings = { navigator.push(AppRoute.Settings) },
+                                        onItemClick = { item, shelfTitle ->
+                                            val song = shelfSong(item)
+                                            val browseId = item.browseId
+                                            when {
+                                                song != null -> playRadio(
+                                                    song,
+                                                    QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                                )
+                                                browseId != null -> viewModel.openDetail(
+                                                    browseId = browseId,
+                                                    title = item.title,
+                                                    subtitle = item.subtitle,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                )
+                                            }
+                                        },
+                                        onItemLongPress = onShelfLongPress,
+                                        onRetry = { selectedHomeChip?.let(viewModel::selectHomeChip) ?: viewModel.loadHome() },
+                                        refreshing = MainViewModel.Feed.HOME in refreshing,
+                                        onRefresh = { viewModel.refresh(MainViewModel.Feed.HOME) },
+                                        pullState = homePull,
+                                        contentPadding = listPadding,
+                                    )
+                                } else HomeScreen(
                                 state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
                                 listState = homeListState,
                                 currentSong = player.song,
@@ -3974,7 +4230,18 @@ private fun StormApp(
                                     onRetry = { viewModel.openMoodGenre(category) },
                                     contentPadding = listPadding,
                                 )
-                            } ?: ExploreScreen(
+                            } ?: if (com.music.storm.ui.theme.LocalMelzoTheme.current) {
+                                com.music.storm.ui.screens.MelzoExploreScreen(
+                                    state = exploreState,
+                                    listState = exploreListState,
+                                    onCategoryClick = viewModel::openMoodGenre,
+                                    onRetry = viewModel::loadExplore,
+                                    refreshing = MainViewModel.Feed.EXPLORE in refreshing,
+                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.EXPLORE) },
+                                    pullState = explorePull,
+                                    contentPadding = listPadding,
+                                )
+                            } else ExploreScreen(
                                 state = exploreState,
                                 listState = exploreListState,
                                 onCategoryClick = viewModel::openMoodGenre,
@@ -4214,7 +4481,29 @@ private fun StormApp(
                                 pullState = mixesPull,
                                 contentPadding = listPadding,
                             )
-                            else -> LibraryScreen(
+                            else -> if (com.music.storm.ui.theme.LocalMelzoTheme.current) {
+                                val melzoLibraryShelvesState = when (val ls = libraryState) {
+                                    is UiState.Loading -> UiState.Loading
+                                    is UiState.Error -> ls
+                                    is UiState.Success -> UiState.Success(ls.data.shelves)
+                                }
+                                com.music.storm.ui.screens.MelzoLibraryScreen(
+                                    state = melzoLibraryShelvesState,
+                                    deviceItems = libraryDeviceItems(downloadedReleases) + localPlaylistItems,
+                                    listState = libraryListState,
+                                    listenerName = account?.name,
+                                    avatarUrl = account?.thumbnailUrl,
+                                    onShelfItemClick = onLibraryItemClick,
+                                    onShelfItemLongPress = onBrowseLongPress,
+                                    onNewPlaylist = { creatingPlaylist = true },
+                                    onOpenSettings = { navigator.push(AppRoute.Settings) },
+                                    onRetry = viewModel::loadLibrary,
+                                    refreshing = MainViewModel.Feed.LIBRARY in refreshing,
+                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.LIBRARY) },
+                                    pullState = libraryPull,
+                                    contentPadding = listPadding,
+                                )
+                            } else LibraryScreen(
                                 signedIn = signedIn,
                                 state = libraryState,
                                 listState = libraryListState,
@@ -4339,6 +4628,10 @@ private fun StormApp(
                             (header * fadeRamp)).coerceIn(0f, 1f)
                     }
                 }
+                val hideMelzoRootTopBar = com.music.storm.ui.theme.LocalMelzoTheme.current &&
+                    route == null && detail == null && selectedMoodGenre == null &&
+                    (selectedTab == TAB_HOME || selectedTab == TAB_LIBRARY)
+                if (!hideMelzoRootTopBar) {
                 if (reduceDynamicBlur || !glassActive || !progressiveBlur) {
                     BottomFadeScrim(
                         pageColor = chromePageColor,
@@ -4738,6 +5031,7 @@ private fun StormApp(
                         }
                     },
                 )
+                }
 
                 // Drawn before the bars so their own glass reads on top of it.
                 BottomFadeScrim(
@@ -4805,7 +5099,39 @@ private fun StormApp(
                         scaleY = s
                     }
                 }
-                if (useLegacyGlass) Column(
+                val melzoThemeActive = com.music.storm.ui.theme.LocalMelzoTheme.current
+                if (melzoThemeActive) Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .launchRise(order = 3)
+                        .fillMaxWidth()
+                        .then(navMorphSinkModifier)
+                        .onSizeChanged { floatingBarsHeight.intValue = it.height },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    QueueActionNoticeHost(queueNotice)
+                    com.music.storm.ui.components.MelzoBottomChrome(
+                        tabs = tabs,
+                        selectedIndex = selectedTab,
+                        onTabSelected = onTabSelected,
+                        onActiveTabTap = onActiveTabTap,
+                        song = player.song,
+                        isPlaying = player.isPlaying,
+                        isLoading = playPauseBusy,
+                        position = player.position,
+                        durationMs = player.durationMs,
+                        animationsActive = !showNowPlaying,
+                        onPlayPause = { togglePlayPause() },
+                        onNext = { controller?.seekToNextMediaItem() },
+                        onPrevious = { controller?.seekToPrevious() },
+                        onExpand = openPlayer,
+                        controlsLocked = controlsLocked,
+                        onBlockedControl = showHostOnlyNotice,
+                        dock = activeDock,
+                        pull = convxMiniPull.takeIf { !reducePlayerMotion },
+                        autoMixArtwork = miniArtwork,
+                    )
+                } else if (useLegacyGlass) Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .launchRise(order = 3)
@@ -5357,7 +5683,31 @@ private fun StormApp(
             }
             val playerMenuHaze = remember { HazeState() }
             val studio = rememberPlayerStudioState()
-            val studioStyles = remember { listOf(PlayerTheme.DEFAULT, PlayerTheme.POSTER) }
+            val glasmioStudioBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop()
+            val mochyModulesEnabledForStudio by AppSettings.mochyModulesEnabled.collectAsStateWithLifecycle()
+            val mochyStyles by com.music.storm.data.mochy.MochyThemeRegistry.styles.collectAsStateWithLifecycle()
+            val activeMochyKeyForStudio by com.music.storm.data.mochy.MochyThemeRegistry.activeStyleKey.collectAsStateWithLifecycle()
+            val studioStyles = remember(mochyModulesEnabledForStudio, mochyStyles) {
+                val builtIns = listOf(
+                    com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.DEFAULT),
+                    com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.POSTER),
+                    com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.MELZO),
+                )
+                if (mochyModulesEnabledForStudio) {
+                    builtIns + mochyStyles.map { com.music.storm.ui.player.studio.PlayerStyleOption.Mochy(it) }
+                } else {
+                    builtIns
+                }
+            }
+            var showAddMochyThemeSheet by remember { mutableStateOf(false) }
+            var customiseMochyFromStudio by remember { mutableStateOf<com.music.storm.data.mochy.MochyStyleEntry?>(null) }
+            val beatParticlesEnabled by AppSettings.playerBeatParticlesEnabled.collectAsStateWithLifecycle()
+            val beatParticlesSensitivity by AppSettings.playerBeatParticlesSensitivity.collectAsStateWithLifecycle()
+            val beatParticlesIntensity by AppSettings.playerBeatParticlesIntensity.collectAsStateWithLifecycle()
+            val beatParticlesAmount by AppSettings.playerBeatParticlesAmount.collectAsStateWithLifecycle()
+            val beatParticlesSize by AppSettings.playerBeatParticlesSize.collectAsStateWithLifecycle()
+            val beatParticlesSpeed by AppSettings.playerBeatParticlesSpeed.collectAsStateWithLifecycle()
+            val beatParticlesGlow by AppSettings.playerBeatParticlesGlowEnabled.collectAsStateWithLifecycle()
             val flagshipBoundsRegistry = remember { com.music.storm.ui.player.PlayerElementBoundsRegistry() }
             val activePlayerThemeForSnap by AppSettings.playerTheme.collectAsStateWithLifecycle()
             val snapshotLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
@@ -5404,95 +5754,218 @@ private fun StormApp(
                             enabled = { playerRaised && songActions == null && !studio.engaged },
                             onHold = {
                                 context.playHoldRamp()
-                                val liveIdx = studioStyles.indexOf(AppSettings.playerTheme.value).coerceAtLeast(0)
+                                val liveIdx = if (activeMochyKeyForStudio != null) {
+                                    studioStyles.indexOfFirst {
+                                        (it as? com.music.storm.ui.player.studio.PlayerStyleOption.Mochy)?.entry?.key == activeMochyKeyForStudio
+                                    }.coerceAtLeast(0)
+                                } else {
+                                    studioStyles.indexOfFirst {
+                                        (it as? com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn)?.theme == AppSettings.playerTheme.value
+                                    }.coerceAtLeast(0)
+                                }
                                 studio.open(liveIdx)
                             },
                         ),
                 ) {
+                    // Full-screen backdrop container captured BEFORE shrinking the live player card,
+                    // so the bottom Glasmio editor sheet always samples real full-bleed blurred artwork
+                    // and live player colors right behind the sheet instead of solid black.
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .studioSheetLayer(studio)
                             .then(
-                                if (capturePlayerSnapshot) {
-                                    Modifier.drawWithContent {
-                                        snapshotLayer.record {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                        drawLayer(snapshotLayer)
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .then(
-                                if (reduceDynamicBlur) {
+                                if (reduceDynamicBlur || studio.selector.value <= 0.001f) {
                                     Modifier
                                 } else {
                                     Modifier
-                                        .glasmioLayerBackdrop(glasmioPlayerBackdrop, reuseContent = false)
-                                        .trackBackdropPosition(glasmioPlayerBackdrop)
+                                        .glasmioLayerBackdrop(glasmioStudioBackdrop, reuseContent = false)
+                                        .trackBackdropPosition(glasmioStudioBackdrop)
                                 },
-                            )
-                            .then(
-                                when {
-                                    reduceDynamicBlur -> Modifier
-                                    playerLiveCanvas -> Modifier
-                                    else -> Modifier.snapshotBackdropSource(playerBackdrop)
-                                },
-                            )
-                            .then(
-                                if (reduceDynamicBlur) Modifier else Modifier.hazeSource(playerMenuHaze),
                             ),
                     ) {
-                        val liveOwnsFlagshipBounds = studio.engaged &&
-                            studio.livePage == studioStyles.indexOf(PlayerTheme.DEFAULT) &&
-                            activePlayerThemeForSnap == PlayerTheme.DEFAULT
-                        CompositionLocalProvider(
-                            LocalPlayerDock provides activeDock,
-                            LocalPlayerGlasmioBackdrop provides glasmioPlayerBackdrop,
-                            com.music.storm.ui.player.LocalPlayerElementBounds provides
-                                if (liveOwnsFlagshipBounds) flagshipBoundsRegistry else null,
+                        if (studio.selector.value > 0.001f) {
+                            coil3.compose.AsyncImage(
+                                model = playerSong.thumbnailUrl,
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = 0.55f * studio.selector.value.coerceIn(0f, 1f) }
+                                    .blur(52.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded),
+                            )
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.48f * studio.selector.value.coerceIn(0f, 1f))),
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .studioSheetLayer(studio)
+                                .then(if (studio.engaged || studio.selector.value > 0.001f) Modifier.inert() else Modifier)
+                                .then(
+                                    if (capturePlayerSnapshot) {
+                                        Modifier.drawWithContent {
+                                            snapshotLayer.record {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                            drawLayer(snapshotLayer)
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(
+                                    if (reduceDynamicBlur) {
+                                        Modifier
+                                    } else {
+                                        Modifier
+                                            .glasmioLayerBackdrop(glasmioPlayerBackdrop, reuseContent = false)
+                                            .trackBackdropPosition(glasmioPlayerBackdrop)
+                                    },
+                                )
+                                .then(
+                                    when {
+                                        reduceDynamicBlur -> Modifier
+                                        playerLiveCanvas -> Modifier
+                                        else -> Modifier.snapshotBackdropSource(playerBackdrop)
+                                    },
+                                )
+                                .then(
+                                    if (reduceDynamicBlur) Modifier else Modifier.hazeSource(playerMenuHaze),
+                                ),
                         ) {
-                            nowPlaying(playerSong, null)
+                            val liveOwnsFlagshipBounds = studio.engaged &&
+                                activeMochyKeyForStudio == null &&
+                                studio.livePage == studioStyles.indexOfFirst {
+                                    (it as? com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn)?.theme == PlayerTheme.DEFAULT
+                                } &&
+                                activePlayerThemeForSnap == PlayerTheme.DEFAULT
+                            CompositionLocalProvider(
+                                LocalPlayerDock provides activeDock,
+                                LocalPlayerGlasmioBackdrop provides glasmioPlayerBackdrop,
+                                com.music.storm.ui.player.LocalPlayerElementBounds provides
+                                    if (liveOwnsFlagshipBounds) flagshipBoundsRegistry else null,
+                            ) {
+                                nowPlaying(playerSong, null, null)
+                            }
+                            // Beat-reactive particles rendered on top of EVERY element in the player
+                            if (beatParticlesEnabled && playerRaised) {
+                                com.music.storm.ui.player.PlayerBeatParticlesOverlay(
+                                    isPlaying = player.isPlaying,
+                                    position = player.position,
+                                    durationMs = player.durationMs,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    sensitivity = beatParticlesSensitivity,
+                                    intensity = beatParticlesIntensity,
+                                    amount = beatParticlesAmount,
+                                    sizeScale = beatParticlesSize,
+                                    speedScale = beatParticlesSpeed,
+                                    glowEnabled = beatParticlesGlow,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(1000f),
+                                )
+                            }
                         }
                     }
                     CompositionLocalProvider(
-                        LocalPlayerGlasmioBackdrop provides glasmioPlayerBackdrop,
+                        LocalPlayerGlasmioBackdrop provides glasmioStudioBackdrop,
                         com.music.storm.ui.player.LocalPlayerElementBounds provides flagshipBoundsRegistry,
                     ) {
                         PlayerSelectorOverlay(
                             studio = studio,
                             styles = studioStyles,
                             onSet = { index, velocity ->
-                                val picked = studioStyles[index]
-                                val changed = picked != AppSettings.playerTheme.value
-                                if (changed) AppSettings.setPlayerTheme(picked)
+                                val picked = studioStyles.getOrNull(index) ?: return@PlayerSelectorOverlay
+                                val changed = when (picked) {
+                                    is com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn -> {
+                                        val wasMochy = com.music.storm.data.mochy.MochyThemeRegistry.activeStyleKey.value != null
+                                        val themeChanged = picked.theme != AppSettings.playerTheme.value
+                                        com.music.storm.data.mochy.MochyThemeRegistry.select(null)
+                                        if (themeChanged) AppSettings.setPlayerTheme(picked.theme)
+                                        wasMochy || themeChanged
+                                    }
+                                    is com.music.storm.ui.player.studio.PlayerStyleOption.Mochy -> {
+                                        val prevKey = com.music.storm.data.mochy.MochyThemeRegistry.activeStyleKey.value
+                                        com.music.storm.data.mochy.MochyThemeRegistry.select(picked.entry.key)
+                                        prevKey != picked.entry.key
+                                    }
+                                }
                                 studio.settleOn(index, restyled = changed, velocity = velocity)
                             },
                             onEdit = { index ->
-                                val picked = studioStyles[index]
-                                AppSettings.setPlayerTheme(picked)
-                                studio.reset()
-                                dismissPlayer()
-                                navigator.pushAll(
-                                    AppRoute.Settings,
-                                    AppRoute.SettingsSection(com.music.storm.ui.screens.SettingsCategory.APPEARANCE),
-                                )
+                                val picked = studioStyles.getOrNull(index) ?: return@PlayerSelectorOverlay
+                                when (picked) {
+                                    is com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn -> {
+                                        com.music.storm.data.mochy.MochyThemeRegistry.select(null)
+                                        AppSettings.setPlayerTheme(picked.theme)
+                                        studio.reset()
+                                        dismissPlayer()
+                                        navigator.pushAll(
+                                            AppRoute.Settings,
+                                            AppRoute.SettingsSection(com.music.storm.ui.screens.SettingsCategory.APPEARANCE),
+                                        )
+                                    }
+                                    is com.music.storm.ui.player.studio.PlayerStyleOption.Mochy -> {
+                                        customiseMochyFromStudio = picked.entry
+                                    }
+                                }
                             },
+                            showMochyAddButton = mochyModulesEnabledForStudio,
+                            onAddMochyTheme = { if (mochyModulesEnabledForStudio) showAddMochyThemeSheet = true },
+                            onCustomiseMochy = { entry -> if (mochyModulesEnabledForStudio) customiseMochyFromStudio = entry },
                             previewContent = { style ->
                                 // Render every style card live with the currently playing song at 60fps.
                                 val previewOwnsFlagshipBounds = studio.engaged &&
-                                    style == PlayerTheme.DEFAULT &&
-                                    studio.livePage != studioStyles.indexOf(PlayerTheme.DEFAULT)
+                                    (style as? com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn)?.theme == PlayerTheme.DEFAULT &&
+                                    studio.livePage != studioStyles.indexOfFirst {
+                                        (it as? com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn)?.theme == PlayerTheme.DEFAULT
+                                    }
                                 CompositionLocalProvider(
                                     LocalPlayerDock provides activeDock,
                                     com.music.storm.ui.player.LocalPlayerElementBounds provides
                                         if (previewOwnsFlagshipBounds) flagshipBoundsRegistry else null,
                                 ) {
-                                    nowPlaying(playerSong, style)
+                                    when (style) {
+                                        is com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn ->
+                                            nowPlaying(playerSong, style.theme, null)
+                                        is com.music.storm.ui.player.studio.PlayerStyleOption.Mochy ->
+                                            nowPlaying(playerSong, null, style.entry)
+                                    }
                                 }
                             },
+                        )
+                    }
+                    if (showAddMochyThemeSheet && mochyModulesEnabledForStudio) {
+                        com.music.storm.ui.player.mochy.AddMochyThemeSheet(
+                            onImported = { imported ->
+                                val updated = listOf(
+                                    com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.DEFAULT),
+                                    com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.POSTER),
+                                    com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.MELZO),
+                                ) + com.music.storm.data.mochy.MochyThemeRegistry.styles.value.map {
+                                    com.music.storm.ui.player.studio.PlayerStyleOption.Mochy(it)
+                                }
+                                val targetIdx = updated.indexOfFirst {
+                                    (it as? com.music.storm.ui.player.studio.PlayerStyleOption.Mochy)?.entry?.key == imported.key
+                                }
+                                if (targetIdx >= 0) {
+                                    studio.page.animateTo(targetIdx.toFloat())
+                                }
+                            },
+                            onDismiss = { showAddMochyThemeSheet = false },
+                        )
+                    }
+                    if (mochyModulesEnabledForStudio) customiseMochyFromStudio?.let { entryToCustomise ->
+                        com.music.storm.ui.player.mochy.MochyThemeCustomiseSheet(
+                            entry = entryToCustomise,
+                            onRemoved = {
+                                customiseMochyFromStudio = null
+                                studio.page.animateTo(0f)
+                            },
+                            onDismiss = { customiseMochyFromStudio = null },
                         )
                     }
                 }

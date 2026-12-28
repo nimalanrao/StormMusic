@@ -182,6 +182,29 @@ fun LyricsSourcesDialog(
                 onToggle = { AppSettings.setPrioritizeSyllableSync(!prioritizeSyllableSync) },
             )
 
+            if (LyricsSource.SPICY_LYRICS in selected) {
+                val spicyKey by AppSettings.spicyLyricsApiKey.collectAsStateWithLifecycle()
+                AlertRule()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = "Spicy Lyrics API Key",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.W600),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    PillTextField(
+                        value = spicyKey,
+                        onValueChange = AppSettings::setSpicyLyricsApiKey,
+                        placeholder = "sl_sk_... (optional)",
+                        isPassword = true,
+                    )
+                }
+            }
+
             AlertRule()
             AlertAction(
                 label = stringResource(R.string.reset_to_default),

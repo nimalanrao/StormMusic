@@ -256,9 +256,9 @@ fun GlasmioStormNavBar(
                 miniFold.animateTo(
                     target,
                     if (isInline) {
-                        spring(dampingRatio = 0.62f, stiffness = 330f)
+                        spring(dampingRatio = 0.84f, stiffness = 360f)
                     } else {
-                        spring(dampingRatio = 0.72f, stiffness = 360f)
+                        spring(dampingRatio = 0.86f, stiffness = 340f)
                     },
                 )
             }
@@ -357,25 +357,17 @@ fun GlasmioStormNavBar(
         val spacing = ComponentSpacing.roundToPx()
 
         val navP = navFold.value.coerceIn(0f, 1f)
-        val miniP = miniFold.value
-        val clampedMiniP = miniP.coerceIn(0f, 1f)
-        val overshoot = miniP - clampedMiniP // >0 when shrinking past 1f, <0 when expanding past 0f
+        val miniP = miniFold.value.coerceIn(0f, 1f)
         val hasPlayer = measurables.size > 1
 
-        // Exact Convx FoldGeometry math aligned to Glasmio's compactInset:
-        // At p = 0: full width, sitting 8dp above the 64dp tab bar.
-        // At p = 1: centered between left circle [compactInset .. compactInset + inlineCircle]
-        // and right circle [width - compactInset - inlineCircle .. width - compactInset] with 8dp gap on both sides.
-        // Allow genuine spring overshoot on mini-player width & height so shrinking feels physical and elastic!
+        // Keep exact alignment with Glasmio's compactInset so the collapsed mini-player never
+        // overlaps, clips, or drifts out of sync with the Home and Search circles.
         val sideReservation = (compactInset + inlineCircle + spacing).roundToInt()
         val inlinePlayerWidth = (width - 2 * sideReservation).coerceAtLeast(1)
-        val minBounceWidth = (inlinePlayerWidth - 14.dp.roundToPx()).coerceAtLeast(1)
         val playerWidth = lerp(width.toFloat(), inlinePlayerWidth.toFloat(), miniP)
             .roundToInt()
-            .coerceIn(minBounceWidth, width)
-        // Subtle volume-preserving height breath as the pill compresses & rebounds.
-        val heightElasticPx = (overshoot * 14f * density).coerceIn(-2.5.dp.toPx(), 3.dp.toPx())
-        val playerHeight = (lerp(expandedMiniH.toFloat(), inlineCircle.toFloat(), clampedMiniP) + heightElasticPx)
+            .coerceIn(inlinePlayerWidth, width)
+        val playerHeight = lerp(expandedMiniH.toFloat(), inlineCircle.toFloat(), miniP)
             .roundToInt()
             .coerceAtLeast(1)
 
@@ -385,8 +377,7 @@ fun GlasmioStormNavBar(
             0
         }
         val playerX = ((width - playerWidth) / 2f).roundToInt()
-        val settleDipPx = (overshoot * 34f * density).coerceIn(-4.dp.toPx(), 6.dp.toPx())
-        val playerY = (lerp(0f, compactInset, clampedMiniP) + settleDipPx).roundToInt().coerceAtLeast(0)
+        val playerY = lerp(0f, compactInset, miniP).roundToInt().coerceAtLeast(0)
 
         val navPlaceable = measurables[0].measure(Constraints.fixed(width, navBarHeight))
         val playerPlaceable = if (hasPlayer) {
@@ -426,20 +417,18 @@ private fun GlasmioDockedMiniPlayer(
     val haptics = rememberHaptics()
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val colors = LocalGlassColors.current
     val appearance = LocalGlassAppearance.current
-    val materialContext = rememberGlassMaterialContext(sampleBackdrop = appearance.adaptiveColorScheme)
+    val materialContext = rememberGlassMaterialContext(sampleBackdrop = false)
+    val colors = materialContext.colors
 
     val pillShape = remember { Capsule() }
     val artCorner = 8.dp
     val artCornerPx = with(density) { artCorner.toPx() }
     val artworkShape = remember { ContinuousRoundedRectangle(artCorner) }
     val miniInnerShadows = io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows(
-        enabled = appearance.usesRefraction && !reduceDynamicBlur,
+        enabled = appearance.usesBackdrop && !reduceDynamicBlur,
         renderScale = 0.5f,
     )
-    val miniGlassTint = appearance.resolvedCustomSurfaceTint(baseAlpha = 0.24f)
-    val miniBlurRadius = (16.dp * appearance.resolvedBlurStrength).coerceIn(4.dp, 28.dp)
 
     // Fold-driven extras fraction (1f when expanded -> cleanly 0f when inline on every screen width).
     val extrasFraction = {
@@ -485,23 +474,17 @@ private fun GlasmioDockedMiniPlayer(
             )
             .then(
                 if (appearance.usesBackdrop && !reduceDynamicBlur) {
+                    // Use the exact same navigationGlassBackground defaults as GlasmioNavigationBar
+                    // so blur, diffusion, tint, refraction, and chromatic aberration stay 100% synced.
                     Modifier.navigationGlassBackground(
                         backdrop = backdrop,
                         shape = { pillShape },
                         containerColor = colors.container,
-                        navigationMaterial = true,
+                        navigationMaterial = appearance.usesBackdrop,
                         innerShadows = miniInnerShadows,
                         isDark = materialContext.isDark,
-                        containerAlphaMultiplier = 1.05f,
                         materialContext = materialContext,
                         appearance = appearance,
-                        blurRadius = miniBlurRadius,
-                        highlightAlphaMultiplier = 0.85f,
-                        shadowAlpha = 0.72f,
-                        refractionHeight = 14.dp,
-                        refractionAmount = 22.dp,
-                        material = NavigationGlassMaterial.RegularMedium,
-                        materialTint = miniGlassTint,
                     )
                 } else {
                     Modifier

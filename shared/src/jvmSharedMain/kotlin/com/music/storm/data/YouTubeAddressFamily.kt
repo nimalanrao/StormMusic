@@ -90,7 +90,7 @@ object YouTubeAddressFamily {
      * fetch over the wrong family can still succeed, one with no address
      * cannot.
      */
-    val dns = Dns { host -> addressesFor(host, Dns.SYSTEM.lookup(host)) }
+    val dns = Dns { host -> addressesFor(host, StormDnsResolver.lookup(host)) }
 
     internal fun addressesFor(host: String, all: List<InetAddress>): List<InetAddress> {
         if (!isYouTubeHost(host) || !ipv4Only()) return all

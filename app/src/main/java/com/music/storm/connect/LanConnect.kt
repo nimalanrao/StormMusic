@@ -302,6 +302,8 @@ object LanConnect {
         LyricsSource.BETTER_LYRICS to "better-lyrics",
         LyricsSource.BETTER_LYRICS_PORTATO to "better-lyrics-portato",
         LyricsSource.LYRICS_PLUS to "lyrics-plus",
+        LyricsSource.LASTWAVE to "lastwave",
+        LyricsSource.SPICY_LYRICS to "spicy-lyrics",
         LyricsSource.UNISON to "unison",
         LyricsSource.YOUTUBE_TRANSCRIPT to "youtube-captions",
         LyricsSource.YOUTUBE_MUSIC to "youtube-music",
@@ -380,7 +382,8 @@ object LanConnect {
         if (server != null) return
         _enabled.value = true
         scope.launch {
-            val started = listOf(ConnectProtocol.DEFAULT_PORT, 0).firstNotNullOfOrNull { candidate ->
+            val candidates = listOf(ConnectProtocol.DEFAULT_PORT).filter(::portFree) + 0
+            val started = candidates.firstNotNullOfOrNull { candidate ->
                 runCatching {
                     embeddedServer(CIO, port = candidate, host = "0.0.0.0") {
                         install(WebSockets) {
@@ -409,6 +412,11 @@ object LanConnect {
             withContext(Dispatchers.Main) { registerNsd() }
         }
     }
+
+    /** Whether [port] can be listened on right now. */
+    private fun portFree(port: Int): Boolean = runCatching {
+        java.net.ServerSocket().use { it.bind(java.net.InetSocketAddress(port)) }
+    }.isSuccess
 
     private fun stop() {
         _enabled.value = false

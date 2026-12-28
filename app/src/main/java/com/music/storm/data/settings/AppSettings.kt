@@ -89,6 +89,9 @@ enum class LiquidGlassMode {
 
     /** Full customizable Convx + Glasmio single-layer pooled Liquid Glass engine. */
     ADVANCED,
+
+    /** Zenith's iOS 27 Liquid Glass engine with AGSL rim shader, clarity presets, and full nav/indicator tuning. */
+    ZENITH,
 }
 
 /** 1:1 Convx Liquid Glass rendering style. */
@@ -169,7 +172,7 @@ enum class DownloadQuality(
 }
 
 enum class ThemeMode(val label: String) {
-    SYSTEM("System"), LIGHT("Light"), DARK("Dark")
+    SYSTEM("System"), LIGHT("Light"), DARK("Dark"), MELZO("Melzo")
 }
 
 /**
@@ -657,8 +660,14 @@ object AppSettings {
     /** Clear-to-Tinted Liquid Glass optical diffusion (0f = Clear, 0.5f = Default, 1f = Tinted). */
     val glassDiffusion = MutableStateFlow(DefaultGlassDiffusion)
 
-    /** Dynamically shifts glass surfaces between light and dark polarity from sampled backdrop luminance. */
-    val glassAdaptiveColor = MutableStateFlow(false)
+    /** Lock screen player settings (ported 1:1 from BitChord v1.12). */
+    val lockScreenPlayer = MutableStateFlow(false)
+    val lockScreenWhenPaused = MutableStateFlow(false)
+    val lockScreenLargeClock = MutableStateFlow(true)
+    val lockScreenAnimatedArtwork = MutableStateFlow(true)
+    val lockScreenTallArtwork = MutableStateFlow(true)
+    val lockScreenQuickActions = MutableStateFlow(true)
+    val lockScreenKeepAwake = MutableStateFlow(false)
 
     /** Multiplier applied to Liquid Glass container tint opacity (0.3f..1.6f, default 1.0f). */
     val glassTintStrength = MutableStateFlow(DEFAULT_GLASS_TINT_STRENGTH)
@@ -884,8 +893,29 @@ object AppSettings {
     /** Karaoke engine mode: 0 = Storm (4-stem SCNet), 1 = ONNX (BS-RoFormer voice-only). */
     val karaokeEngineMode = MutableStateFlow(0)
 
-    /** Fake Lossless ("Lossless LARP"): displays realistic, persistent 24-bit studio hi-res metadata per song. */
+    /** Fake Lossless ("Lossless Larp"): displays realistic, persistent 24-bit studio hi-res metadata per song. */
     val fakeLosslessEnabled = MutableStateFlow(false)
+
+    /** Fun: Enable Mochy-Music player theme modules compatibility & importer. */
+    val mochyModulesEnabled = MutableStateFlow(false)
+
+    /** Fun: Apple Music style per-glyph glow & motion shader in Lyrics. */
+    val lyricsShaderEnabled = MutableStateFlow(false)
+
+    /** Fun: Ultra-detailed AGSL fluid gradient shader background behind Lyrics. */
+    val lyricsShaderBackgroundEnabled = MutableStateFlow(false)
+
+    /** Fun: Rockly Flow (Beta) Apple Music-style swirling fluid backdrop in Now Playing. */
+    val rocklyFlowEnabled = MutableStateFlow(false)
+
+    /** Fun: Beat-reactive particles rendered on top of all player elements. */
+    val playerBeatParticlesEnabled = MutableStateFlow(false)
+    val playerBeatParticlesSensitivity = MutableStateFlow(1.0f)
+    val playerBeatParticlesIntensity = MutableStateFlow(1.0f)
+    val playerBeatParticlesAmount = MutableStateFlow(1.0f)
+    val playerBeatParticlesSize = MutableStateFlow(1.0f)
+    val playerBeatParticlesSpeed = MutableStateFlow(1.0f)
+    val playerBeatParticlesGlowEnabled = MutableStateFlow(true)
 
     /** Player Styles Edit mode customizations (persisted and applied to Now Playing). */
     val playerPlayButtonScale = MutableStateFlow(1.0f)
@@ -925,6 +955,12 @@ object AppSettings {
     val proxyPort = MutableStateFlow(0)
     val proxyUsername = MutableStateFlow("")
     val proxyPassword = MutableStateFlow("")
+
+    /** Encrypted DNS-over-HTTPS resolver handed to [com.music.storm.data.StormDnsResolver]. */
+    val dnsProvider = MutableStateFlow(com.music.storm.data.DnsProvider.SYSTEM)
+
+    /** Optional Spicy Lyrics Bearer secret key handed to [com.music.storm.data.lyrics.SpicyLyrics]. */
+    val spicyLyricsApiKey = MutableStateFlow("")
 
     /** Resonance scrobbling settings. */
     val resonanceEnabled = MutableStateFlow(false)
@@ -1440,7 +1476,14 @@ object AppSettings {
         glassDiffusion.value = normalizeGlassDiffusion(
             prefs.getFloat(KEY_GLASS_DIFFUSION, DefaultGlassDiffusion),
         )
-        glassAdaptiveColor.value = prefs.getBoolean(KEY_GLASS_ADAPTIVE_COLOR, false)
+        ZenithGlassSettings.init(prefs)
+        lockScreenPlayer.value = prefs.getBoolean(KEY_LOCK_SCREEN_PLAYER, false)
+        lockScreenWhenPaused.value = prefs.getBoolean(KEY_LOCK_SCREEN_WHEN_PAUSED, false)
+        lockScreenLargeClock.value = prefs.getBoolean(KEY_LOCK_SCREEN_LARGE_CLOCK, true)
+        lockScreenAnimatedArtwork.value = prefs.getBoolean(KEY_LOCK_SCREEN_ANIMATED_ARTWORK, true)
+        lockScreenTallArtwork.value = prefs.getBoolean(KEY_LOCK_SCREEN_TALL_ARTWORK, true)
+        lockScreenQuickActions.value = prefs.getBoolean(KEY_LOCK_SCREEN_QUICK_ACTIONS, true)
+        lockScreenKeepAwake.value = prefs.getBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE, false)
         glassTintStrength.value = prefs.getFloat(KEY_GLASS_TINT_STRENGTH, DEFAULT_GLASS_TINT_STRENGTH)
             .coerceIn(MIN_GLASS_TINT_STRENGTH, MAX_GLASS_TINT_STRENGTH)
         glassChromaticAberration.value = normalizeGlassChromaticAberration(
@@ -1551,6 +1594,17 @@ object AppSettings {
         karaokeEngineMode.value = prefs.getInt(KEY_KARAOKE_ENGINE_MODE, 0).coerceIn(0, 1)
         fakeLosslessEnabled.value = prefs.getBoolean(KEY_FAKE_LOSSLESS_ENABLED, false)
         com.music.storm.data.NerdStats.setFakeLossless(fakeLosslessEnabled.value)
+        mochyModulesEnabled.value = prefs.getBoolean(KEY_MOCHY_MODULES_ENABLED, false)
+        lyricsShaderEnabled.value = prefs.getBoolean(KEY_LYRICS_SHADER_ENABLED, false)
+        lyricsShaderBackgroundEnabled.value = prefs.getBoolean(KEY_LYRICS_SHADER_BACKGROUND_ENABLED, false)
+        rocklyFlowEnabled.value = prefs.getBoolean(KEY_ROCKLY_FLOW_ENABLED, false)
+        playerBeatParticlesEnabled.value = prefs.getBoolean(KEY_PLAYER_BEAT_PARTICLES_ENABLED, false)
+        playerBeatParticlesSensitivity.value = prefs.getFloat(KEY_PLAYER_BEAT_PARTICLES_SENSITIVITY, 1.0f).coerceIn(0.3f, 2.5f)
+        playerBeatParticlesIntensity.value = prefs.getFloat(KEY_PLAYER_BEAT_PARTICLES_INTENSITY, 1.0f).coerceIn(0.2f, 2.5f)
+        playerBeatParticlesAmount.value = prefs.getFloat(KEY_PLAYER_BEAT_PARTICLES_AMOUNT, 1.0f).coerceIn(0.25f, 2.0f)
+        playerBeatParticlesSize.value = prefs.getFloat(KEY_PLAYER_BEAT_PARTICLES_SIZE, 1.0f).coerceIn(0.5f, 2.0f)
+        playerBeatParticlesSpeed.value = prefs.getFloat(KEY_PLAYER_BEAT_PARTICLES_SPEED, 1.0f).coerceIn(0.3f, 2.5f)
+        playerBeatParticlesGlowEnabled.value = prefs.getBoolean(KEY_PLAYER_BEAT_PARTICLES_GLOW, true)
         playerPlayButtonScale.value = prefs.getFloat(KEY_PLAYER_PLAY_BUTTON_SCALE, 1.0f).coerceIn(0.7f, 1.4f)
         playerSkipButtonScale.value = prefs.getFloat(KEY_PLAYER_SKIP_BUTTON_SCALE, 1.0f).coerceIn(0.7f, 1.4f)
         playerSeekBarThicknessDp.value = prefs.getFloat(KEY_PLAYER_SEEK_BAR_THICKNESS_DP, 7.0f).coerceIn(3.5f, 14.0f)
@@ -1577,6 +1631,10 @@ object AppSettings {
         proxyUsername.value = prefs.getString(KEY_PROXY_USERNAME, "").orEmpty()
         proxyPassword.value = secret(KEY_PROXY_PASSWORD)
         ProxyRouter.setGlobal(proxyConfig)
+        dnsProvider.value = com.music.storm.data.DnsProvider.fromId(prefs.getString(KEY_DNS_PROVIDER, null))
+        com.music.storm.data.StormDnsResolver.setProvider(dnsProvider.value, evictConnections = false)
+        spicyLyricsApiKey.value = secret(KEY_SPICY_LYRICS_API_KEY)
+        com.music.storm.data.lyrics.SpicyLyrics.apiKey = spicyLyricsApiKey.value
         resonanceEnabled.value = prefs.getBoolean(KEY_RESONANCE_ENABLED, false)
         resonanceServer.value = prefs.getString(KEY_RESONANCE_SERVER, "").orEmpty()
         resonanceUsername.value = prefs.getString(KEY_RESONANCE_USERNAME, "").orEmpty()
@@ -2130,9 +2188,39 @@ object AppSettings {
         prefs.edit().putFloat(KEY_GLASS_DIFFUSION, normalized).apply()
     }
 
-    fun setGlassAdaptiveColor(value: Boolean) {
-        glassAdaptiveColor.value = value
-        prefs.edit().putBoolean(KEY_GLASS_ADAPTIVE_COLOR, value).apply()
+    fun setLockScreenPlayer(value: Boolean) {
+        lockScreenPlayer.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_PLAYER, value).apply()
+    }
+
+    fun setLockScreenWhenPaused(value: Boolean) {
+        lockScreenWhenPaused.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_WHEN_PAUSED, value).apply()
+    }
+
+    fun setLockScreenLargeClock(value: Boolean) {
+        lockScreenLargeClock.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_LARGE_CLOCK, value).apply()
+    }
+
+    fun setLockScreenAnimatedArtwork(value: Boolean) {
+        lockScreenAnimatedArtwork.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_ANIMATED_ARTWORK, value).apply()
+    }
+
+    fun setLockScreenTallArtwork(value: Boolean) {
+        lockScreenTallArtwork.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_TALL_ARTWORK, value).apply()
+    }
+
+    fun setLockScreenQuickActions(value: Boolean) {
+        lockScreenQuickActions.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_QUICK_ACTIONS, value).apply()
+    }
+
+    fun setLockScreenKeepAwake(value: Boolean) {
+        lockScreenKeepAwake.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE, value).apply()
     }
 
     fun setGlassTintStrength(value: Float) {
@@ -2169,7 +2257,6 @@ object AppSettings {
     fun resetAdvancedLiquidGlass() {
         setLiquidGlass(true)
         setGlassDiffusion(DefaultGlassDiffusion)
-        setGlassAdaptiveColor(false)
         setGlassTintStrength(DEFAULT_GLASS_TINT_STRENGTH)
         setGlassChromaticAberration(DefaultGlassChromaticAberration)
         setGlassRefractionStrength(DefaultGlassRefractionStrength)
@@ -2604,6 +2691,7 @@ object AppSettings {
     }
 
     fun setPlayerTheme(value: PlayerTheme) {
+        com.music.storm.data.mochy.MochyThemeRegistry.select(null)
         playerTheme.value = value
         prefs.edit().putString(KEY_PLAYER_THEME, value.name).apply()
     }
@@ -2686,6 +2774,69 @@ object AppSettings {
         fakeLosslessEnabled.value = value
         com.music.storm.data.NerdStats.setFakeLossless(value)
         prefs.edit().putBoolean(KEY_FAKE_LOSSLESS_ENABLED, value).apply()
+    }
+
+    fun setMochyModulesEnabled(value: Boolean) {
+        mochyModulesEnabled.value = value
+        prefs.edit().putBoolean(KEY_MOCHY_MODULES_ENABLED, value).apply()
+        if (!value) {
+            com.music.storm.data.mochy.MochyThemeRegistry.select(null)
+        }
+    }
+
+    fun setLyricsShaderEnabled(value: Boolean) {
+        lyricsShaderEnabled.value = value
+        prefs.edit().putBoolean(KEY_LYRICS_SHADER_ENABLED, value).apply()
+    }
+
+    fun setLyricsShaderBackgroundEnabled(value: Boolean) {
+        lyricsShaderBackgroundEnabled.value = value
+        prefs.edit().putBoolean(KEY_LYRICS_SHADER_BACKGROUND_ENABLED, value).apply()
+    }
+
+    fun setRocklyFlowEnabled(value: Boolean) {
+        rocklyFlowEnabled.value = value
+        prefs.edit().putBoolean(KEY_ROCKLY_FLOW_ENABLED, value).apply()
+    }
+
+    fun setPlayerBeatParticlesEnabled(value: Boolean) {
+        playerBeatParticlesEnabled.value = value
+        prefs.edit().putBoolean(KEY_PLAYER_BEAT_PARTICLES_ENABLED, value).apply()
+    }
+
+    fun setPlayerBeatParticlesSensitivity(value: Float) {
+        val clamped = value.coerceIn(0.3f, 2.5f)
+        playerBeatParticlesSensitivity.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_BEAT_PARTICLES_SENSITIVITY, clamped).apply()
+    }
+
+    fun setPlayerBeatParticlesIntensity(value: Float) {
+        val clamped = value.coerceIn(0.2f, 2.5f)
+        playerBeatParticlesIntensity.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_BEAT_PARTICLES_INTENSITY, clamped).apply()
+    }
+
+    fun setPlayerBeatParticlesAmount(value: Float) {
+        val clamped = value.coerceIn(0.25f, 2.0f)
+        playerBeatParticlesAmount.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_BEAT_PARTICLES_AMOUNT, clamped).apply()
+    }
+
+    fun setPlayerBeatParticlesSize(value: Float) {
+        val clamped = value.coerceIn(0.5f, 2.0f)
+        playerBeatParticlesSize.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_BEAT_PARTICLES_SIZE, clamped).apply()
+    }
+
+    fun setPlayerBeatParticlesSpeed(value: Float) {
+        val clamped = value.coerceIn(0.3f, 2.5f)
+        playerBeatParticlesSpeed.value = clamped
+        prefs.edit().putFloat(KEY_PLAYER_BEAT_PARTICLES_SPEED, clamped).apply()
+    }
+
+    fun setPlayerBeatParticlesGlowEnabled(value: Boolean) {
+        playerBeatParticlesGlowEnabled.value = value
+        prefs.edit().putBoolean(KEY_PLAYER_BEAT_PARTICLES_GLOW, value).apply()
     }
 
     fun setPlayerPlayButtonScale(value: Float) {
@@ -2863,6 +3014,19 @@ object AppSettings {
     }
 
     fun clearProxy() = setProxyConfig(ProxyConfig())
+
+    fun setDnsProvider(provider: com.music.storm.data.DnsProvider) {
+        dnsProvider.value = provider
+        prefs.edit().putString(KEY_DNS_PROVIDER, provider.id).apply()
+        com.music.storm.data.StormDnsResolver.setProvider(provider, evictConnections = true)
+    }
+
+    fun setSpicyLyricsApiKey(key: String) {
+        val trimmed = key.trim()
+        spicyLyricsApiKey.value = trimmed
+        putSecret(KEY_SPICY_LYRICS_API_KEY, trimmed)
+        com.music.storm.data.lyrics.SpicyLyrics.apiKey = trimmed
+    }
 
     fun setResonanceEnabled(value: Boolean) {
         resonanceEnabled.value = value
@@ -3633,7 +3797,13 @@ object AppSettings {
     private const val KEY_GLASS_ULTRA_SMOOTH = "glass_ultra_smooth"
     private const val KEY_PROGRESSIVE_BLUR = "progressive_blur"
     private const val KEY_GLASS_DIFFUSION = "glass_diffusion"
-    private const val KEY_GLASS_ADAPTIVE_COLOR = "glass_adaptive_color"
+    private const val KEY_LOCK_SCREEN_PLAYER = "lock_screen_player"
+    private const val KEY_LOCK_SCREEN_WHEN_PAUSED = "lock_screen_when_paused"
+    private const val KEY_LOCK_SCREEN_LARGE_CLOCK = "lock_screen_large_clock"
+    private const val KEY_LOCK_SCREEN_ANIMATED_ARTWORK = "lock_screen_animated_artwork"
+    private const val KEY_LOCK_SCREEN_TALL_ARTWORK = "lock_screen_tall_artwork"
+    private const val KEY_LOCK_SCREEN_QUICK_ACTIONS = "lock_screen_quick_actions"
+    private const val KEY_LOCK_SCREEN_KEEP_AWAKE = "lock_screen_keep_awake"
     private const val KEY_GLASS_TINT_STRENGTH = "glass_tint_strength"
     private const val KEY_GLASS_CHROMATIC_ABERRATION = "glass_chromatic_aberration"
     private const val KEY_GLASS_REFRACTION_STRENGTH = "glass_refraction_strength"
@@ -3769,6 +3939,17 @@ object AppSettings {
     private const val KEY_KARAOKE_LOW_MEMORY = "karaoke_low_memory"
     private const val KEY_KARAOKE_ENGINE_MODE = "karaoke_engine_mode"
     private const val KEY_FAKE_LOSSLESS_ENABLED = "fake_lossless_enabled"
+    private const val KEY_MOCHY_MODULES_ENABLED = "mochy_modules_enabled"
+    private const val KEY_LYRICS_SHADER_ENABLED = "lyrics_shader_enabled"
+    private const val KEY_LYRICS_SHADER_BACKGROUND_ENABLED = "lyrics_shader_background_enabled"
+    private const val KEY_ROCKLY_FLOW_ENABLED = "rockly_flow_enabled"
+    private const val KEY_PLAYER_BEAT_PARTICLES_ENABLED = "player_beat_particles_enabled"
+    private const val KEY_PLAYER_BEAT_PARTICLES_SENSITIVITY = "player_beat_particles_sensitivity"
+    private const val KEY_PLAYER_BEAT_PARTICLES_INTENSITY = "player_beat_particles_intensity"
+    private const val KEY_PLAYER_BEAT_PARTICLES_AMOUNT = "player_beat_particles_amount"
+    private const val KEY_PLAYER_BEAT_PARTICLES_SIZE = "player_beat_particles_size"
+    private const val KEY_PLAYER_BEAT_PARTICLES_SPEED = "player_beat_particles_speed"
+    private const val KEY_PLAYER_BEAT_PARTICLES_GLOW = "player_beat_particles_glow"
     private const val KEY_PLAYER_PLAY_BUTTON_SCALE = "player_play_button_scale"
     private const val KEY_PLAYER_SKIP_BUTTON_SCALE = "player_skip_button_scale"
     private const val KEY_PLAYER_SEEK_BAR_THICKNESS_DP = "player_seek_bar_thickness_dp"
@@ -3788,6 +3969,8 @@ object AppSettings {
     private const val KEY_PROXY_PORT = "proxy_port"
     private const val KEY_PROXY_USERNAME = "proxy_username"
     private const val KEY_PROXY_PASSWORD = "proxy_password"
+    private const val KEY_DNS_PROVIDER = "dns_provider"
+    private const val KEY_SPICY_LYRICS_API_KEY = "spicy_lyrics_api_key"
     private const val KEY_RESONANCE_ENABLED = "resonance_enabled"
     private const val KEY_RESONANCE_SERVER = "resonance_server"
     private const val KEY_RESONANCE_USERNAME = "resonance_username"

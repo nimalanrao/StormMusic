@@ -718,23 +718,7 @@ fun <T> GlasmioNavigationBar(
             },
         )
         val sharesContactSurface = contactMember?.sharesSurface == true
-        val morphLuminanceModifier = remember(
-            backdrop, materialContext.luminanceState, morphing, sharesContactSurface,
-            appearance.adaptiveColorScheme, navigationVisualBounds, navigationSurfaceSize,
-        ) {
-            val luminance = materialContext.luminanceState
-            if (appearance.adaptiveColorScheme && morphing && !sharesContactSurface && luminance != null) {
-                Modifier.sampleBackdropLuminance(
-                    backdrop = backdrop, luminanceState = luminance,
-                    sampleBounds = {
-                        val size = navigationSurfaceSize.value
-                        if (size.isEmpty()) Rect.Zero else navigationVisualBounds(size)
-                    },
-                )
-            } else {
-                Modifier
-            }
-        }
+        val morphLuminanceModifier = Modifier
         val indicatorPanelScale = panelPressScale
         val selectedTabPanelScale: () -> Float = remember(panelPressScale) {
             { panelPressScale.value }
@@ -749,6 +733,8 @@ fun <T> GlasmioNavigationBar(
             darkFraction = materialContext.darkFraction,
             pressProgress = { pressProgressState.value },
             layerBlock = pressLayerBlock,
+            tintMultiplier = 1.25f * appearance.resolvedTintStrength,
+            materialTint = appearance.resolvedCustomSurfaceTint(baseAlpha = 0.28f),
         )
         val navigationGlassModifier = if (sharesContactSurface) Modifier.graphicsLayer(pressLayerBlock)
         else if (morphing) morphingNavigationGlass else remember(

@@ -266,6 +266,8 @@ object LyricsRepository {
             LyricsSource.BETTER_LYRICS -> BetterLyrics.lyrics(title, artist, durationMs, album)
             LyricsSource.BETTER_LYRICS_PORTATO -> BetterLyrics.portato(title, artist, durationMs, album)
             LyricsSource.LYRICS_PLUS -> LyricsPlus.lyrics(title, artist, durationMs, album, isrc)
+            LyricsSource.LASTWAVE -> LastWaveLyrics.lyrics(videoId, title, artist, durationMs, album, isrc)
+            LyricsSource.SPICY_LYRICS -> SpicyLyrics.lyrics(title, artist, durationMs, isrc)
             LyricsSource.BINI_LYRICS ->
                 (hit?.let { BiniLyrics.lyricsFor(it, get) }
                     ?: BiniLyrics.lyrics(title, artist, durationMs, album, isrc, get))

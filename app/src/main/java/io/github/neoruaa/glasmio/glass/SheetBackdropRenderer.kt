@@ -5,6 +5,7 @@ import io.github.neoruaa.glasmio.icons.*
 
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
@@ -47,9 +48,16 @@ class SheetBackdropRenderer(
 
     init {
         layer.clip = true
-        layer.renderEffect = RenderEffect.createBlurEffect(
-            blurRadius * renderScale, blurRadius * renderScale, Shader.TileMode.CLAMP,
-        ).asComposeRenderEffect()
+        val scaledRadius = blurRadius * renderScale
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scaledRadius.isFinite() && scaledRadius > 0.01f) {
+            layer.renderEffect = runCatching {
+                RenderEffect.createBlurEffect(
+                    scaledRadius.coerceAtMost(120f),
+                    scaledRadius.coerceAtMost(120f),
+                    Shader.TileMode.CLAMP,
+                ).asComposeRenderEffect()
+            }.getOrNull()
+        }
     }
 
     override fun DrawScope.drawBackdrop(
@@ -59,8 +67,11 @@ class SheetBackdropRenderer(
     ) {
         val coordinates = coordinates?.takeIf { it.isAttached } ?: return
         val logicalSize = size
+        if (!logicalSize.width.isFinite() || !logicalSize.height.isFinite() ||
+            logicalSize.width <= 0f || logicalSize.height <= 0f || layer.isReleased
+        ) return
         // Include the blur kernel outside the sheet to avoid clamped edges while it slides.
-        val padding = ceil(blurRadius * 3f)
+        val padding = ceil(blurRadius.coerceAtLeast(0f) * 3f)
         val bufferSize = IntSize(
             ceil((logicalSize.width + padding * 2f) * renderScale).toInt().coerceAtLeast(1),
             ceil((logicalSize.height + padding * 2f) * renderScale).toInt().coerceAtLeast(1),
@@ -68,22 +79,25 @@ class SheetBackdropRenderer(
         // Keep evaluating screen offsets and direct backdrop state. The shared player
         // sources retain their own rasterized child layers, so this records only a small
         // composition of those layers without freezing source attachment or window movement.
-        layer.record(bufferSize) {
-            withTransform({
-                scale(renderScale, renderScale, Offset.Zero)
-                translate(padding, padding)
-            }) {
-                val previousSize = drawContext.size
-                drawContext.size = logicalSize
-                try {
-                    with(backdrop) {
-                        drawBackdrop(this@SheetBackdropRenderer.density, coordinates, layerBlock)
+        val recorded = runCatching {
+            layer.record(bufferSize) {
+                withTransform({
+                    scale(renderScale, renderScale, Offset.Zero)
+                    translate(padding, padding)
+                }) {
+                    val previousSize = drawContext.size
+                    drawContext.size = logicalSize
+                    try {
+                        with(backdrop) {
+                            drawBackdrop(this@SheetBackdropRenderer.density, coordinates, layerBlock)
+                        }
+                    } finally {
+                        drawContext.size = previousSize
                     }
-                } finally {
-                    drawContext.size = previousSize
                 }
             }
-        }
+        }.isSuccess
+        if (!recorded) return
         withTransform({
             translate(-padding, -padding)
             scale(1f / renderScale, 1f / renderScale, Offset.Zero)

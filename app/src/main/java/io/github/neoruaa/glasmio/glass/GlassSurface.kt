@@ -975,10 +975,9 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                 if (appearance.reduceTransparency) {
                     drawRect(containerColor.copy(alpha = 1f))
                 } else if (completeNativeMaterial) {
-                    // Apply custom surface tint / extra opacity wash directly over native HWUI material.
-                    effectiveMaterialTint?.let { tint ->
-                        drawRect(tint, alpha = resolvedMaterialAlpha)
-                    } ?: run {
+                    // NavigationMaterialRecipe already composites effectiveMaterialTint inside the
+                    // shader; only apply an extra neutral wash when tintStrength is boosted without a custom tint.
+                    if (effectiveMaterialTint == null) {
                         val delta = effectiveTintStrength - 1f
                         if (delta > 0.02f) {
                             val washBase = if (isDark) Color(0xFF1C1C1E) else Color.White
@@ -1236,12 +1235,12 @@ fun GlassSurface(
             darkFraction = materialDarkFraction,
             pressProgress = { pressProgressState.value },
             layerBlock = dragScaleLayerBlock,
-            tintMultiplier = navigationSurfaceAlphaMultiplier,
+            tintMultiplier = effectiveSourceAlphaMultiplier,
             captureWidth = morphCaptureWidth,
             verticalTravel = morphVerticalTravel,
             morphProgress = { morphProgress.value },
             material = material,
-            materialTint = navigationSurfaceColor,
+            materialTint = effectiveSourceTint,
             refractionHeight = refractionHeight,
             refractionAmount = refractionAmount,
             frostRadius = frostRadius,

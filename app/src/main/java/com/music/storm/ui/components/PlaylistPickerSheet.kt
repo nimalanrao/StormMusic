@@ -44,10 +44,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioBottomSheet
+import io.github.neoruaa.glasmio.ui.rememberGlasmioSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -132,7 +132,7 @@ fun PlaylistPickerSheet(
     val listState = rememberLazyListState()
     LaunchedEffect(query) { listState.scrollToItem(0) }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberGlasmioSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     // Once only: the sheet is still up, and tappable, while it slides away, and
     // a second tap on the tick would file the track a second time.
@@ -145,18 +145,15 @@ fun PlaylistPickerSheet(
         }
     }
 
-    ModalBottomSheet(
+    GlasmioBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        // It reaches the top of the screen, where corners would only cut two
-        // notches out of the status bar's background.
-        shape = RectangleShape,
-        containerColor = MaterialTheme.colorScheme.background,
-        dragHandle = null,
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        // Back is this sheet's to carry out, below: left to M3 it closes the whole
-        // sheet from either panel, and takes the ticks with it.
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+        skipPartiallyExpanded = true,
+        backdrop = LocalBlurBackdrop.current,
+        visible = !closing,
+        fitContent = startCreating && creating,
+        dismissOnBackPress = false,
+        title = stringResource(R.string.new_playlist),
     ) {
         BackHandler {
             if (creating && !startCreating) creating = false else closeAfter {}
@@ -164,8 +161,8 @@ fun PlaylistPickerSheet(
 
         Column(
             Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
+                .fillMaxWidth()
+                .then(if (startCreating && creating) Modifier.padding(bottom = 24.dp) else Modifier.fillMaxSize()),
         ) {
             if (creating) {
                 NewPlaylistForm(

@@ -30,10 +30,11 @@ private val client by lazy {
 }
 
 /** Body of a successful GET, or null for any failure at all. */
-internal fun lyricsGet(url: String): String? = runCatching {
+internal fun lyricsGet(url: String, headers: Map<String, String> = emptyMap()): String? = runCatching {
     val request = Request.Builder().url(url)
         .header("User-Agent", LYRICS_AGENT)
         .header("Accept", "application/json")
+        .apply { headers.forEach { (k, v) -> header(k, v) } }
         .build()
     client.newCall(request).execute().use { response ->
         if (response.isSuccessful) response.body?.string() else null

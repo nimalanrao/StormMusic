@@ -153,11 +153,15 @@ class GlassMorphRenderer(
     // first use. Shared menu programs already exist and keep their original release binding.
     private val sharedPrograms = programs
     private val shaderDelegate = lazy(LazyThreadSafetyMode.NONE) {
-        if (isRuntimeShaderSupported() && appearance.usesRefraction) programs?.refraction ?: RuntimeShader(TransitionRefractionShader) else null
+        if (isRuntimeShaderSupported() && appearance.usesRefraction) {
+            runCatching { programs?.refraction ?: RuntimeShader(TransitionRefractionShader) }.getOrNull()
+        } else null
     }
     private val shader by shaderDelegate
     private val highlightDelegate = lazy(LazyThreadSafetyMode.NONE) {
-        if (isRuntimeShaderSupported()) programs?.highlight ?: RuntimeShader(TransitionHighlightShader) else null
+        if (isRuntimeShaderSupported()) {
+            runCatching { programs?.highlight ?: RuntimeShader(TransitionHighlightShader) }.getOrNull()
+        } else null
     }
     private val highlight by highlightDelegate
     private val highlightPaint by lazy(LazyThreadSafetyMode.NONE) { Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = highlight } }
@@ -194,8 +198,11 @@ class GlassMorphRenderer(
     // The effect is a snapshot of the shader's default uniforms; create both together, before
     // any later uniform write, exactly as the eager construction did.
     private val shadowLift by lazy(LazyThreadSafetyMode.NONE) {
-        if (isRuntimeShaderSupported() && appearance.usesBackdrop) RuntimeShader(NavigationShadowLiftShader).let { it to RenderEffect.createRuntimeShaderEffect(it, "content") }
-        else null
+        if (isRuntimeShaderSupported() && appearance.usesBackdrop) {
+            runCatching {
+                RuntimeShader(NavigationShadowLiftShader).let { it to RenderEffect.createRuntimeShaderEffect(it, "content") }
+            }.getOrNull()
+        } else null
     }
     private val reusableOutlinePath = Path()
     private var materialWidth = 0
@@ -204,10 +211,12 @@ class GlassMorphRenderer(
     private var recordedAnchorBackdrop: Backdrop? = null
     private var recordedBackdropProgress = 1f
     private val backdropBlendPaint by lazy(LazyThreadSafetyMode.NONE) { ComposePaint() }
-    private val sourceColorEffect = if (appearance.usesBackdrop) {
-        RenderEffect.createColorFilterEffect(
-            ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.5f) }),
-        )
+    private val sourceColorEffect = if (appearance.usesBackdrop && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching {
+            RenderEffect.createColorFilterEffect(
+                ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.5f) }),
+            )
+        }.getOrNull()
     } else null
     private var sourceEffectRadius = blurRadius
     private var sourceUsesNativeMaterial = false
@@ -244,14 +253,17 @@ class GlassMorphRenderer(
     }
 
     private fun createSourceEffect(blurRadius: Dp): androidx.compose.ui.graphics.RenderEffect? {
-        if (!appearance.usesBackdrop) return null
+        if (!appearance.usesBackdrop || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         if (sourceUsesNativeFilter) return null
         val color = sourceColorEffect.takeUnless { sourceUsesNativeMaterial }
-        val blur = with(density) { blurRadius.toPx() } * renderScale * appearance.resolvedBlurStrength
-        return (if (blur > 0f) {
-            if (color != null) RenderEffect.createBlurEffect(blur, blur, color, Shader.TileMode.CLAMP)
-            else RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
-        } else color)?.asComposeRenderEffect()
+        val blur = (with(density) { blurRadius.toPx() } * renderScale * appearance.resolvedBlurStrength)
+            .let { if (it.isFinite()) it.coerceAtMost(120f) else 0f }
+        return runCatching {
+            (if (blur > 0.01f) {
+                if (color != null) RenderEffect.createBlurEffect(blur, blur, color, Shader.TileMode.CLAMP)
+                else RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
+            } else color)?.asComposeRenderEffect()
+        }.getOrNull()
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)

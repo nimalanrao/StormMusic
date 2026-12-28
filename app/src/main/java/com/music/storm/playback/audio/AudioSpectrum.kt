@@ -223,6 +223,33 @@ class AudioSpectrum {
         }
     }
 
+    /**
+     * Reads the most recently analysed live FFT frame regardless of anchor timestamp lag.
+     * Returns false when no audio frame has been analysed yet.
+     */
+    fun readLatest(out: FloatArray): Boolean {
+        lastAskedNs = System.nanoTime()
+        java.util.Arrays.fill(out, 0f)
+        synchronized(lock) {
+            var latest = -1
+            for (i in 0 until History) {
+                val t = times[i]
+                if (t == Long.MIN_VALUE) continue
+                if (latest < 0 || t > times[latest]) latest = i
+            }
+            if (latest < 0) return false
+            val f = frames[latest]
+            for (k in out.indices) {
+                val x = if (out.size == 1) 0f else k * (Bands - 1f) / (out.size - 1f)
+                val i0 = x.toInt().coerceAtMost(Bands - 1)
+                val i1 = (i0 + 1).coerceAtMost(Bands - 1)
+                val u = x - i0
+                out[k] = f[i0] + (f[i1] - f[i0]) * u
+            }
+            return true
+        }
+    }
+
     private fun clear() {
         java.util.Arrays.fill(times, Long.MIN_VALUE)
         head = 0

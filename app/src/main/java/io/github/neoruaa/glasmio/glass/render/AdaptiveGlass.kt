@@ -99,7 +99,7 @@ internal fun rememberResolvedGlassMaterialContext(
     ownsLuminance: Boolean,
     sampleBackdrop: Boolean,
 ): GlassMaterialContext {
-    val adaptive = appearance.adaptiveColorScheme && appearance.usesBackdrop && sampleBackdrop
+    val adaptive = false
     val luminanceRange = validAdaptiveLuminanceRange(LocalGlassAdaptiveLuminanceRange.current)
     val parent = LocalGlassMaterialContext.current
     val environmentColors = if (parent != null && colors == parent.colors) parent.environmentColors else colors

@@ -184,24 +184,6 @@ fun GlasmioAudioOutputSheet(
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                         )
-                        if (outputFormat.summary.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(Capsule())
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), Capsule())
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = outputFormat.summary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
                     }
 
                     // Grouped devices platter (Glasmio thick rounded group)
@@ -317,7 +299,6 @@ fun GlasmioAudioOutputSheet(
                             showChevron = true,
                             onClick = {
                                 haptics.play(Haptic.Select)
-                                onDismiss()
                                 onOpenPipeline()
                             },
                         )

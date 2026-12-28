@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import kotlinx.coroutines.CoroutineScope
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.hasBuiltInLayerBlockIndependentSource
 import io.github.neoruaa.glasmio.glass.render.backdrops.isLocalColorFill
@@ -63,12 +64,12 @@ import java.util.WeakHashMap
 import kotlin.math.ceil
 
 val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop> {
-    error("Glass controls must be hosted by GlasmioBackdropHost or GlasmioBackdropProvider")
+    emptyBackdrop()
 }
 
 /** Backdrop source reserved for modal surfaces that sample the rendered page. */
 val LocalBlurBackdrop = staticCompositionLocalOf<Backdrop> {
-    error("Blur glass must be hosted by the app backdrop provider")
+    emptyBackdrop()
 }
 
 @Composable

@@ -26,11 +26,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -75,6 +78,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -235,36 +239,38 @@ fun AudioPipelineDialog(
     }
 
     val isSignalActive = isPlaying && !isReducedMotion
+    var sheetSettled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(260L)
+        sheetSettled = true
+    }
+    val pulseActive = isSignalActive && sheetSettled
 
-    val flowAlpha by animateFloatAsState(
-        targetValue = if (isSignalActive) 1f else 0f,
+    val flowAlphaState = animateFloatAsState(
+        targetValue = if (pulseActive) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (isSignalActive) 450 else 320,
-            easing = if (isSignalActive) LinearOutSlowInEasing else FastOutLinearInEasing,
+            durationMillis = if (pulseActive) 450 else 320,
+            easing = if (pulseActive) LinearOutSlowInEasing else FastOutLinearInEasing,
         ),
         label = "pipelineFlowAlpha",
     )
 
-    var pulseProgress by remember { mutableFloatStateOf(0f) }
+    val pulseAnim = remember { Animatable(0f) }
 
-    LaunchedEffect(isSignalActive) {
-        if (!isSignalActive) {
-            pulseProgress = 0f
+    LaunchedEffect(pulseActive) {
+        if (!pulseActive) {
+            pulseAnim.snapTo(0f)
             return@LaunchedEffect
         }
-        pulseProgress = 0f
-        val anim = Animatable(0f)
         while (isActive) {
-            anim.snapTo(0f)
-            anim.animateTo(
+            pulseAnim.snapTo(0f)
+            pulseAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
                     durationMillis = 2400,
                     easing = LinearEasing,
                 ),
-            ) {
-                pulseProgress = value
-            }
+            )
         }
     }
 
@@ -272,38 +278,92 @@ fun AudioPipelineDialog(
     val stageCenters = remember { mutableStateMapOf<Int, Offset>() }
     val interactionRadiusPx = with(density) { 24.dp.toPx() }
 
-    val stageActivation: (Int) -> Float = { idx ->
-        calculateStageActivation(idx, pulseProgress, flowAlpha, stageCenters, interactionRadiusPx)
+    val stageActivation: (Int) -> Float = remember(stageCenters, interactionRadiusPx) {
+        { idx ->
+            calculateStageActivation(idx, pulseAnim.value, flowAlphaState.value, stageCenters, interactionRadiusPx)
+        }
     }
-    val onStageIconPositioned: (Int, Offset) -> Unit = { idx, center ->
-        // Reported on every layout pass; only a real move should redraw.
-        if (stageCenters[idx] != center) stageCenters[idx] = center
+    val onStageIconPositioned: (Int, Offset) -> Unit = remember(stageCenters) {
+        { idx, center ->
+            // Reported on every layout pass; only a real move should redraw.
+            if (stageCenters[idx] != center) stageCenters[idx] = center
+        }
     }
 
-    AudioPopupCard(
-        hazeState = hazeState,
-        title = stringResource(R.string.audio_pipeline),
-        subtitle = stringResource(R.string.audio_pipeline_subtitle),
-        doneLabel = stringResource(R.string.done),
-        onDismiss = onDismiss,
-        modifier = modifier,
+    val currentColors = io.github.neoruaa.glasmio.core.LocalGlassColors.current
+    val darkGlassColors = remember(currentColors.accent) {
+        io.github.neoruaa.glasmio.core.defaultGlassColors(isDark = true, accent = currentColors.accent)
+    }
+    val sheetBackdrop = io.github.neoruaa.glasmio.ui.LocalPlayerGlasmioBackdrop.current
+        ?: io.github.neoruaa.glasmio.glass.LocalBlurBackdrop.current
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.80f).dp.coerceIn(480.dp, 680.dp)
+
+    androidx.compose.runtime.CompositionLocalProvider(
+        io.github.neoruaa.glasmio.core.LocalGlassColors provides darkGlassColors,
     ) {
-        // The signal flow redraws every frame while playing. On its own
-        // layer, each frame re-records just these lines rather than every
-        // stage row and the frosted card they sit on.
-        Spacer(
-            Modifier
-                .matchParentSize()
-                .graphicsLayer {}
-                .drawBehind {
-                    drawSignalFlow(stageCenters, flowAlpha, pulseProgress, interactionRadiusPx)
-                },
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .onGloballyPositioned { columnCoordinates = it },
+        io.github.neoruaa.glasmio.ui.GlasmioBottomSheet(
+            onDismissRequest = onDismiss,
+            modifier = modifier,
+            skipPartiallyExpanded = true,
+            backdrop = sheetBackdrop,
+            visible = true,
+            fitContent = true,
+            alwaysGlass = true,
+            title = stringResource(R.string.audio_pipeline),
         ) {
+            val innerSheetBackdrop = io.github.neoruaa.glasmio.ui.LocalIosSheetBackdrop.current
+                ?: io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop()
+            androidx.compose.runtime.CompositionLocalProvider(
+                io.github.neoruaa.glasmio.glass.LocalGlassBackdrop provides innerSheetBackdrop,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight),
+                ) {
+                    // Header
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(top = 6.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.audio_pipeline),
+                            style = io.github.neoruaa.glasmio.core.IosTypography.title2,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = stringResource(R.string.audio_pipeline_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.62f),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp),
+                    ) {
+                    // The signal flow redraws every frame while playing. On its own
+                    // layer, each frame re-records just these lines rather than every
+                    // stage row and the frosted card they sit on.
+                    Spacer(
+                        Modifier
+                            .matchParentSize()
+                            .graphicsLayer {}
+                            .drawBehind {
+                                drawSignalFlow(stageCenters, flowAlphaState.value, pulseAnim.value, interactionRadiusPx)
+                            },
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { columnCoordinates = it },
+                    ) {
             // 1. Track Info Stage
             val sourceName = nerdStats?.sourceName ?: "—"
             // DSD is the one source whose own rate is not the rate the
@@ -598,6 +658,28 @@ fun AudioPipelineDialog(
 
             PipelineRule(modifier = Modifier.padding(horizontal = 16.dp))
             HiResAuthenticitySection(isPlaying = isPlaying)
+            Spacer(Modifier.height(16.dp))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(percent = 50))
+                        .clickable { onDismiss() }
+                        .padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.done),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                }
+                }
+            }
         }
     }
 }

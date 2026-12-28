@@ -1,6 +1,8 @@
 package com.music.storm.ui.player
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 
 /** Milliseconds on the clock `SystemClock.uptimeMillis` reads on the phone. */
@@ -58,4 +60,18 @@ internal expect fun DrawScope.clipShiftedDown(
     bottom: Float,
     dy: Float,
     block: DrawScope.() -> Unit,
+)
+
+/**
+ * Ultra-detailed 60fps fluid gradient shader backdrop (AGSL on Android 13+, smooth multi-orb
+ * radial mesh fallback elsewhere). [rocklySwirl] switches between the silky domain-warped
+ * aurora shader (Lyrics Shader Background) and the Apple Music-inspired swirling vortex
+ * shader (Rockly Flow Beta).
+ */
+@Composable
+internal expect fun LyricsFluidShaderBackdrop(
+    colors: List<Color>,
+    active: Boolean,
+    rocklySwirl: Boolean,
+    modifier: Modifier,
 )

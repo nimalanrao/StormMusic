@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Animation
@@ -300,6 +301,16 @@ fun SettingsScreen(
     val karaokeLowMemory by AppSettings.karaokeLowMemoryMode.collectAsStateWithLifecycle()
     val karaokeEngineMode by AppSettings.karaokeEngineMode.collectAsStateWithLifecycle()
     val fakeLossless by AppSettings.fakeLosslessEnabled.collectAsStateWithLifecycle()
+    val lyricsShaderEnabled by AppSettings.lyricsShaderEnabled.collectAsStateWithLifecycle()
+    val playerBeatParticlesEnabled by AppSettings.playerBeatParticlesEnabled.collectAsStateWithLifecycle()
+    val playerBeatParticlesSensitivity by AppSettings.playerBeatParticlesSensitivity.collectAsStateWithLifecycle()
+    val playerBeatParticlesIntensity by AppSettings.playerBeatParticlesIntensity.collectAsStateWithLifecycle()
+    val playerBeatParticlesAmount by AppSettings.playerBeatParticlesAmount.collectAsStateWithLifecycle()
+    val playerBeatParticlesSize by AppSettings.playerBeatParticlesSize.collectAsStateWithLifecycle()
+    val playerBeatParticlesSpeed by AppSettings.playerBeatParticlesSpeed.collectAsStateWithLifecycle()
+    val playerBeatParticlesGlow by AppSettings.playerBeatParticlesGlowEnabled.collectAsStateWithLifecycle()
+    var showBeatParticlesSheet by remember { mutableStateOf(false) }
+    var showMochyThemesSheet by remember { mutableStateOf(false) }
     val hapticFeedback by AppSettings.hapticFeedbackEnabled.collectAsStateWithLifecycle()
     val autoPlayOnBluetooth by AppSettings.autoPlayOnBluetoothConnection.collectAsStateWithLifecycle()
     val homeSpeedDial by AppSettings.homeSpeedDial.collectAsStateWithLifecycle()
@@ -311,6 +322,14 @@ fun SettingsScreen(
     val proxyProtocol by AppSettings.proxyProtocol.collectAsStateWithLifecycle()
     val proxyHost by AppSettings.proxyHost.collectAsStateWithLifecycle()
     val proxyPort by AppSettings.proxyPort.collectAsStateWithLifecycle()
+    val dnsProvider by AppSettings.dnsProvider.collectAsStateWithLifecycle()
+    val lockScreenPlayer by AppSettings.lockScreenPlayer.collectAsStateWithLifecycle()
+    val lockScreenWhenPaused by AppSettings.lockScreenWhenPaused.collectAsStateWithLifecycle()
+    val lockScreenLargeClock by AppSettings.lockScreenLargeClock.collectAsStateWithLifecycle()
+    val lockScreenAnimatedArtwork by AppSettings.lockScreenAnimatedArtwork.collectAsStateWithLifecycle()
+    val lockScreenTallArtwork by AppSettings.lockScreenTallArtwork.collectAsStateWithLifecycle()
+    val lockScreenQuickActions by AppSettings.lockScreenQuickActions.collectAsStateWithLifecycle()
+    val lockScreenKeepAwake by AppSettings.lockScreenKeepAwake.collectAsStateWithLifecycle()
     val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
@@ -476,6 +495,7 @@ fun SettingsScreen(
     var confirmClearImageCache by remember { mutableStateOf(false) }
     var confirmClearLyricsCache by remember { mutableStateOf(false) }
     var showCachedLyricsDialog by remember { mutableStateOf(false) }
+    var showDnsSheet by remember { mutableStateOf(false) }
     val cachedLyricsEntries by com.music.storm.data.lyrics.LyricsDiskCache.entries.collectAsStateWithLifecycle()
     val cachedLyricsBytes by com.music.storm.data.lyrics.LyricsDiskCache.totalBytes.collectAsStateWithLifecycle()
     var confirmDeleteAutomixModel by remember { mutableStateOf(false) }
@@ -1216,20 +1236,6 @@ fun SettingsScreen(
                     )
                 }
             }
-            row("Fake Lossless", "fake", "lossless", "larp", "24-bit", "studio", "hi-res", "kbps", "discord", "flac") {
-                SettingsRow(
-                    icon = SfIcons.AutoAwesome,
-                    title = "Fake Lossless",
-                    subtitle = "Display realistic 24-bit studio lossless specs per song (remembered per track, synced to Discord)",
-                    trailing = {
-                        IosSwitch(
-                            checked = fakeLossless,
-                            onCheckedChange = AppSettings::setFakeLosslessEnabled,
-                        )
-                    },
-                    onClick = { AppSettings.setFakeLosslessEnabled(!fakeLossless) },
-                )
-            }
             val hapticFeedbackTitle = stringResource(R.string.haptic_feedback)
             row(hapticFeedbackTitle, "haptic", "vibrate", "vibration", "feedback", "touch") {
                 SettingsRow(
@@ -1762,290 +1768,13 @@ fun SettingsScreen(
                         title = playerThemeTitle,
                         subtitle = playerTheme.description(),
                     )
-                    val previewDark = when (theme) {
-                        ThemeMode.DARK -> true
-                        ThemeMode.LIGHT -> false
-                        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f))
-                            .border(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                shape = RoundedCornerShape(14.dp),
-                            )
-                            .padding(vertical = 16.dp, horizontal = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val cardShape = ContinuousRoundedRectangle(22.dp)
-                        when (playerTheme) {
-                            PlayerTheme.POSTER -> PosterMiniPreview(
-                                currentSong = currentSong,
-                                visualizerEnabled = posterVisualizer,
-                                backgroundStyle = posterBackground,
-                            )
-                            PlayerTheme.DEFAULT, PlayerTheme.SIMPLE, PlayerTheme.LEGACY -> {
-                                // 1:1 miniature mirror of Storm's Default NowPlayingScreen
-                                val artPalette = com.music.storm.ui.theme.rememberArtworkPalette(
-                                    imageUrl = currentSong?.thumbnailUrl,
-                                )
-                                val baseBg = artPalette.background
-                                val washBg = artPalette.wash
-                                val elevatedBg = artPalette.elevated
-                                Box(
-                                    modifier = Modifier
-                                        .width(156.dp)
-                                        .height(276.dp)
-                                        .clip(cardShape)
-                                        .background(
-                                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                colors = listOf(elevatedBg, washBg, baseBg),
-                                            ),
-                                        )
-                                        .border(1.dp, Color.White.copy(alpha = 0.16f), cardShape),
-                                ) {
-                                    // Top full-bleed album artwork fading seamlessly into the player wash
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(142.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (currentSong?.thumbnailUrl != null) {
-                                            AsyncImage(
-                                                model = currentSong.thumbnailUrl,
-                                                contentDescription = null,
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(Color.White.copy(alpha = 0.08f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = SfIcons.MusicNote,
-                                                    contentDescription = null,
-                                                    tint = Color.White.copy(alpha = 0.72f),
-                                                    modifier = Modifier.size(34.dp),
-                                                )
-                                            }
-                                        }
-                                        // Smooth bottom feather into the artwork-tinted player surface
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(
-                                                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                        0.0f to Color.Black.copy(alpha = 0.14f),
-                                                        0.48f to Color.Transparent,
-                                                        0.82f to washBg.copy(alpha = 0.78f),
-                                                        1.0f to washBg,
-                                                    ),
-                                                ),
-                                        )
-                                    }
-
-                                    // Lower half: exact Default NowPlayingScreen layout
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(start = 11.dp, end = 11.dp, top = 132.dp, bottom = 9.dp),
-                                        verticalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        // Title + artist + circular 3-dot button
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = currentSong?.title ?: "Now Playing",
-                                                    color = Color.White,
-                                                    fontSize = 10.sp,
-                                                    lineHeight = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = currentSong?.artist ?: "Storm Music",
-                                                    color = Color.White.copy(alpha = 0.68f),
-                                                    fontSize = 8.5.sp,
-                                                    lineHeight = 10.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            Spacer(Modifier.width(6.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.16f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = "•••",
-                                                    color = Color.White.copy(alpha = 0.9f),
-                                                    fontSize = 6.sp,
-                                                    lineHeight = 6.sp,
-                                                    letterSpacing = 0.5.sp,
-                                                )
-                                            }
-                                        }
-
-                                        // Inline lyrics hint + thin progress bar + timestamps
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(2.5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.24f)),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(0.36f)
-                                                        .height(2.5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.White.copy(alpha = 0.86f)),
-                                                )
-                                            }
-                                            Spacer(Modifier.height(3.dp))
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Text(
-                                                    text = "0:48",
-                                                    color = Color.White.copy(alpha = 0.52f),
-                                                    fontSize = 6.5.sp,
-                                                    lineHeight = 7.sp,
-                                                )
-                                                Text(
-                                                    text = "-2:33",
-                                                    color = Color.White.copy(alpha = 0.52f),
-                                                    fontSize = 6.5.sp,
-                                                    lineHeight = 7.sp,
-                                                )
-                                            }
-                                        }
-
-                                        // Transport row
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceEvenly,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SkipPrevious,
-                                                contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.90f),
-                                                modifier = Modifier.size(17.dp),
-                                            )
-                                            Icon(
-                                                imageVector = SfIcons.Play,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(22.dp),
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.SkipNext,
-                                                contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.90f),
-                                                modifier = Modifier.size(17.dp),
-                                            )
-                                        }
-
-                                        // Volume bar
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                imageVector = SfIcons.VolumeOff,
-                                                contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.52f),
-                                                modifier = Modifier.size(7.5.dp),
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(2.5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White.copy(alpha = 0.22f)),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(0.55f)
-                                                        .height(2.5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.White.copy(alpha = 0.80f)),
-                                                )
-                                            }
-                                            Spacer(Modifier.width(4.dp))
-                                            Icon(
-                                                imageVector = SfIcons.VolumeUp,
-                                                contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.52f),
-                                                modifier = Modifier.size(7.5.dp),
-                                            )
-                                        }
-
-                                        // Bottom utility row (Lyrics · Output · Queue + "This phone")
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Icon(
-                                                    imageVector = SfIcons.Notes,
-                                                    contentDescription = null,
-                                                    tint = Color.White.copy(alpha = 0.62f),
-                                                    modifier = Modifier.size(10.dp),
-                                                )
-                                                Icon(
-                                                    imageVector = SfIcons.SurroundSound,
-                                                    contentDescription = null,
-                                                    tint = Color.White.copy(alpha = 0.72f),
-                                                    modifier = Modifier.size(11.dp),
-                                                )
-                                                Icon(
-                                                    imageVector = SfIcons.PlaylistPlay,
-                                                    contentDescription = null,
-                                                    tint = Color.White.copy(alpha = 0.62f),
-                                                    modifier = Modifier.size(10.dp),
-                                                )
-                                            }
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(
-                                                text = "This phone",
-                                                color = Color.White.copy(alpha = 0.48f),
-                                                fontSize = 6.5.sp,
-                                                lineHeight = 7.sp,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    val availablePlayerThemes = remember {
+                        listOf(PlayerTheme.DEFAULT, PlayerTheme.POSTER, PlayerTheme.MELZO)
                     }
                     SegmentedControl(
-                        options = PlayerTheme.entries.map { it.localizedLabel() },
-                        selectedIndex = PlayerTheme.entries.indexOf(playerTheme),
-                        onSelect = { AppSettings.setPlayerTheme(PlayerTheme.entries[it]) },
+                        options = availablePlayerThemes.map { it.localizedLabel() },
+                        selectedIndex = availablePlayerThemes.indexOf(playerTheme).coerceAtLeast(0),
+                        onSelect = { AppSettings.setPlayerTheme(availablePlayerThemes[it]) },
                         modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                     )
                 }
@@ -2104,10 +1833,11 @@ fun SettingsScreen(
                 val themeTitle = stringResource(R.string.theme)
                 row(themeTitle, "dark mode", "light mode") {
                     SettingsRow(icon = Icons.Rounded.Brightness4, title = themeTitle)
+                    val standardThemes = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
                     SegmentedControl(
-                        options = ThemeMode.entries.map { it.localizedLabel() },
-                        selectedIndex = ThemeMode.entries.indexOf(theme),
-                        onSelect = { AppSettings.setThemeMode(ThemeMode.entries[it]) },
+                        options = standardThemes.map { it.localizedLabel() },
+                        selectedIndex = standardThemes.indexOf(theme).coerceAtLeast(0),
+                        onSelect = { AppSettings.setThemeMode(standardThemes[it]) },
                         modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                     )
                 }
@@ -2125,6 +1855,35 @@ fun SettingsScreen(
             }
 
             SearchableSettingsGroup(search, header = stringResource(R.string.liquid_glass)) {
+                val performanceModeActive = !liquidGlass && reduceDynamicBlur
+                val togglePerformanceMode: (Boolean) -> Unit = { enabled ->
+                    if (enabled) {
+                        AppSettings.setLiquidGlass(false)
+                        AppSettings.setProgressiveBlur(false)
+                        AppSettings.setReduceDynamicBlur(true)
+                    } else {
+                        AppSettings.setReduceDynamicBlur(false)
+                        if (liquidGlassSupported) AppSettings.setLiquidGlass(true)
+                    }
+                }
+                val performanceModeTitle = "Low End Mode"
+                row(
+                    performanceModeTitle,
+                    "low end", "low-end", "performance", "disable", "no glass", "solid", "grey", "gray", "fast", "fps", "battery", "simple", "glasmio",
+                ) {
+                    SettingsRow(
+                        icon = SfIcons.Tune,
+                        title = performanceModeTitle,
+                        subtitle = "Disable Liquid Glass and live blurs; use solid grey surfaces and simple animations",
+                        trailing = {
+                            IosSwitch(
+                                checked = performanceModeActive,
+                                onCheckedChange = togglePerformanceMode,
+                            )
+                        },
+                        onClick = { togglePerformanceMode(!performanceModeActive) },
+                    )
+                }
                 val liquidGlassTitle = stringResource(R.string.liquid_glass)
                 row(liquidGlassTitle, "glasmio", "navigation", "navbar", "bottom bar", "tabs", "glass", "blur") {
                     SettingsRow(
@@ -2148,41 +1907,63 @@ fun SettingsScreen(
                         onClick = { AppSettings.setLiquidGlass(!liquidGlass) },
                     )
                 }
-                val legacyLiquidGlassTitle = "Legacy Liquid Glass"
+                val glassEngineLabel = when (liquidGlassMode) {
+                    LiquidGlassMode.LEGACY -> "Legacy"
+                    LiquidGlassMode.ADVANCED -> "Glasmio"
+                    LiquidGlassMode.ZENITH -> "Zenith"
+                }
+                val glassEngineRowTitle = "Glass Engine"
                 row(
-                    legacyLiquidGlassTitle,
-                    "legacy", "bitchord", "lightweight", "fast", "glass", "liquid", "navbar", "mini player",
+                    glassEngineRowTitle,
+                    "legacy", "glasmio", "zenith", "bitchord", "glass", "liquid", "navbar", "mini player",
                 ) {
                     SettingsRow(
-                        icon = SfIcons.BlurOn,
-                        title = legacyLiquidGlassTitle,
-                        subtitle = "Lightweight BitChord glass engine tuned to match Storm's look",
+                        icon = when (liquidGlassMode) {
+                            LiquidGlassMode.LEGACY -> SfIcons.BlurOn
+                            LiquidGlassMode.ADVANCED -> com.music.storm.ui.icons.LiquidGlassIcons.PresetPanes
+                            LiquidGlassMode.ZENITH -> SfIcons.AutoAwesome
+                        },
+                        title = glassEngineRowTitle,
+                        subtitle = when (liquidGlassMode) {
+                            LiquidGlassMode.LEGACY -> "Lightweight BitChord glass engine"
+                            LiquidGlassMode.ADVANCED -> "Glasmio native iOS Liquid Glass"
+                            LiquidGlassMode.ZENITH -> "Zenith iOS 27 glass with AGSL rim & full tuning"
+                        },
+                        value = glassEngineLabel,
                         enabled = liquidGlassSupported && liquidGlass,
-                        trailing = {
-                            IosSwitch(
-                                checked = liquidGlassMode == LiquidGlassMode.LEGACY,
-                                onCheckedChange = { enabled ->
-                                    AppSettings.setLiquidGlassMode(
-                                        if (enabled) LiquidGlassMode.LEGACY else LiquidGlassMode.ADVANCED,
-                                    )
+                    )
+                    SegmentedControl(
+                        options = listOf("Legacy", "Glasmio", "Zenith"),
+                        selectedIndex = when (liquidGlassMode) {
+                            LiquidGlassMode.LEGACY -> 0
+                            LiquidGlassMode.ADVANCED -> 1
+                            LiquidGlassMode.ZENITH -> 2
+                        },
+                        onSelect = { idx ->
+                            AppSettings.setLiquidGlassMode(
+                                when (idx) {
+                                    0 -> LiquidGlassMode.LEGACY
+                                    1 -> LiquidGlassMode.ADVANCED
+                                    else -> LiquidGlassMode.ZENITH
                                 },
-                                enabled = liquidGlassSupported && liquidGlass,
                             )
                         },
-                        onClick = { AppSettings.setLiquidGlassMode(LiquidGlassMode.LEGACY) },
+                        enabled = liquidGlassSupported && liquidGlass,
+                        modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                     )
                 }
-                val advancedLiquidGlassTitle = "Advanced Liquid Glass"
+                val advancedLiquidGlassTitle = "Liquid Glass Settings"
                 row(
                     advancedLiquidGlassTitle,
-                    "glass", "diffusion", "clear", "tinted", "adaptive", "tint", "optics", "glasmio",
+                    "glass", "diffusion", "clear", "tinted", "tint", "optics", "glasmio", "zenith", "legacy",
+                    "clarity", "preset", "indicator", "rim", "refraction",
                     "reduce animation", "reduce dynamic blur", "blend", "progressive blur",
                 ) {
                     SettingsRow(
                         icon = SfIcons.Tune,
                         title = advancedLiquidGlassTitle,
-                        subtitle = "Glasmio glass tuning, progressive blur, motion & blur controls",
-                        value = if (liquidGlassMode == LiquidGlassMode.ADVANCED) "Glasmio" else "Legacy",
+                        subtitle = "Customize Legacy, Glasmio, and Zenith glass optics & layout",
+                        value = glassEngineLabel,
                         enabled = liquidGlassSupported && liquidGlass,
                         onClick = onOpenAdvancedLiquidGlass,
                     )
@@ -2438,6 +2219,171 @@ fun SettingsScreen(
         }
         }
 
+        if (shows(SettingsCategory.LOCK_SCREEN)) SearchableSettingsGroup(
+            search,
+            header = stringResource(R.string.lock_screen),
+            footer = stringResource(R.string.lock_screen_footer),
+        ) {
+            val lockScreenPlayerTitle = stringResource(R.string.lock_screen_player)
+            row(lockScreenPlayerTitle, "lock screen", "lockscreen", "keyguard", "player") {
+                val lockContext = LocalContext.current
+                var lockAccess by remember { mutableStateOf(com.music.storm.ui.lockscreen.LockScreenAccess.granted(lockContext)) }
+                var enableOnReturn by rememberSaveable { mutableStateOf(false) }
+                androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    lockAccess = com.music.storm.ui.lockscreen.LockScreenAccess.granted(lockContext)
+                    if (enableOnReturn) {
+                        enableOnReturn = false
+                        if (lockAccess) AppSettings.setLockScreenPlayer(true)
+                    }
+                }
+                val setLockScreenPlayer: (Boolean) -> Unit = { on ->
+                    when {
+                        !on -> AppSettings.setLockScreenPlayer(false)
+                        lockAccess -> AppSettings.setLockScreenPlayer(true)
+                        else -> {
+                            enableOnReturn = true
+                            com.music.storm.ui.lockscreen.LockScreenAccess.openNextMissing(lockContext)
+                        }
+                    }
+                }
+                SettingsRow(
+                    icon = SfIcons.Lock,
+                    title = lockScreenPlayerTitle,
+                    subtitle = stringResource(R.string.lock_screen_player_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = lockScreenPlayer,
+                            onCheckedChange = setLockScreenPlayer,
+                        )
+                    },
+                    onClick = { setLockScreenPlayer(!lockScreenPlayer) },
+                )
+                if (lockScreenPlayer && !lockAccess) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { com.music.storm.ui.lockscreen.LockScreenAccess.openNextMissing(lockContext) }
+                            .padding(start = ROW_INSET, end = ROW_INSET, top = 4.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.lock_screen_player_permission),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.lock_screen_player_permission_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Chevron()
+                    }
+                }
+            }
+            val lockScreenWhenPausedTitle = stringResource(R.string.lock_screen_when_paused)
+            row(lockScreenWhenPausedTitle, "paused", "lock screen") {
+                SettingsRow(
+                    icon = SfIcons.PlayCircle,
+                    title = lockScreenWhenPausedTitle,
+                    subtitle = stringResource(R.string.lock_screen_when_paused_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = lockScreenWhenPaused,
+                            onCheckedChange = AppSettings::setLockScreenWhenPaused,
+                            enabled = lockScreenPlayer,
+                        )
+                    },
+                    onClick = { if (lockScreenPlayer) AppSettings.setLockScreenWhenPaused(!lockScreenWhenPaused) },
+                )
+            }
+            val lockScreenClockTitle = stringResource(R.string.lock_screen_clock)
+            row(lockScreenClockTitle, "clock", "time", "lock screen") {
+                SettingsRow(
+                    icon = SfIcons.Clock,
+                    title = lockScreenClockTitle,
+                    subtitle = stringResource(R.string.lock_screen_clock_subtitle),
+                )
+                SegmentedControl(
+                    options = listOf(
+                        stringResource(R.string.lock_screen_clock_large),
+                        stringResource(R.string.lock_screen_clock_compact),
+                    ),
+                    selectedIndex = if (lockScreenLargeClock) 0 else 1,
+                    onSelect = { AppSettings.setLockScreenLargeClock(it == 0) },
+                    enabled = lockScreenPlayer,
+                    modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                )
+            }
+            val lockScreenAnimatedArtworkTitle = stringResource(R.string.lock_screen_animated_artwork)
+            row(lockScreenAnimatedArtworkTitle, "canvas", "animated", "video", "lock screen") {
+                SettingsRow(
+                    icon = SfIcons.Animation,
+                    title = lockScreenAnimatedArtworkTitle,
+                    subtitle = stringResource(R.string.lock_screen_animated_artwork_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = lockScreenAnimatedArtwork,
+                            onCheckedChange = AppSettings::setLockScreenAnimatedArtwork,
+                            enabled = lockScreenPlayer,
+                        )
+                    },
+                    onClick = { if (lockScreenPlayer) AppSettings.setLockScreenAnimatedArtwork(!lockScreenAnimatedArtwork) },
+                )
+            }
+            val lockScreenTallArtworkTitle = stringResource(R.string.lock_screen_tall_artwork)
+            row(lockScreenTallArtworkTitle, "artwork", "portrait", "cover", "lock screen") {
+                SettingsRow(
+                    icon = SfIcons.Fullscreen,
+                    title = lockScreenTallArtworkTitle,
+                    subtitle = stringResource(R.string.lock_screen_tall_artwork_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = lockScreenTallArtwork,
+                            onCheckedChange = AppSettings::setLockScreenTallArtwork,
+                            enabled = lockScreenPlayer,
+                        )
+                    },
+                    onClick = { if (lockScreenPlayer) AppSettings.setLockScreenTallArtwork(!lockScreenTallArtwork) },
+                )
+            }
+            val lockScreenQuickActionsTitle = stringResource(R.string.lock_screen_quick_actions)
+            row(lockScreenQuickActionsTitle, "flashlight", "torch", "camera", "lock screen") {
+                SettingsRow(
+                    icon = SfIcons.SmartButton,
+                    title = lockScreenQuickActionsTitle,
+                    subtitle = stringResource(R.string.lock_screen_quick_actions_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = lockScreenQuickActions,
+                            onCheckedChange = AppSettings::setLockScreenQuickActions,
+                            enabled = lockScreenPlayer,
+                        )
+                    },
+                    onClick = { if (lockScreenPlayer) AppSettings.setLockScreenQuickActions(!lockScreenQuickActions) },
+                )
+            }
+            val lockScreenKeepAwakeTitle = stringResource(R.string.lock_screen_keep_awake)
+            row(lockScreenKeepAwakeTitle, "awake", "screen on", "timeout", "lock screen") {
+                SettingsRow(
+                    icon = SfIcons.Brightness,
+                    title = lockScreenKeepAwakeTitle,
+                    subtitle = stringResource(R.string.lock_screen_keep_awake_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = lockScreenKeepAwake,
+                            onCheckedChange = AppSettings::setLockScreenKeepAwake,
+                            enabled = lockScreenPlayer,
+                        )
+                    },
+                    onClick = { if (lockScreenPlayer) AppSettings.setLockScreenKeepAwake(!lockScreenKeepAwake) },
+                )
+            }
+        }
+
         if (shows(SettingsCategory.LOCAL_MUSIC)) SearchableSettingsGroup(search, header = stringResource(R.string.local_music)) {
             val localMusicFolderTitle = stringResource(R.string.local_music_folder)
             row(localMusicFolderTitle, "folder", "offline", "files") {
@@ -2576,6 +2522,19 @@ fun SettingsScreen(
                     subtitle = proxySubtitle,
                     value = stringResource(if (proxyEnabled) R.string.proxy_on else R.string.off),
                     onClick = onEditProxy,
+                )
+            }
+            val dnsTitle = "DNS Resolver"
+            row(
+                dnsTitle,
+                "dns", "doh", "dot", "cloudflare", "1.1.1.1", "google", "8.8.8.8",
+                "quad9", "9.9.9.9", "adguard", "uncensored", "network", "proxy", "unblock",
+            ) {
+                SettingsRow(
+                    icon = Icons.Rounded.Dns,
+                    title = dnsTitle,
+                    value = dnsProvider.displayName,
+                    onClick = { showDnsSheet = true },
                 )
             }
         }
@@ -2931,16 +2890,74 @@ fun SettingsScreen(
             }
         }
 
-        if (shows(SettingsCategory.DEVELOPER_OPTIONS)) SearchableSettingsGroup(
+        if (shows(SettingsCategory.FUN)) SearchableSettingsGroup(
             search,
-            header = stringResource(R.string.developer_options),
-            footer = "Diagnostic tools and experimental source overrides.",
+            header = stringResource(R.string.fun_settings),
         ) {
-            row("FPS Counter", "fps", "frame", "rate", "performance", "developer", "hud") {
+            row("Lossless Larp", "fake", "lossless", "larp", "24-bit", "flac", "fun") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = "Lossless Larp",
+                    subtitle = "yeah bro keep larping for the funsies",
+                    trailing = {
+                        IosSwitch(
+                            checked = fakeLossless,
+                            onCheckedChange = AppSettings::setFakeLosslessEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setFakeLosslessEnabled(!fakeLossless) },
+                )
+            }
+            val melzoActive = theme == ThemeMode.MELZO
+            row("Spotify Theme", "melzo", "spotify", "theme", "fun") {
+                SettingsRow(
+                    icon = SfIcons.Appearance,
+                    title = "Spotify Theme",
+                    trailing = {
+                        IosSwitch(
+                            checked = melzoActive,
+                            onCheckedChange = { enabled ->
+                                AppSettings.setThemeMode(if (enabled) ThemeMode.MELZO else ThemeMode.DARK)
+                            },
+                        )
+                    },
+                    onClick = {
+                        AppSettings.setThemeMode(if (melzoActive) ThemeMode.DARK else ThemeMode.MELZO)
+                    },
+                )
+            }
+            val mochyModulesEnabled by AppSettings.mochyModulesEnabled.collectAsStateWithLifecycle()
+            val mochyStyles by com.music.storm.data.mochy.MochyThemeRegistry.styles.collectAsStateWithLifecycle()
+            val activeMochyKey by com.music.storm.data.mochy.MochyThemeRegistry.activeStyleKey.collectAsStateWithLifecycle()
+            val activeMochyName = mochyStyles.firstOrNull { it.key == activeMochyKey }?.displayName
+            row("Mochy Modules Compatibility", "mochy", "module", "modules", "theme", "player", "plugin", "addon", "fun") {
+                SettingsRow(
+                    icon = SfIcons.Extension,
+                    title = "Mochy Modules Compatibility",
+                    subtitle = "Enable Mochy-Music player skin modules & Styles importer",
+                    trailing = {
+                        IosSwitch(
+                            checked = mochyModulesEnabled,
+                            onCheckedChange = AppSettings::setMochyModulesEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setMochyModulesEnabled(!mochyModulesEnabled) },
+                )
+            }
+            if (mochyModulesEnabled) {
+                row("Mochy Player Themes", "mochy", "theme", "player", "plugin", "addon", "fun") {
+                    SettingsRow(
+                        icon = SfIcons.Appearance,
+                        title = "Mochy Player Themes",
+                        value = activeMochyName ?: if (mochyStyles.isEmpty()) "Add" else "${mochyStyles.size}",
+                        onClick = { showMochyThemesSheet = true },
+                    )
+                }
+            }
+            row("FPS Counter", "fps", "frame", "rate", "hud", "fun") {
                 SettingsRow(
                     icon = SfIcons.Tune,
                     title = "FPS Counter",
-                    subtitle = "Show real-time frame rate and frame time overlay",
                     trailing = {
                         IosSwitch(
                             checked = showFpsCounter,
@@ -2950,6 +2967,79 @@ fun SettingsScreen(
                     onClick = { AppSettings.setShowFpsCounter(!showFpsCounter) },
                 )
             }
+            row("Lyrics Shader", "lyrics", "shader", "apple", "glow", "fun") {
+                SettingsRow(
+                    icon = SfIcons.Waves,
+                    title = "Lyrics Shader",
+                    trailing = {
+                        IosSwitch(
+                            checked = lyricsShaderEnabled,
+                            onCheckedChange = AppSettings::setLyricsShaderEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setLyricsShaderEnabled(!lyricsShaderEnabled) },
+                )
+            }
+            val lyricsShaderBgEnabled by AppSettings.lyricsShaderBackgroundEnabled.collectAsStateWithLifecycle()
+            row("Lyrics Shader Background", "lyrics", "shader", "background", "gradient", "fluid", "aurora", "fun") {
+                SettingsRow(
+                    icon = SfIcons.Gradient,
+                    title = "Lyrics Shader Background",
+                    subtitle = "Ultra-detailed animated fluid gradient mesh behind Lyrics",
+                    trailing = {
+                        IosSwitch(
+                            checked = lyricsShaderBgEnabled,
+                            onCheckedChange = AppSettings::setLyricsShaderBackgroundEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setLyricsShaderBackgroundEnabled(!lyricsShaderBgEnabled) },
+                )
+            }
+            val rocklyFlowEnabled by AppSettings.rocklyFlowEnabled.collectAsStateWithLifecycle()
+            row("Rockly Flow (Beta)", "rockly", "flow", "beta", "swirl", "zenith", "apple", "backdrop", "fun") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = "Rockly Flow (Beta)",
+                    subtitle = "Apple Music-inspired swirling fluid Now Playing backdrop",
+                    trailing = {
+                        IosSwitch(
+                            checked = rocklyFlowEnabled,
+                            onCheckedChange = AppSettings::setRocklyFlowEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setRocklyFlowEnabled(!rocklyFlowEnabled) },
+                )
+            }
+            row("Beat Particles", "particles", "beat", "visualizer", "player", "fun") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = "Beat Particles",
+                    trailing = {
+                        IosSwitch(
+                            checked = playerBeatParticlesEnabled,
+                            onCheckedChange = AppSettings::setPlayerBeatParticlesEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setPlayerBeatParticlesEnabled(!playerBeatParticlesEnabled) },
+                )
+            }
+            if (playerBeatParticlesEnabled) {
+                row("Particle Tuning", "particles", "sensitivity", "amount", "beat", "fun") {
+                    SettingsRow(
+                        icon = SfIcons.Tune,
+                        title = "Particle Tuning",
+                        value = "${(playerBeatParticlesSensitivity * 100f).roundToInt()}% · ${(playerBeatParticlesAmount * 100f).roundToInt()}%",
+                        onClick = { showBeatParticlesSheet = true },
+                    )
+                }
+            }
+        }
+
+        if (shows(SettingsCategory.DEVELOPER_OPTIONS)) SearchableSettingsGroup(
+            search,
+            header = stringResource(R.string.developer_options),
+            footer = "Diagnostic tools and experimental source overrides.",
+        ) {
             row("Bypass Sources Output Restriction", "lossless", "output", "dac", "bypass", "source", "developer") {
                 SettingsRow(
                     icon = SfIcons.GraphicEq,
@@ -3139,6 +3229,48 @@ fun SettingsScreen(
                     },
                 )
             }
+            row("Zenith", "zenith", "liquid glass", "rim", "github", "credits") {
+                CreditProfileRow(
+                    name = "Zenith",
+                    handle = "Taken its Liquid Glass style · github.com/rezapranata089-bit/Zenith",
+                    avatarRes = R.drawable.avatar_zenith,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/rezapranata089-bit/Zenith")),
+                            )
+                        }
+                    },
+                )
+            }
+            row("Melzo", "melzo", "spotify", "theme", "redesign", "github", "credits") {
+                CreditProfileRow(
+                    name = "Melzo",
+                    handle = "Spotify redesign theme · github.com/prakha194/Melzo",
+                    avatarRes = R.drawable.avatar_melzo,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/prakha194/Melzo")),
+                            )
+                        }
+                    },
+                )
+            }
+            row("LastWave Lyrics", "lastwave", "clashgram", "lyrics", "api", "credits") {
+                CreditProfileRow(
+                    name = "LastWave Lyrics",
+                    handle = "Open-source synced lyrics API · clashgram.org",
+                    avatarRes = R.drawable.avatar_lastwave,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://clashgram.org")),
+                            )
+                        }
+                    },
+                )
+            }
             row("nxfu", "gaurav", "dash", "lossless", "github", "credits") {
                 CreditProfileRow(
                     name = "nxfu",
@@ -3173,6 +3305,48 @@ fun SettingsScreen(
     if (showCachedLyricsDialog) {
         com.music.storm.ui.components.CachedLyricsDialog(
             onDismiss = { showCachedLyricsDialog = false },
+        )
+    }
+
+    if (showDnsSheet) {
+        com.music.storm.ui.components.DnsSelectorSheet(
+            onDismiss = { showDnsSheet = false },
+        )
+    }
+
+    if (showBeatParticlesSheet) {
+        BeatParticlesTuningSheet(
+            sensitivity = playerBeatParticlesSensitivity,
+            intensity = playerBeatParticlesIntensity,
+            amount = playerBeatParticlesAmount,
+            sizeScale = playerBeatParticlesSize,
+            speedScale = playerBeatParticlesSpeed,
+            glowEnabled = playerBeatParticlesGlow,
+            onSensitivityChange = AppSettings::setPlayerBeatParticlesSensitivity,
+            onIntensityChange = AppSettings::setPlayerBeatParticlesIntensity,
+            onAmountChange = AppSettings::setPlayerBeatParticlesAmount,
+            onSizeChange = AppSettings::setPlayerBeatParticlesSize,
+            onSpeedChange = AppSettings::setPlayerBeatParticlesSpeed,
+            onGlowChange = AppSettings::setPlayerBeatParticlesGlowEnabled,
+            onReset = {
+                AppSettings.setPlayerBeatParticlesSensitivity(1.0f)
+                AppSettings.setPlayerBeatParticlesIntensity(1.0f)
+                AppSettings.setPlayerBeatParticlesAmount(1.0f)
+                AppSettings.setPlayerBeatParticlesSize(1.0f)
+                AppSettings.setPlayerBeatParticlesSpeed(1.0f)
+                AppSettings.setPlayerBeatParticlesGlowEnabled(true)
+            },
+            onDismiss = { showBeatParticlesSheet = false },
+        )
+    }
+
+    val mochyModulesEnabledForSheet by AppSettings.mochyModulesEnabled.collectAsStateWithLifecycle()
+    if (showMochyThemesSheet && mochyModulesEnabledForSheet) {
+        com.music.storm.ui.player.mochy.AddMochyThemeSheet(
+            onImported = { imported ->
+                com.music.storm.data.mochy.MochyThemeRegistry.select(imported.key)
+            },
+            onDismiss = { showMochyThemesSheet = false },
         )
     }
 
@@ -3285,62 +3459,121 @@ fun SettingsScreen(
 
     activeMigrationDialog?.let { source ->
         val logoRes = if (source == Backup.MigrationSource.RECHORD) R.drawable.ic_rechord_logo else R.drawable.ic_bitchord_logo
-        AlertDialog(
+        io.github.neoruaa.glasmio.ui.GlasmioBottomSheet(
             onDismissRequest = { activeMigrationDialog = null },
-            icon = {
+            skipPartiallyExpanded = true,
+            backdrop = io.github.neoruaa.glasmio.glass.LocalBlurBackdrop.current,
+            visible = true,
+            fitContent = true,
+            title = "Migrate from ${source.label}",
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp)
+                    .padding(top = 8.dp, bottom = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 androidx.compose.foundation.Image(
                     painter = painterResource(logoRes),
                     contentDescription = source.label,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp)),
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(14.dp)),
                 )
-            },
-            title = { Text("Migrate from ${source.label}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Migrate from ${source.label}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Follow these steps to bring your ${source.label} data into Storm:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
-                        text = "Follow these steps to bring your ${source.label} data into Storm:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "1. Open ${source.label} → Settings → Backup & Restore → Export data.\n\n" +
-                            "2. Save the ${source.fileHint} file to your device.\n\n" +
-                            "3. Tap Select Backup below — Storm shows you an exact breakdown of everything before importing.",
+                        text = "1. Open ${source.label} → Settings → Backup & Restore → Export data.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Spacer(Modifier.height(2.dp))
-                    androidx.compose.material3.OutlinedButton(
-                        onClick = {
-                            if (!Backup.launchExternalApp(context, source)) {
-                                Toast.makeText(context, "${source.label} is not installed on this device", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                    Text(
+                        text = "2. Save the ${source.fileHint} file to your device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "3. Tap Select Backup below — Storm shows you an exact breakdown of everything before importing.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = {
+                        if (!Backup.launchExternalApp(context, source)) {
+                            Toast.makeText(context, "${source.label} is not installed on this device", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(percent = 50),
+                ) {
+                    Text("Open ${source.label} App")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { activeMigrationDialog = null }
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text("Open ${source.label} App")
+                        Text(
+                            text = stringResource(R.string.cancel),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable {
+                                pendingMigrationSource = source
+                                activeMigrationDialog = null
+                                migrationImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Select Backup",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingMigrationSource = source
-                        activeMigrationDialog = null
-                        migrationImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    },
-                ) { Text("Select Backup") }
-            },
-            dismissButton = {
-                TextButton(onClick = { activeMigrationDialog = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
+            }
+        }
     }
 
     val previewToConfirm = pendingMigrationPreview
@@ -3352,169 +3585,212 @@ fun SettingsScreen(
         val mins = previewToConfirm.listeningMinutes % 60L
         val timeLabel = if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
         val dateShort = previewToConfirm.exportedAt.take(10).ifBlank { "Unknown date" }
-        AlertDialog(
+        io.github.neoruaa.glasmio.ui.GlasmioBottomSheet(
             onDismissRequest = {
                 if (!migrationImporting) {
                     pendingMigrationPreview = null
                     pendingMigrationUri = null
                 }
             },
-            icon = {
+            skipPartiallyExpanded = true,
+            backdrop = io.github.neoruaa.glasmio.glass.LocalBlurBackdrop.current,
+            visible = true,
+            fitContent = true,
+            dismissOnClickOutside = !migrationImporting,
+            dismissOnBackPress = !migrationImporting,
+            title = "Import from ${previewToConfirm.sourceApp}",
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp)
+                    .padding(top = 8.dp, bottom = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 androidx.compose.foundation.Image(
                     painter = painterResource(logoRes),
                     contentDescription = previewToConfirm.sourceApp,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(11.dp)),
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp)),
                 )
-            },
-            title = { Text("Import from ${previewToConfirm.sourceApp}") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Text(
+                    text = "Import from ${previewToConfirm.sourceApp}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = buildString {
+                        append(previewToConfirm.sourceApp)
+                        if (previewToConfirm.versionName.isNotBlank()) append(" v${previewToConfirm.versionName}")
+                        append(" · Exported $dateShort")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Toggle 1: Listening history breakdown
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                        .clickable(enabled = previewToConfirm.months > 0 && !migrationImporting) {
+                            migrationIncludeListening = !migrationIncludeListening
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = buildString {
-                            append(previewToConfirm.sourceApp)
-                            if (previewToConfirm.versionName.isNotBlank()) append(" v${previewToConfirm.versionName}")
-                            append(" · Exported $dateShort")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    // Toggle 1: Listening history breakdown
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
-                            .clickable(enabled = previewToConfirm.months > 0 && !migrationImporting) {
-                                migrationIncludeListening = !migrationIncludeListening
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Listening History & Replay",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = if (previewToConfirm.months > 0) {
-                                    "${context.countOfMonths(previewToConfirm.months)} · ${previewToConfirm.totalPlays} plays · ${previewToConfirm.uniqueTracks} tracks · ${previewToConfirm.uniqueArtists} artists ($timeLabel)"
-                                } else {
-                                    "No listening history in this backup"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IosSwitch(
-                            checked = migrationIncludeListening && previewToConfirm.months > 0,
-                            enabled = previewToConfirm.months > 0 && !migrationImporting,
-                            onCheckedChange = { migrationIncludeListening = it },
-                        )
-                    }
-                    // Toggle 2: Settings & preferences breakdown
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
-                            .clickable(enabled = previewToConfirm.settingsCount > 0 && !migrationImporting) {
-                                migrationIncludeSettings = !migrationIncludeSettings
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Settings & Preferences (${previewToConfirm.settingsCount})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            val detail = buildString {
-                                if (previewToConfirm.categories.isNotEmpty()) {
-                                    append(previewToConfirm.categories.joinToString(" · "))
-                                } else {
-                                    append("No settings in this backup")
-                                }
-                                if (previewToConfirm.pinnedPlaylistsCount > 0) {
-                                    append(" · ${previewToConfirm.pinnedPlaylistsCount} pinned playlists")
-                                }
-                            }
-                            Text(
-                                text = detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IosSwitch(
-                            checked = migrationIncludeSettings && previewToConfirm.settingsCount > 0,
-                            enabled = previewToConfirm.settingsCount > 0 && !migrationImporting,
-                            onCheckedChange = { migrationIncludeSettings = it },
-                        )
-                    }
-                    if (previewToConfirm.skippedSettingsCount > 0) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${previewToConfirm.skippedSettingsCount} incompatible ${previewToConfirm.sourceApp}-only settings will be skipped automatically.",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Listening History & Replay",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (previewToConfirm.months > 0) {
+                                "${context.countOfMonths(previewToConfirm.months)} · ${previewToConfirm.totalPlays} plays · ${previewToConfirm.uniqueTracks} tracks · ${previewToConfirm.uniqueArtists} artists ($timeLabel)"
+                            } else {
+                                "No listening history in this backup"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    IosSwitch(
+                        checked = migrationIncludeListening && previewToConfirm.months > 0,
+                        enabled = previewToConfirm.months > 0 && !migrationImporting,
+                        onCheckedChange = { migrationIncludeListening = it },
+                    )
                 }
-            },
-            confirmButton = {
+                // Toggle 2: Settings & preferences breakdown
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                        .clickable(enabled = previewToConfirm.settingsCount > 0 && !migrationImporting) {
+                            migrationIncludeSettings = !migrationIncludeSettings
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Settings & Preferences (${previewToConfirm.settingsCount})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val detail = buildString {
+                            if (previewToConfirm.categories.isNotEmpty()) {
+                                append(previewToConfirm.categories.joinToString(" · "))
+                            } else {
+                                append("No settings in this backup")
+                            }
+                            if (previewToConfirm.pinnedPlaylistsCount > 0) {
+                                append(" · ${previewToConfirm.pinnedPlaylistsCount} pinned playlists")
+                            }
+                        }
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IosSwitch(
+                        checked = migrationIncludeSettings && previewToConfirm.settingsCount > 0,
+                        enabled = previewToConfirm.settingsCount > 0 && !migrationImporting,
+                        onCheckedChange = { migrationIncludeSettings = it },
+                    )
+                }
+                if (previewToConfirm.skippedSettingsCount > 0) {
+                    Text(
+                        text = "${previewToConfirm.skippedSettingsCount} incompatible ${previewToConfirm.sourceApp}-only settings will be skipped automatically.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 val canConfirm = !migrationImporting && (
                     (migrationIncludeListening && previewToConfirm.months > 0) ||
                         (migrationIncludeSettings && previewToConfirm.settingsCount > 0)
                     )
-                TextButton(
-                    enabled = canConfirm,
-                    onClick = {
-                        migrationImporting = true
-                        backupScope.launch {
-                            val result = Backup.importMigrationFrom(
-                                context = context,
-                                source = uriToConfirm,
-                                expected = sourceToConfirm,
-                                includeListening = migrationIncludeListening,
-                                includeSettings = migrationIncludeSettings,
-                            )
-                            migrationImporting = false
-                            pendingMigrationPreview = null
-                            pendingMigrationUri = null
-                            val msg = result.fold(
-                                onSuccess = {
-                                    "Migrated ${context.countOfMonths(it.months)} & ${it.settings} settings from ${sourceToConfirm.label}"
-                                },
-                                onFailure = {
-                                    context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
-                                },
-                            )
-                            if (sourceToConfirm == Backup.MigrationSource.RECHORD) {
-                                reChordMigrationStatus = msg
-                            } else {
-                                bitChordMigrationStatus = msg
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable(enabled = !migrationImporting) {
+                                pendingMigrationPreview = null
+                                pendingMigrationUri = null
                             }
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        }
-                    },
-                ) { Text(if (migrationImporting) "Importing…" else "Confirm & Import") }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !migrationImporting,
-                    onClick = {
-                        pendingMigrationPreview = null
-                        pendingMigrationUri = null
-                    },
-                ) { Text(stringResource(R.string.cancel)) }
-            },
-        )
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cancel),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(
+                                if (canConfirm) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            )
+                            .clickable(enabled = canConfirm) {
+                                migrationImporting = true
+                                backupScope.launch {
+                                    val result = Backup.importMigrationFrom(
+                                        context = context,
+                                        source = uriToConfirm,
+                                        expected = sourceToConfirm,
+                                        includeListening = migrationIncludeListening,
+                                        includeSettings = migrationIncludeSettings,
+                                    )
+                                    migrationImporting = false
+                                    pendingMigrationPreview = null
+                                    pendingMigrationUri = null
+                                    val msg = result.fold(
+                                        onSuccess = {
+                                            "Migrated ${context.countOfMonths(it.months)} & ${it.settings} settings from ${sourceToConfirm.label}"
+                                        },
+                                        onFailure = {
+                                            context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
+                                        },
+                                    )
+                                    if (sourceToConfirm == Backup.MigrationSource.RECHORD) {
+                                        reChordMigrationStatus = msg
+                                    } else {
+                                        bitChordMigrationStatus = msg
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (migrationImporting) "Importing…" else "Confirm & Import",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (canConfirm) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     if (showPerformanceWarning) {
@@ -3633,6 +3909,7 @@ private fun ThemeMode.localizedLabel(): String = stringResource(
         ThemeMode.SYSTEM -> R.string.system
         ThemeMode.LIGHT -> R.string.light
         ThemeMode.DARK -> R.string.dark
+        ThemeMode.MELZO -> R.string.melzo
     },
 )
 
@@ -3799,6 +4076,7 @@ private fun PlayerTheme.localizedLabel(): String = when (this) {
     PlayerTheme.SIMPLE -> stringResource(R.string.player_theme_simple)
     PlayerTheme.LEGACY -> stringResource(R.string.player_theme_legacy)
     PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster)
+    PlayerTheme.MELZO -> "Melzo"
 }
 
 @Composable
@@ -3807,6 +4085,7 @@ private fun PlayerTheme.description(): String = when (this) {
     PlayerTheme.SIMPLE -> stringResource(R.string.player_theme_simple_subtitle)
     PlayerTheme.LEGACY -> stringResource(R.string.player_theme_legacy_subtitle)
     PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster_subtitle)
+    PlayerTheme.MELZO -> "1:1 Melzo Spotify player with cover gradient, hairline seek bar & inline lyrics"
 }
 
 @Composable
@@ -4737,11 +5016,13 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
     KARAOKE(R.string.karaoke_setting),
     CONTENT_PREFERENCES(R.string.content_preferences),
     APPEARANCE(R.string.appearance),
+    LOCK_SCREEN(R.string.lock_screen),
     LOCAL_MUSIC(R.string.local_music),
     STORAGE(R.string.storage),
     NETWORK(R.string.network),
     YOUR_DATA(R.string.your_data),
     MISCELLANEOUS(R.string.miscellaneous),
+    FUN(R.string.fun_settings),
     LANGUAGE(R.string.language),
     DEVELOPER_OPTIONS(R.string.developer_options),
     ABOUT(R.string.about),
@@ -4754,11 +5035,13 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
             KARAOKE -> Icons.Rounded.MicExternalOn
             CONTENT_PREFERENCES -> SfIcons.Video
             APPEARANCE -> SfIcons.Appearance
+            LOCK_SCREEN -> SfIcons.Lock
             LOCAL_MUSIC -> SfIcons.LibraryMusic
             STORAGE -> SfIcons.Storage
             NETWORK -> SfIcons.Wifi
             YOUR_DATA -> SfIcons.YourData
             MISCELLANEOUS -> SfIcons.Miscellaneous
+            FUN -> SfIcons.AutoAwesome
             LANGUAGE -> SfIcons.Language
             DEVELOPER_OPTIONS -> SfIcons.Tune
             ABOUT -> Icons.Outlined.Info
@@ -4991,27 +5274,17 @@ private fun StormChangelogDialog(
 ) {
     val entries = remember {
         listOf(
-            "Flagship Player Editor & Liquid Glass" to listOf(
-                "Rebuilt the Flagship Player Editor as a Glasmio Liquid Glass sheet with smooth morph animations, real measured element outlines, and isolated touch layers.",
-                "Restricted Style Editing to Flagship only, moved Hide Player Handle into Flagship Overview, and upgraded Background Blur to full 0%–100% removal and extra bloom.",
-                "Top-only drag coordinates banner with smooth fade and blur-fade animations on both pill and text, plus Hold-to-Reset confirmation.",
-                "Thick Glasmio Liquid Glass sheets for Audio Output, Karaoke Mixer, and Cached Lyrics, plus hold-to-slide Home & 3-dot menus.",
+            "YouTube Streaming & Stability" to listOf(
+                "Upgraded InnerTubeX YouTube stream extractor to v0.14.0 to restore reliable YouTube song & video streaming.",
+                "Fixed crashes when using the Glasmio Liquid Glass engine, Zenith rim shaders, or dynamic blur effects across dialogs, sheets, and older GPU drivers.",
             ),
-            "Karaoke & Lyrics Fixes" to listOf(
-                "Fixed Lyrics open/close crashes and Karaoke sheet crashes, plus fixed Karaoke 4-stem & BS-RoFormer separation pipeline, downloads/cache lookup, and cold-start detection.",
-                "Added `[bg:]` background vocal rows and fixed double-stamped syllable splitting in Enhanced LRC & LRCLIB lyrics (BitChord v1.11.1).",
-                "Added playback-synced lyrics strip marquee, HTML entity decoding, duet `v1:`/`v2:` tag stripping, and RTL Arabic/Hebrew lyrics support (BitChord v1.11).",
+            "Melzo 1:1 Redesign & Player Theme" to listOf(
+                "Added 1:1 Melzo Home (sticky header, filter pills, 2-column shortcuts, carousels), Explore (Browse all vibrant tilted-cover grid), and Library (list/grid toggle & inline search).",
+                "Added the new 1:1 Melzo Music Player theme with cover-tinted gradient, hairline seek bar, white play disc, animated green check, and inline lyrics card.",
             ),
-            "Playback & Stream Recovery (BitChord v1.11 & v1.11.1)" to listOf(
-                "Added YouTube stream refusal recovery: PlayabilityLog diagnostics, per-network IPv4 dual-stack fallback, signed-in WEB_REMIX priority with backoff, 1.5s hedged audio asks, visionOS audio & video fallbacks, and NewPipe video-only fallback.",
-                "Fixed shared OkHttp dispatcher shutdown on Ktor client close and moved connection eviction off the main thread.",
-                "Added Queue Playback Redesign with smooth header transitions, AutoMix toggle, AC-4 Dolby Atmos platform decoding, LDAC suggestion, and Auto-play on Bluetooth connection.",
-            ),
-            "Home, Sources, Scrobbling & Android Auto (BitChord v1.11)" to listOf(
-                "Added Home Speed Dial grid with skeleton, YouTube category chips, customizable Home section layout, and Keep Screen On in Now Playing.",
-                "Added Resonance scrobbling, configurable addon proxy & local-network plain-HTTP addons, Replace Videos with Tracks, and credited artist picker.",
-                "Overhauled Android Auto (4 root tabs, sharp inline covers, Listen Together in the car) and fixed Spotify sign-in, Last.fm sign-in, Cast volume, Discord preview, and History removal.",
-                "Added in-app haptic feedback switch, playlist song suggestions, and Swedish & Persian translations.",
+            "Player Editor & Fun Mode" to listOf(
+                "Removed the drag-to-move coordinates banner in the Player Editor and replaced it with thin low-opacity alignment guide lines directly on the player preview.",
+                "Moved all Mochy-Music player theme modules compatibility and importer controls under Fun Mode.",
             ),
         )
     }
@@ -5186,4 +5459,117 @@ private val AspectRatio34Icon: ImageVector by lazy {
             strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
         )
     }.build()
+}
+
+@Composable
+private fun BeatParticlesTuningSheet(
+    sensitivity: Float,
+    intensity: Float,
+    amount: Float,
+    sizeScale: Float,
+    speedScale: Float,
+    glowEnabled: Boolean,
+    onSensitivityChange: (Float) -> Unit,
+    onIntensityChange: (Float) -> Unit,
+    onAmountChange: (Float) -> Unit,
+    onSizeChange: (Float) -> Unit,
+    onSpeedChange: (Float) -> Unit,
+    onGlowChange: (Boolean) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val sliderBackdrop = io.github.neoruaa.glasmio.glass.LocalGlassBackdrop.current
+
+    io.github.neoruaa.glasmio.ui.GlasmioBottomSheet(
+        onDismissRequest = onDismiss,
+        fitContent = true,
+        alwaysGlass = true,
+        title = "Beat Particles",
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Beat Particles",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = onSurface,
+                )
+                Text(
+                    text = "Reset",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onReset)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onGlowChange(!glowEnabled) }
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Glow Effect", style = MaterialTheme.typography.bodyLarge, color = onSurface)
+                    Text(
+                        "Soft outer bokeh halo around particles",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted,
+                    )
+                }
+                IosSwitch(
+                    checked = glowEnabled,
+                    onCheckedChange = onGlowChange,
+                )
+            }
+
+            @Composable
+            fun tuningSlider(
+                label: String,
+                value: Float,
+                range: ClosedFloatingPointRange<Float>,
+                onChange: (Float) -> Unit,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyLarge, color = onSurface)
+                        Text("${(value * 100f).roundToInt()}%", style = MaterialTheme.typography.bodyLarge, color = muted)
+                    }
+                    io.github.neoruaa.glasmio.ui.GlasmioSlider(
+                        value = value,
+                        onValueChange = onChange,
+                        valueRange = range,
+                        backdrop = sliderBackdrop,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            tuningSlider("Beat Intensity", intensity, 0.2f..2.5f, onIntensityChange)
+            tuningSlider("Beat Sensitivity", sensitivity, 0.3f..2.5f, onSensitivityChange)
+            tuningSlider("Amount", amount, 0.25f..2.0f, onAmountChange)
+            tuningSlider("Particle Size", sizeScale, 0.5f..2.0f, onSizeChange)
+            tuningSlider("Speed", speedScale, 0.3f..2.5f, onSpeedChange)
+        }
+    }
 }
