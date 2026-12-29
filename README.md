@@ -14,6 +14,10 @@ Music Client Exclusive to Android
 
 [Download](#download) · [What's New](#whats-new) · [Features](#features) · [Contributing](#contributing) · [Disclaimer](#disclaimer)
 
+<br /><br />
+
+<img src="Storm-showcase.webp" alt="Storm Showcase" width="100%" />
+
 </div>
 
 ## What's New
