@@ -7,7 +7,21 @@
 # enum names in preferences, Media3 custom commands, library reflection — keeps
 # working without a rule of its own.
 -dontobfuscate
+-optimizationpasses 5
+-allowaccessmodification
 -keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,Exceptions,*Annotation*
+
+# ---- Kotlin hot-path assertion stripping --------------------------------------
+# Strips Kotlin null-check string allocations from Compose recomposition and DSP
+# hot paths in release builds for maximum frame pacing and smaller DEX size.
+-assumenosideeffects class kotlin.jvm.internal.Intrinsics {
+    public static void checkNotNullParameter(java.lang.Object, java.lang.String);
+    public static void checkParameterIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkExpressionValueIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkNotNullExpressionValue(java.lang.Object, java.lang.String);
+    public static void checkReturnedValueIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkFieldIsNotNull(java.lang.Object, java.lang.String);
+}
 
 # ---- Logging ------------------------------------------------------------------
 # A release build writes nothing to logcat. Every call is removed, ours and every

@@ -164,6 +164,10 @@ android {
                 storePassword = signing.getProperty("storePassword")
                 keyAlias = signing.getProperty("keyAlias")
                 keyPassword = signing.getProperty("keyPassword")
+                // minSdk is 26: skip slow legacy JAR v1 signing and use fast modern v2 + v3 schemes only.
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -232,6 +236,12 @@ android {
                 "org/bouncycastle/pqc/**",
                 "org/bouncycastle/x509/CertPathReviewerMessages*.properties",
                 "org/bouncycastle/pkix/CertPathReviewerMessages*.properties",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "META-INF/*.version",
+                "META-INF/maven/**",
+                "META-INF/proguard/**",
+                "META-INF/com.android.tools/**",
             )
         }
     }
@@ -255,6 +265,12 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        // Strip redundant runtime null-check assertions across Compose & DSP hot paths.
+        freeCompilerArgs.addAll(
+            "-Xno-param-assertions",
+            "-Xno-call-assertions",
+            "-Xno-receiver-assertions",
+        )
     }
 }
 

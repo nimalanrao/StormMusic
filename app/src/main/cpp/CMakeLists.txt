@@ -38,7 +38,7 @@ target_include_directories(storm_analysis PRIVATE
 
 # -ffast-math is deliberately NOT enabled: the analyzer's log/mel-adjacent
 # arithmetic (see audio_analysis.cpp) is tuned against exact IEEE behaviour.
-target_compile_options(storm_analysis PRIVATE -O3 -fvisibility=hidden)
+target_compile_options(storm_analysis PRIVATE -O3 -ffunction-sections -fdata-sections -fvisibility=hidden)
 
 find_library(log-lib log)
 target_link_libraries(storm_analysis ${log-lib})
@@ -46,7 +46,7 @@ target_link_libraries(storm_analysis ${log-lib})
 # 16KB page-size support (Android 15+ 16KB kernels, Play requirement): align
 # LOAD segments to 16KB. A superset of 4KB alignment, so 4KB devices are
 # unaffected. APK-side alignment of uncompressed .so files is handled by AGP.
-target_link_options(storm_analysis PRIVATE "-Wl,-z,max-page-size=16384")
+target_link_options(storm_analysis PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,--icf=safe")
 
 # Automix's loop mix: two Signalsmith Stretch decks looping whole bars on a
 # ramping tempo, rendered inside the outgoing player's audio sink. Signalsmith
@@ -61,8 +61,8 @@ target_include_directories(storm_loopmix PRIVATE
     ${STORM_NATIVE_DIR}
     ${STORM_NATIVE_DIR}/third_party
 )
-target_compile_options(storm_loopmix PRIVATE -O3 -ffast-math -fvisibility=hidden -Wno-unused-parameter)
-target_link_options(storm_loopmix PRIVATE "-Wl,-z,max-page-size=16384")
+target_compile_options(storm_loopmix PRIVATE -O3 -ffast-math -ffunction-sections -fdata-sections -fvisibility=hidden -Wno-unused-parameter)
+target_link_options(storm_loopmix PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,--icf=safe")
 
 # DSD playback (DSF/DFF). The decimator turns 1-bit DSD into float PCM for
 # DsdExtractor; DST is the lossless compression SACD rips use inside DFF.
@@ -138,8 +138,8 @@ set_property(TARGET storm_usb APPEND PROPERTY LINK_DEPENDS
 # Glasmio liquid-menu & bottom-nav CASDF native library (NEON/SSE2 SIMD).
 add_library(glasmio_liquid_menu_sdf SHARED glasmio/liquid_menu_sdf.cpp)
 target_compile_features(glasmio_liquid_menu_sdf PRIVATE cxx_std_17)
-target_compile_options(glasmio_liquid_menu_sdf PRIVATE -O3 -fno-math-errno -ffp-contract=off -fvisibility=hidden)
-target_link_options(glasmio_liquid_menu_sdf PRIVATE "-Wl,-z,max-page-size=16384")
+target_compile_options(glasmio_liquid_menu_sdf PRIVATE -O3 -fno-math-errno -ffp-contract=off -ffunction-sections -fdata-sections -fvisibility=hidden)
+target_link_options(glasmio_liquid_menu_sdf PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,--icf=safe")
 set_target_properties(glasmio_liquid_menu_sdf PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 
 # Host/emulator native tests are opt-in so ordinary app builds do not grow a
