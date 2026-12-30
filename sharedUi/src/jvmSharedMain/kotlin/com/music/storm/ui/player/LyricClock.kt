@@ -1,4 +1,4 @@
-package com.music.storm.ui.player
+﻿package com.music.storm.ui.player
 
 import kotlin.math.abs
 

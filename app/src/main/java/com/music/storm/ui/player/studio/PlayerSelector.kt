@@ -131,6 +131,7 @@ fun PlayerTheme.studioDisplayName(): String = when (this) {
     PlayerTheme.LEGACY -> "Glassy"
     PlayerTheme.POSTER -> "Poster"
     PlayerTheme.MELZO -> "Melzo"
+    PlayerTheme.AUREN -> "Auren"
 }
 
 /** Unified style item inside the Styles carousel: Storm built-ins + imported Mochy player themes. */

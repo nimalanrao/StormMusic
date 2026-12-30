@@ -1,5 +1,5 @@
-/*
- * Storm: the Automix loop mix, a DJ transition on two beat-tracked songs.
+﻿/*
+ * BitChord: the Automix loop mix, a DJ transition on two beat-tracked songs.
  * Ported from the web player's playback/automix/engine/loopMix.ts (which
  * builds on AutoMix by David Finnegan, AGPL-3.0; see that folder's NOTICE.md).
  *
@@ -8,7 +8,7 @@
  * This program is free software: you can redistribute it and/or modify it
  * under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, either version 3 of the License, or (at your
- * option) any later version. Combined into Storm (GPL-3.0-or-later) under
+ * option) any later version. Combined into BitChord (GPL-3.0-or-later) under
  * section 13 of the AGPL.
  */
 
@@ -42,11 +42,14 @@ import kotlin.math.sqrt
  * the clock.
  */
 object LoopMix {
-    /** The longest loop, in each song's own bars; shorter ones are tried when no 4 clean bars exist. */
+    /** The longest loop, in each song's own bars; 2-bar ones are tried when no 4 clean bars exist. */
     const val LOOP_BARS = 4
 
-    /** Loop lengths tried, longest first: a 1-bar instrumental loop beats a 4-bar one with a word in it. */
-    private val LOOP_LENGTHS = intArrayOf(4, 2, 1)
+    /**
+     * Loop lengths tried, longest first. Not one bar: the shortest mix is 8 bars, so a 1-bar loop would go round eight
+     * times or more (see [MAX_LOOP_REPEATS]) and the pair is better with a plain transition.
+     */
+    private val LOOP_LENGTHS = intArrayOf(4, 2)
 
     /** Bars the incoming loop takes to come in at the outgoing tempo. */
     const val ENTER_BARS = 4
@@ -59,12 +62,53 @@ object LoopMix {
 
     /** The fastest the master tempo moves: past this a ramp is heard as a lurch, not a mix. */
     const val MAX_BPM_PER_BAR = 2.5
+
+    /** The most the outgoing song's tempo may move to meet the incoming one's, as a fraction of its own. */
+    const val MAX_OUTGOING_SHIFT = 0.12
     const val MIN_RAMP_BARS = 2
     const val MAX_RAMP_BARS = 24
 
+    /**
+     * The longest a loop mix may run, in outgoing bars, and the most times either loop may go round in it. Past these the
+     * same few bars come round again and again with nothing changing under them, which is tiring to hear. A mix that
+     * would run longer is not given up: it is kept to these, and the tempo makes up the difference by ramping faster
+     * (up to [FASTEST_BPM_PER_BAR], past which it is a lurch and the pair gets a plain transition).
+     */
+    const val MAX_TOTAL_BARS = 12
+    const val MAX_LOOP_REPEATS = 4
+    const val FASTEST_BPM_PER_BAR = 8.0
+
     /** Share of sung mask frames a loop may still have (a breath), and the longest sung run it may hold. */
-    const val MAX_SUNG_SHARE = 0.03
-    const val MAX_SUNG_RUN_SEC = 0.2
+    const val MAX_SUNG_SHARE = 0.015
+    const val MAX_SUNG_RUN_SEC = 0.12
+
+    /**
+     * Beats before a loop that the vocal mask must also find clear: a phrase still being sung as the loop begins is cut
+     * where the loop's first repeat starts over.
+     */
+    const val MASK_LEAD_BEATS = 2
+
+    /**
+     * Bars after the outgoing loop's end that should be clear as well. The outgoing deck lets go of its loop there and plays
+     * on into the rest of the song while it fades, so a word that starts at the loop's end is heard begun and then
+     * dropped, mid-phrase. Preferred, not required: with no such loop the best one without it is taken.
+     */
+    const val OUT_TAIL_BARS = 2
+
+    /**
+     * The least of its song the outgoing deck is let play on into (anything shorter is a clip, not a continuation), and
+     * the moment kept clear of the first voice: the deck's fade has ended by then.
+     */
+    const val MIN_RUN_ON_SEC = 0.4
+
+    /** It may run this far into a voice's first moment: by then the fade has all but taken it. */
+    const val RUN_ON_BLEED_SEC = 0.3
+
+    /**
+     * A vocal mask that calls this much of a whole searched stretch sung is not telling sections apart: the song is sung
+     * through, or the model is taking a lead instrument for a voice. Where the lyrics are known they alone decide then.
+     */
+    const val MASK_BLUNT_SHARE = 0.85
 
     /** The vocal windows must cover this share of a loop (and the beat before it), or it is not vouched for. */
     const val MIN_MASK_COVERAGE = 0.8
@@ -142,7 +186,16 @@ object LoopMix {
         val exitBars: Int,
         /** Outgoing bars from the outgoing loop's start to the incoming loop's release. */
         val totalBars: Int,
+        /**
+         * How many seconds of its song the outgoing deck may play on into once it lets go of its loop, fading out over
+         * them: the stretch after the loop that the analysis has measured clear of voice, up to what the mix has room
+         * for. Zero when a voice comes in at once (or the stretch is unmeasured): the deck then keeps to its loop, whole
+         * passes of it, and goes out on the usual fade at the end of the mix.
+         */
+        val outRunOnSec: Double = 0.0,
     ) {
+        val outPlaysOn: Boolean get() = outRunOnSec > 0.0
+
         /** The tempo the ramp arrives at, in outgoing beats per minute. */
         val targetBpm: Double get() = inn.bpm / fold
     }
@@ -182,13 +235,28 @@ object LoopMix {
         // outgoing: the latest instrumental loop that ends before the song does
         val outEnd = outDuration - 0.5
         val outFirst = max(earliestOutSec, outDuration - OUT_SEARCH_SEC)
+        // First one whose lead-out is clear too, so the deck does not let go of its loop into a word and drop it half
+        // sung; where there is none, the best loop without that, which is a mix with a flaw and not no mix at all.
+        val outBlunt = sungOut != null && maskIsBlunt(out, outFirst, outEnd)
         val outPick = firstClean(
             candidates = { bars -> loopsBetween(out.tailBeats, outGrid, outFirst, outEnd, bars).asReversed() },
             analysis = out,
             sung = sungOut,
             beatSec = outGrid.beatSec,
             count = outCount,
-        ) ?: return null.also { why?.append("outgoing: ")?.append(outCount) }
+            afterSec = OUT_TAIL_BARS * outGrid.barSec,
+            limitSec = outDuration,
+            lyricsDecide = outBlunt,
+        ) ?: Rejections().let { looser ->
+            firstClean(
+                candidates = { bars -> loopsBetween(out.tailBeats, outGrid, outFirst, outEnd, bars).asReversed() },
+                analysis = out,
+                sung = sungOut,
+                beatSec = outGrid.beatSec,
+                count = looser,
+                lyricsDecide = outBlunt,
+            ) ?: return null.also { why?.append("outgoing: ")?.append(looser) }
+        }
 
         // incoming: the earliest instrumental loop in its opening
         val inEnd = min(IN_SEARCH_SEC + LOOP_BARS * inGrid.barSec, inDuration - 20)
@@ -198,6 +266,7 @@ object LoopMix {
             sung = sungIn,
             beatSec = inGrid.beatSec,
             count = inCount,
+            lyricsDecide = sungIn != null && maskIsBlunt(inn, 0.0, inEnd),
         ) ?: return null.also { why?.append("incoming: ")?.append(inCount) }
 
         val outBeat = (outPick.end - outPick.start) / (outPick.bars * 4)
@@ -207,11 +276,36 @@ object LoopMix {
 
         val fold = doubleArrayOf(1.0, 2.0, 0.5).minBy { abs(ln(inBpm / it / outBpm)) }
         val target = inBpm / fold
-        val rampBars = ceil(abs(target - outBpm) / MAX_BPM_PER_BAR).toInt().coerceIn(MIN_RAMP_BARS, MAX_RAMP_BARS)
-        // the incoming loop lets go only at its own loop boundary: round the mix up to whole incoming loops
+        val gap = abs(target - outBpm)
+        // The outgoing song is the one that moves, all the way to the incoming tempo: a pair further apart than it may
+        // be moved is left to the blends, which keep the incoming song as it is and move the outgoing one less.
+        if (gap / outBpm > MAX_OUTGOING_SHIFT) {
+            return null.also { why?.append("tempo gap ${outBpm.roundToInt()} -> ${inBpm.roundToInt()} is over ${(MAX_OUTGOING_SHIFT * 100).roundToInt()}% of the outgoing tempo") }
+        }
+        // the incoming loop lets go only at its own loop boundary: the mix is whole incoming loops
         val inLoopOutBars = inPick.bars / fold
-        val totalBars = (ceil((ENTER_BARS + rampBars + EXIT_BARS) / inLoopOutBars) * inLoopOutBars).roundToInt()
-
+        val comfortableRamp = ceil(gap / MAX_BPM_PER_BAR).toInt().coerceIn(MIN_RAMP_BARS, MAX_RAMP_BARS)
+        val comfortableTotal = ceil((ENTER_BARS + comfortableRamp + EXIT_BARS) / inLoopOutBars) * inLoopOutBars
+        // the most bars the loops can fill without going round too often, or the mix running on
+        val room = min(MAX_TOTAL_BARS.toDouble(), MAX_LOOP_REPEATS * min(outPick.bars.toDouble(), inLoopOutBars))
+        val rampBars: Int
+        val totalBars: Int
+        if (comfortableTotal <= room) {
+            rampBars = comfortableRamp
+            totalBars = comfortableTotal.roundToInt()
+        } else {
+            // Too long for the loops: the same mix in the bars they have, the tempo ramping faster to get there.
+            totalBars = (floor(room / inLoopOutBars) * inLoopOutBars).roundToInt()
+            rampBars = totalBars - ENTER_BARS - EXIT_BARS
+            if (rampBars < MIN_RAMP_BARS) {
+                return null.also { why?.append("loops of ${outPick.bars}/${inPick.bars} bars leave no room for a ramp in ${room.roundToInt()} bars") }
+            }
+            if (gap / rampBars > FASTEST_BPM_PER_BAR) {
+                return null.also {
+                    why?.append("tempo gap ${outBpm.roundToInt()} -> ${inBpm.roundToInt()} in $rampBars bars is over $FASTEST_BPM_PER_BAR BPM a bar")
+                }
+            }
+        }
         fun pick(clean: Clean, beatSec: Double, bpm: Double) = Pick(
             loopStart = clean.start,
             loopEnd = clean.end,
@@ -221,6 +315,13 @@ object LoopMix {
             vocal = clean.vocal,
             checkedBy = clean.checkedBy,
         )
+        // The outgoing deck's last pass ends at its release beat; from there it would play on into the song for the
+        // rest of the mix. That is allowed only over a stretch the analysis has measured clear of voice.
+        val beatsInMix = totalBars * 4
+        val perLoop = outPick.bars * 4
+        val releaseBeat = min(max(1, ceil(beatsInMix.toDouble() / perLoop).toInt() - 1) * perLoop, beatsInMix)
+        val runOnSec = (beatsInMix - releaseBeat) * outBeat
+        val runOn = if (runOnSec <= 0.0) 0.0 else clearRunOn(out, sungOut, outPick.end, min(runOnSec, outDuration - outPick.end), outBlunt)
         return Plan(
             out = pick(outPick, outBeat, outBpm),
             inn = pick(inPick, inBeat, inBpm),
@@ -229,8 +330,55 @@ object LoopMix {
             rampBars = rampBars,
             exitBars = totalBars - ENTER_BARS - rampBars,
             totalBars = totalBars,
+            outRunOnSec = runOn,
         )
     }
+
+    /**
+     * How much of the outgoing song after [from], up to [room] seconds, may be played on into before a voice comes in:
+     * the time to the first sung line of the lyrics or the first voice the mask hears (plus [RUN_ON_BLEED_SEC]), or zero
+     * when that is under [MIN_RUN_ON_SEC] (a voice comes in at once, or the stretch is not measured — playing on is only
+     * for what is known). It holds, then fades out over the end of what it is given, so a voice that comes in then is
+     * barely heard.
+     */
+    private fun clearRunOn(analysis: TrackAnalysis, sung: List<Span>?, from: Double, room: Double, lyricsDecide: Boolean): Double {
+        if (room < MIN_RUN_ON_SEC) return 0.0
+        val to = from + room
+        var firstVoice = to
+        // A span is padded either side; its start less the padding is where the line is actually sung from.
+        sung?.forEach { span -> if (span.end > from && span.start < to) firstVoice = min(firstVoice, max(from, span.start + LYRIC_LEAD_SEC)) }
+        if (!lyricsDecide) {
+            val heard = firstVoiceBetween(analysis.vocalWindows, from, to) ?: return 0.0
+            if (heard.isFinite()) firstVoice = min(firstVoice, heard)
+        }
+        val given = firstVoice - from + RUN_ON_BLEED_SEC
+        return if (given >= MIN_RUN_ON_SEC) min(given, room) else 0.0
+    }
+
+    /**
+     * When the mask first hears a voice (two frames running) in [from]..[to]: infinity when it hears none over a stretch it
+     * has covered, null when its windows cover under [MIN_MASK_COVERAGE] of it.
+     */
+    private fun firstVoiceBetween(windows: List<CurveWindow>, from: Double, to: Double): Double? {
+        var covered = 0.0
+        var first = Double.POSITIVE_INFINITY
+        for (window in windows) {
+            val a = max(0, ceil((from - window.startTime) * window.frameRate).toInt())
+            val b = min(window.values.size, floor((to - window.startTime) * window.frameRate).toInt())
+            if (b > a) covered += (b - a) / window.frameRate
+            for (i in a until b - 1) {
+                if (window.values[i] > VOCAL_ACTIVE_THRESHOLD && window.values[i + 1] > VOCAL_ACTIVE_THRESHOLD) {
+                    first = min(first, window.startTime + i / window.frameRate)
+                    break
+                }
+            }
+        }
+        return if (covered >= (to - from) * MIN_MASK_COVERAGE) first else null
+    }
+
+    /** Whether the vocal mask calls nearly all of [from]..[to] sung, and so cannot tell one stretch from another (see [MASK_BLUNT_SHARE]). */
+    private fun maskIsBlunt(analysis: TrackAnalysis, from: Double, to: Double): Boolean =
+        (maskStats(analysis.vocalWindows, from, to)?.share ?: 0.0) >= MASK_BLUNT_SHARE
 
     /** The fallback constant grid: a beat length, and a bar line to count from. */
     private class Grid(val beatSec: Double, val anchor: Double) {
@@ -327,6 +475,11 @@ object LoopMix {
         sung: List<Span>?,
         beatSec: Double,
         count: Rejections,
+        /** How far past the loop's end must be clear too (the outgoing deck plays on there), and where the song ends. */
+        afterSec: Double = 0.0,
+        limitSec: Double = Double.MAX_VALUE,
+        /** The mask cannot tell the stretches of this song apart: the lyrics, which are known, decide on their own. */
+        lyricsDecide: Boolean = false,
     ): Clean? {
         for (bars in LOOP_LENGTHS) {
             val loops = candidates(bars)
@@ -341,28 +494,31 @@ object LoopMix {
                     count.quiet++
                     continue
                 }
+                val clearFrom = loop.start - LYRIC_GUARD_SEC
+                // The deck plays on for at most one loop's length once it lets go, so no more than that need be clear.
+                val clearTo = min(loop.end + min(afterSec, loop.end - loop.start), limitSec)
+                // The lyrics rule a loop out where they place a sung line on it, but never in on their own: they can
+                // miss a line (a chorus left out of the file, an ad-lib, a backing voice) or sit a beat off the cut
+                // they were timed to, and a loop on one of those is a word cut and repeated. The vocal mask has the
+                // last word wherever it has measured the stretch.
+                var byLyrics = false
                 if (sung != null) {
-                    val from = loop.start - LYRIC_GUARD_SEC
-                    val touching = sung.filter { it.start < loop.end && it.end > from }
-                    if (touching.any { it.start < loop.end && it.certainUntil > from }) {
+                    val touching = sung.filter { it.start < clearTo && it.end > clearFrom }
+                    // Only a line whose end the lyrics state is vouched for whole. A line timed by
+                    // its start alone is a guess (its first words are surely sung, its tail may not
+                    // be), and line after line of those covers every loop in a song; the vocal mask
+                    // rules on them instead, and a loop it calls clean is taken.
+                    if (touching.any { it.certainUntil >= it.end }) {
                         count.lyrics++
                         continue
                     }
-                    if (touching.isEmpty()) return Clean(loop.start, loop.end, bars, 0.0, Check.LYRICS)
-                    // Only the guessed tails of open lines reach it: the mask decides those.
-                    val mask = maskStats(analysis.vocalWindows, loop.start - beatSec, loop.end)
-                    if (mask == null) {
-                        count.unmasked++
-                        continue
-                    }
-                    if (mask.share > MAX_SUNG_SHARE || mask.longestRunSec > MAX_SUNG_RUN_SEC) {
-                        count.sung++
-                        continue
-                    }
-                    return Clean(loop.start, loop.end, bars, mask.share, Check.LYRICS_AND_MASK)
+                    byLyrics = touching.isEmpty()
                 }
-                val mask = maskStats(analysis.vocalWindows, loop.start - beatSec, loop.end)
+                if (byLyrics && lyricsDecide) return Clean(loop.start, loop.end, bars, 0.0, Check.LYRICS)
+                val mask = maskStats(analysis.vocalWindows, loop.start - beatSec * MASK_LEAD_BEATS, clearTo)
                 if (mask == null) {
+                    // Unmeasured: the lyrics alone vouch for it when they found nothing there, nothing else can.
+                    if (byLyrics) return Clean(loop.start, loop.end, bars, 0.0, Check.LYRICS)
                     count.unmasked++
                     continue
                 }
@@ -370,7 +526,7 @@ object LoopMix {
                     count.sung++
                     continue
                 }
-                return Clean(loop.start, loop.end, bars, mask.share, Check.MASK)
+                return Clean(loop.start, loop.end, bars, mask.share, if (sung != null) Check.LYRICS_AND_MASK else Check.MASK)
             }
         }
         return null
@@ -477,8 +633,14 @@ object LoopMix {
         /** Beats of the mix proper, in outgoing beats; then the incoming song's settle. */
         val beats: Int = plan.totalBars * 4
         val settleBeats: Int = (SETTLE_BARS * 4 / plan.fold).roundToInt()
-        val rampFrom: Int = plan.enterBars * 4
-        val rampTo: Int = (plan.enterBars + plan.rampBars) * 4
+
+        /**
+         * The tempo moves first, with only the outgoing song to be heard; the incoming one comes in once it has arrived,
+         * at its own tempo, and keeps it. So the incoming song is never heard faster or slower than it is.
+         */
+        val rampFrom: Int = 0
+        val rampTo: Int = plan.rampBars * 4
+        val enterTo: Int = (plan.rampBars + plan.enterBars) * 4
 
         /** Master tempo during outgoing beat [k]. */
         fun tempo(k: Int): Double = when {
@@ -492,14 +654,20 @@ object LoopMix {
             for (k in 0 until beats + settleBeats) times[k + 1] = times[k] + 60 / tempo(k)
         }
 
-        val enterEnd: Double get() = beatTimes[rampFrom]
-        val rampEnd: Double get() = beatTimes[rampTo]
+        /** The tempo has arrived at the incoming song's own: the incoming loop starts to come in. */
+        val arriveAt: Double get() = beatTimes[rampTo]
 
-        /** Middle of the ramp: the app moves to the incoming song. */
-        val handoffAt: Double get() = beatTimes[(rampFrom + rampTo) / 2]
+        /** The incoming loop has come in. */
+        val enterEnd: Double get() = beatTimes[enterTo]
 
-        /** One bar at the tempo mid-ramp: how long the bass swap takes. */
-        val swapBar: Double get() = 4 * 60 / tempo((rampFrom + rampTo) / 2)
+        /** The incoming loop is at full level, after the bass swap. */
+        val fullAt: Double get() = beatTimes[min(enterTo + 2 * 4, beats)]
+
+        /** The bass swap: the app moves to the incoming song. */
+        val handoffAt: Double get() = enterEnd
+
+        /** One bar at the incoming tempo: how long the bass swap takes. */
+        val swapBar: Double get() = 4 * 60 / plan.targetBpm
 
         /** The incoming loop lets go; the outgoing one is silent. */
         val releaseAt: Double get() = beatTimes[beats]
@@ -507,6 +675,23 @@ object LoopMix {
         /** The incoming player takes over here, at this track position. */
         val elementAt: Double get() = beatTimes[beats + settleBeats]
         val elementTrackTime: Double get() = plan.inn.loopEnd + (elementAt - releaseAt)
+
+        /**
+         * The beat at which the outgoing deck lets go of its loop and plays on past the loop's end,
+         * from there to [releaseAt] — the rest of the song, fading, instead of one more repeat that is
+         * cut at the loop's end. One pass fewer than the mix would otherwise loop, and never fewer than
+         * one; [beats] when the mix is no longer than the loop and there is nothing to play on into.
+         */
+        val outReleaseBeat: Int
+            get() = if (plan.outPlaysOn) lastPassEnd else beats
+
+        /** The beat at which the outgoing deck's last full pass of its loop ends. */
+        private val lastPassEnd: Int
+            get() {
+                val per = plan.out.beats
+                val passes = max(1, ceil(beats.toDouble() / per).toInt() - 1)
+                return min(passes * per, beats)
+            }
 
         /** The unwrapped track position each deck plays at beat [k] (for k up to [beats]). */
         fun outPositionAt(k: Int): Double = plan.out.loopStart + k * plan.out.beatSec
@@ -546,7 +731,12 @@ object LoopMix {
         val (k, frac) = clock.beatAt(t)
         if (k >= clock.beats) return null
         return if (side == Side.OUT) {
-            plan.out.loopStart + ((k % plan.out.beats) + frac) * plan.out.beatSec
+            // Past the release beat the outgoing deck has let go and plays on from the loop's end.
+            if (k >= clock.outReleaseBeat && clock.outReleaseBeat < clock.beats) {
+                plan.out.loopEnd + ((k - clock.outReleaseBeat) + frac) * plan.out.beatSec
+            } else {
+                plan.out.loopStart + ((k % plan.out.beats) + frac) * plan.out.beatSec
+            }
         } else {
             plan.inn.loopStart + (((k * plan.fold) % plan.inn.beats) + frac * plan.fold) * plan.inn.beatSec
         }

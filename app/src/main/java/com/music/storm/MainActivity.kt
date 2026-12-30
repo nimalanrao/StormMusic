@@ -52,7 +52,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -309,21 +311,7 @@ import com.music.storm.ui.components.FrostedTopBar
 import com.music.storm.ui.components.LastfmLoginAlert
 import com.music.storm.ui.components.LocalAppBackdrop
 import com.music.storm.ui.components.LocalLiquidGlassEnabled
-import com.music.storm.ui.components.convxglass.LocalConvxAppBackdrop
-import com.music.storm.ui.components.convxglass.LocalConvxGlassConfig
-import com.music.storm.ui.components.convxglass.LocalConvxPooledGlass
-import com.music.storm.ui.components.convxglass.PooledGlass
-import com.music.storm.ui.components.convxglass.backdrop.GlassPoolScale
-import com.music.storm.ui.components.convxglass.backdrop.backdrops.LayerBackdrop as ConvxLayerBackdrop
-import com.music.storm.ui.components.convxglass.backdrop.backdrops.layerBackdrop as convxLayerBackdrop
-import com.music.storm.ui.components.convxglass.backdrop.backdrops.rememberLayerBackdrop as rememberConvxLayerBackdrop
-import com.music.storm.ui.components.convxglass.backdrop.effects.blur as convxPoolBlur
-import com.music.storm.ui.components.convxglass.backdrop.effects.colorControls as convxPoolColorControls
-import com.music.storm.ui.components.convxglass.backdrop.glassPool
-import com.music.storm.ui.components.convxglass.backdrop.rememberGlassPool
-import com.music.storm.ui.components.convxglass.glassSaturation
-import com.music.storm.ui.components.convxglass.isConvxGlassSupported
-import com.music.storm.ui.components.convxglass.rememberStormGlassConfig
+import com.music.storm.ui.components.PageTitlesInBar
 import com.music.storm.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.storm.ui.components.backdrop.backdrops.layerBackdrop
 import com.music.storm.ui.components.backdrop.backdrops.rememberLayerBackdrop
@@ -622,7 +610,8 @@ class MainActivity : AppCompatActivity() {
                                             val s = 1f - 0.06f * d
                                             scaleX = s
                                             scaleY = s
-                                            shape = RoundedCornerShape(26.dp * d)
+                                            // Pre-curved 44dp corners from the very first frame of depth scaling.
+                                            shape = RoundedCornerShape(44.dp)
                                             clip = true
                                         }
                                     },
@@ -720,14 +709,15 @@ private fun StormApp(
     val clipboard = LocalClipboardManager.current
     val hazeState = remember { HazeState() }
     val glasmioPlayerBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop()
-    // Unified Liquid Glass flag & engine mode: Legacy (BitChord) vs. Advanced (Convx + Glasmio).
-    val glassActive = LocalLiquidGlassEnabled.current && isGlassSupported()
+    // Unified 4-way visual mode: Low End / Legacy / Glasmio / Auren.
     val liquidGlassMode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
+    val glassActive = LocalLiquidGlassEnabled.current && isGlassSupported() &&
+        liquidGlassMode != com.music.storm.data.settings.LiquidGlassMode.LOW_END
     val useLegacyGlass = glassActive && (
         liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.LEGACY ||
-            liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.ZENITH
+            liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.AUREN
         )
-    val useAdvancedGlass = glassActive && liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.ADVANCED
+    val useAdvancedGlass = glassActive && liquidGlassMode == com.music.storm.data.settings.LiquidGlassMode.GLASMIO
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
     val glassSamplesBackdrop = glassActive && !reduceDynamicBlur
@@ -3418,7 +3408,27 @@ private fun StormApp(
         // drawn over a page, then the alerts drawn over everything. Each sheet
         // and dialog further down registers its own handler as it opens, and
         // so outranks all of these while it is up.
-        BackHandler(enabled = canGoBack, onBack = goBack)
+        // Predictive swipe-back depth effect (left OR right edge) with pre-curved 44dp corners
+        // already applied before the page even starts curving, plus smooth depth scale & shift.
+        val backDragProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+        var backDragEdge by remember { mutableIntStateOf(0) }
+        androidx.activity.compose.PredictiveBackHandler(enabled = canGoBack) { progressFlow ->
+            try {
+                progressFlow.collect { event ->
+                    backDragEdge = event.swipeEdge
+                    if (!reducePlayerMotion) {
+                        backDragProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                    }
+                }
+                backDragProgress.snapTo(0f)
+                goBack()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                backDragProgress.animateTo(
+                    0f,
+                    androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 340f),
+                )
+            }
+        }
         // Replay's stories and its share sheet are drawn over everything, and
         // unwind in the order they were opened. Only while there is a summary
         // to draw them from — otherwise back would spend a step closing
@@ -3556,24 +3566,41 @@ private fun StormApp(
                                         targetId >= initId
                                     }
                                 }
+                                val pushSpec = tween<IntOffset>(320, easing = com.music.storm.ui.navigation.StackPushEasing)
+                                val scaleSpec = tween<Float>(320, easing = com.music.storm.ui.navigation.StackPushEasing)
                                 if (opening) {
-                                    (slideInHorizontally(
-                                        animationSpec = tween(300, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { (it * 0.24f).toInt() },
-                                    ) + fadeIn(tween(260, easing = FastOutSlowInEasing))) togetherWith
-                                        (slideOutHorizontally(
-                                            animationSpec = tween(300, easing = FastOutSlowInEasing),
-                                            targetOffsetX = { -(it * 0.12f).toInt() },
-                                        ) + fadeOut(tween(220, easing = FastOutSlowInEasing)))
+                                    (slideInHorizontally(pushSpec) { it } +
+                                        fadeIn(tween(220))) togetherWith
+                                        (slideOutHorizontally(pushSpec) { -it / 3 } +
+                                            androidx.compose.animation.scaleOut(scaleSpec, targetScale = 0.94f) +
+                                            fadeOut(tween(260)))
                                 } else {
-                                    (slideInHorizontally(
-                                        animationSpec = tween(300, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { -(it * 0.12f).toInt() },
-                                    ) + fadeIn(tween(260, easing = FastOutSlowInEasing))) togetherWith
-                                        (slideOutHorizontally(
-                                            animationSpec = tween(300, easing = FastOutSlowInEasing),
-                                            targetOffsetX = { (it * 0.24f).toInt() },
-                                        ) + fadeOut(tween(220, easing = FastOutSlowInEasing)))
+                                    (slideInHorizontally(pushSpec) { -it / 3 } +
+                                        androidx.compose.animation.scaleIn(scaleSpec, initialScale = 0.94f) +
+                                        fadeIn(tween(240))) togetherWith
+                                        (slideOutHorizontally(pushSpec) { it } +
+                                            androidx.compose.animation.scaleOut(scaleSpec, targetScale = 0.96f) +
+                                            fadeOut(tween(220)))
+                                }
+                            }
+                            !reducePlayerMotion -> {
+                                val isPop = target is AppDestination.Tab && initial !is AppDestination.Tab
+                                val pushSpec = tween<IntOffset>(300, easing = com.music.storm.ui.navigation.StackPushEasing)
+                                val scaleSpec = tween<Float>(300, easing = com.music.storm.ui.navigation.StackPushEasing)
+                                if (isPop) {
+                                    (slideInHorizontally(pushSpec) { -it / 4 } +
+                                        androidx.compose.animation.scaleIn(scaleSpec, initialScale = 0.95f) +
+                                        fadeIn(tween(200))) togetherWith
+                                        (slideOutHorizontally(pushSpec) { it } +
+                                            androidx.compose.animation.scaleOut(scaleSpec, targetScale = 0.96f) +
+                                            fadeOut(tween(200)))
+                                } else {
+                                    (slideInHorizontally(pushSpec) { it / 3 } +
+                                        androidx.compose.animation.scaleIn(scaleSpec, initialScale = 0.96f) +
+                                        fadeIn(tween(220))) togetherWith
+                                        (slideOutHorizontally(pushSpec) { -it / 5 } +
+                                            androidx.compose.animation.scaleOut(scaleSpec, targetScale = 0.95f) +
+                                            fadeOut(tween(200)))
                                 }
                             }
                             else -> fadeIn(tween(180)) togetherWith fadeOut(tween(180))
@@ -4564,8 +4591,22 @@ private fun StormApp(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val applyBlur = settingsBlurHolder[0] && !reducePlayerMotion && !reduceDynamicBlur && pageBlurProgress > 0.01f
-                                renderEffect = if (applyBlur) safeBlurRenderEffect(pageBlurProgress * 14.dp.toPx()) else null
+                                val drag = backDragProgress.value
+                                val transitioning = pageBlurProgress > 0.01f && !reducePlayerMotion
+                                if (drag > 0.001f) {
+                                    val dir = if (backDragEdge == 1) -1f else 1f
+                                    val s = 1f - 0.08f * drag
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = dir * size.width * 0.28f * drag
+                                    // Pre-curved 44dp corners immediately from pixel 1 of swipe-back.
+                                    shape = RoundedCornerShape(44.dp)
+                                    clip = true
+                                } else if (transitioning) {
+                                    // Pre-curved 44dp corners while pages animate in/out in depth.
+                                    shape = RoundedCornerShape(44.dp)
+                                    clip = true
+                                }
                             },
                     ) {
                         CompositionLocalProvider(
@@ -4643,11 +4684,77 @@ private fun StormApp(
                 } else if (topFadeAlpha > 0.001f) {
                     TopFadeBlur(
                         hazeState = hazeState,
-                        pageColor = chromePageColor,
+                        pageColor = { chromePageColor },
+                        backdrop = if (useLegacyGlass) appBackdrop else null,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .graphicsLayer { alpha = topFadeAlpha },
                     )
+                }
+
+                // 1:1 Auden collapsing top-center header titles on scroll (Settings & sub-pages).
+                PageTitlesInBar(
+                    shown = route.isSettingsHierarchy() ||
+                        route is AppRoute.SettingsChoice ||
+                        route == AppRoute.AdvancedLiquidGlass,
+                )
+
+                // Smooth collapsing top-center header on scroll for Playlist, Album, and Artist pages.
+                val detailBarTitleVisible = detail != null && detailScrolled && detailActiveShelf == null && route == null
+                val detailBarProgress by animateFloatAsState(
+                    targetValue = if (detailBarTitleVisible) 1f else 0f,
+                    animationSpec = if (reducePlayerMotion) snap() else spring(dampingRatio = 1f, stiffness = 300f),
+                    label = "detailTopBarTitle",
+                )
+                if (detail != null && detailBarProgress > 0.01f) {
+                    val topBarCenterY = com.music.storm.ui.components.topBarHeight() -
+                        com.music.storm.ui.components.TopBarContentHeight / 2
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(com.music.storm.ui.components.topBarHeight())
+                            .padding(
+                                top = topBarCenterY - 18.dp,
+                                start = 72.dp,
+                                end = 72.dp,
+                            )
+                            .graphicsLayer {
+                                alpha = detailBarProgress
+                                translationY = (1f - detailBarProgress) * 14.dp.toPx()
+                                val s = 0.88f + 0.12f * detailBarProgress
+                                scaleX = s
+                                scaleY = s
+                            },
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (detail.type == BrowseType.ARTIST && !detail.thumbnailUrl.isNullOrBlank()) {
+                                coil3.compose.AsyncImage(
+                                    model = detail.thumbnailUrl,
+                                    contentDescription = null,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                                )
+                            }
+                            Text(
+                                text = detail.title,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                    fontSize = 17.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
 
                 FrostedTopBar(
@@ -5690,6 +5797,7 @@ private fun StormApp(
             val studioStyles = remember(mochyModulesEnabledForStudio, mochyStyles) {
                 val builtIns = listOf(
                     com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.DEFAULT),
+                    com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.AUREN),
                     com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.POSTER),
                     com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.MELZO),
                 )
@@ -5838,10 +5946,10 @@ private fun StormApp(
                         ) {
                             val liveOwnsFlagshipBounds = studio.engaged &&
                                 activeMochyKeyForStudio == null &&
+                                activePlayerThemeForSnap == PlayerTheme.DEFAULT &&
                                 studio.livePage == studioStyles.indexOfFirst {
                                     (it as? com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn)?.theme == PlayerTheme.DEFAULT
-                                } &&
-                                activePlayerThemeForSnap == PlayerTheme.DEFAULT
+                                }
                             CompositionLocalProvider(
                                 LocalPlayerDock provides activeDock,
                                 LocalPlayerGlasmioBackdrop provides glasmioPlayerBackdrop,
@@ -5943,6 +6051,7 @@ private fun StormApp(
                             onImported = { imported ->
                                 val updated = listOf(
                                     com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.DEFAULT),
+                                    com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.AUREN),
                                     com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.POSTER),
                                     com.music.storm.ui.player.studio.PlayerStyleOption.BuiltIn(PlayerTheme.MELZO),
                                 ) + com.music.storm.data.mochy.MochyThemeRegistry.styles.value.map {
@@ -6854,101 +6963,16 @@ private fun StormApp(
         }
 
         if (showLastfmLogin) {
-            var lastfmToken by remember { mutableStateOf<String?>(null) }
-            var lastfmError by remember { mutableStateOf<String?>(null) }
-            var lastfmStarting by remember { mutableStateOf(false) }
-            val openLastfmPage: (String) -> Unit = { token ->
-                runCatching {
-                    val uri = android.net.Uri.parse(LastFM.getAuthUrl(token))
-                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                }
-            }
-            LastfmLoginAlert(
+            LastfmSignInHost(
                 hazeState = hazeState,
-                waiting = lastfmToken != null,
-                error = lastfmError,
-                onSignIn = {
-                    lastfmError = null
-                    lastfmToken?.let { openLastfmPage(it); return@LastfmLoginAlert }
-                    if (lastfmStarting) return@LastfmLoginAlert
-                    lastfmStarting = true
-                    scope.launch {
-                        val token = runCatching {
-                            LastFM.initialize(
-                                apiKey = AppSettings.lastfmApiKey.value,
-                                secret = AppSettings.lastfmSecret.value,
-                            )
-                            LastFM.getToken().getOrThrow().token
-                        }.getOrElse { e ->
-                            lastfmError = e.message ?: context.getString(R.string.login_failed)
-                            lastfmStarting = false
-                            return@launch
-                        }
-                        lastfmStarting = false
-                        lastfmToken = token
-                        openLastfmPage(token)
-                        LastFM.awaitSession(token)
-                            .onSuccess { auth ->
-                                AppSettings.setLastfmSessionKey(auth.session.key)
-                                AppSettings.setLastfmUsername(auth.session.name)
-                                AppSettings.setLastfmEnabled(true)
-                                showLastfmLogin = false
-                            }
-                            .onFailure { e ->
-                                lastfmToken = null
-                                lastfmError = if ((e as? LastFM.LastFmException)?.code == LastFM.ERROR_TOKEN_EXPIRED) {
-                                    context.getString(R.string.lastfm_sign_in_expired)
-                                } else {
-                                    e.message ?: context.getString(R.string.login_failed)
-                                }
-                            }
-                    }
-                },
-                onDismiss = { showLastfmLogin = false },
+                onClose = { showLastfmLogin = false },
             )
         }
 
         if (showResonanceLogin) {
-            var serverInput by remember { mutableStateOf(AppSettings.resonanceServer.value) }
-            var userInput by remember { mutableStateOf(AppSettings.resonanceUsername.value) }
-            var keyInput by remember { mutableStateOf(AppSettings.resonanceApiKey.value) }
-            var resError by remember { mutableStateOf<String?>(null) }
-            var resLoading by remember { mutableStateOf(false) }
-            com.music.storm.ui.components.ResonanceLoginAlert(
+            com.music.storm.ui.components.ResonanceLoginDialog(
                 hazeState = hazeState,
-                serverInput = serverInput,
-                onServerInputChange = { serverInput = it; resError = null },
-                usernameInput = userInput,
-                onUsernameInputChange = { userInput = it; resError = null },
-                apiKeyInput = keyInput,
-                onApiKeyInputChange = { keyInput = it; resError = null },
-                error = resError,
-                loading = resLoading,
-                onSave = {
-                    val s = serverInput.trim()
-                    val u = userInput.trim()
-                    val k = keyInput.trim()
-                    if (s.isBlank() || k.isBlank()) {
-                        resError = context.getString(R.string.resonance_enter_details)
-                        return@ResonanceLoginAlert
-                    }
-                    resLoading = true
-                    resError = null
-                    scope.launch {
-                        val valid = runCatching {
-                            com.music.storm.data.scrobbling.ResonanceManager.checkCredentials(s, u, k)
-                        }.getOrDefault(false)
-                        if (valid) {
-                            AppSettings.setResonanceCredentials(s, u, k)
-                            AppSettings.setResonanceEnabled(true)
-                            showResonanceLogin = false
-                        } else {
-                            resError = context.getString(R.string.resonance_invalid)
-                        }
-                        resLoading = false
-                    }
-                },
-                onDismiss = { if (!resLoading) showResonanceLogin = false },
+                onClose = { showResonanceLogin = false },
             )
         }
 
@@ -7799,3 +7823,90 @@ private suspend fun LazyListState.scrollToTopEased() {
 
 /** Safely converts a nullable Float to non-null, defaulting to 0f for null. */
 private fun Float?.orZero(): Float = this ?: 0f
+
+/**
+ * Last.fm web sign-in alert and polling host. Kept in its own composable so
+ * dismissing the dialog cancels polling cleanly.
+ */
+@Composable
+private fun LastfmSignInHost(hazeState: HazeState, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val loginScope = rememberCoroutineScope()
+    val savedKey by AppSettings.lastfmApiKey.collectAsStateWithLifecycle()
+    val savedSecret by AppSettings.lastfmSecret.collectAsStateWithLifecycle()
+    val needsCredentials = savedKey.isBlank() || savedSecret.isBlank()
+    var apiKeyInput by remember { mutableStateOf(savedKey) }
+    var secretInput by remember { mutableStateOf(savedSecret) }
+    var lastfmToken by remember { mutableStateOf<String?>(null) }
+    var lastfmError by remember { mutableStateOf<String?>(null) }
+    var lastfmStarting by remember { mutableStateOf(false) }
+
+    fun openLastfmPage(token: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(LastFM.getAuthUrl(token))))
+        }.onFailure { lastfmError = it.message ?: context.getString(R.string.login_failed) }
+    }
+
+    LastfmLoginAlert(
+        hazeState = hazeState,
+        waiting = lastfmToken != null,
+        error = lastfmError,
+        needsApiCredentials = needsCredentials,
+        apiKeyInput = apiKeyInput,
+        onApiKeyInputChange = { apiKeyInput = it; lastfmError = null },
+        secretInput = secretInput,
+        onSecretInputChange = { secretInput = it; lastfmError = null },
+        onSignIn = {
+            lastfmError = null
+            lastfmToken?.let { openLastfmPage(it); return@LastfmLoginAlert }
+            if (lastfmStarting) return@LastfmLoginAlert
+            lastfmStarting = true
+            loginScope.launch {
+                val effectiveKey = if (needsCredentials) apiKeyInput.trim() else savedKey.trim()
+                val effectiveSecret = if (needsCredentials) secretInput.trim() else savedSecret.trim()
+                val token = runCatching {
+                    if (needsCredentials && effectiveKey.isNotBlank() && effectiveSecret.isNotBlank()) {
+                        AppSettings.setLastfmApiKey(effectiveKey)
+                        AppSettings.setLastfmSecret(effectiveSecret)
+                    }
+                    LastFM.configure(
+                        endpoint = AppSettings.lastfmEndpoint.value.ifBlank { LastFM.DEFAULT_API_ENDPOINT },
+                        apiKey = effectiveKey,
+                        secret = effectiveSecret,
+                        sessionKey = null,
+                    )
+                    require(effectiveKey.isNotBlank() && effectiveSecret.isNotBlank()) {
+                        "Last.fm API credentials are not configured for this build"
+                    }
+                    LastFM.getToken().getOrThrow().token
+                }.getOrElse { e ->
+                    lastfmError = e.message ?: context.getString(R.string.login_failed)
+                    lastfmStarting = false
+                    return@launch
+                }
+                lastfmStarting = false
+                lastfmToken = token
+                openLastfmPage(token)
+                LastFM.awaitSession(token)
+                    .onSuccess { auth ->
+                        AppSettings.setLastfmSessionKey(auth.session.key)
+                        AppSettings.setLastfmUsername(auth.session.name)
+                        AppSettings.setLastfmEnabled(true)
+                        AppSettings.setLastfmScrobbleEnabled(true)
+                        AppSettings.setLastfmNowPlaying(true)
+                        onClose()
+                    }
+                    .onFailure { e ->
+                        lastfmToken = null
+                        lastfmError =
+                            if ((e as? LastFM.LastFmException)?.code == LastFM.ERROR_TOKEN_EXPIRED) {
+                                context.getString(R.string.lastfm_sign_in_expired)
+                            } else {
+                                e.message ?: context.getString(R.string.login_failed)
+                            }
+                    }
+            }
+        },
+        onDismiss = onClose,
+    )
+}

@@ -56,10 +56,30 @@ object DownloadStore {
 
     private const val TAG = "Storm"
 
-    /** The subfolder of Music that everything lands in. */
+    /** The subfolder of Downloads that everything lands in (`Downloads/Storm/...`). */
     const val FOLDER = "Storm"
 
-    private val relativePath = "${Environment.DIRECTORY_MUSIC}/$FOLDER"
+    private val baseRelativePath = "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER"
+
+    /**
+     * Organizes downloads nicely into folders under `Downloads/Storm/`:
+     * - `Downloads/Storm/<Artist>/<Album>` when both artist and album are present
+     * - `Downloads/Storm/<Artist>` when only artist is present
+     * - `Downloads/Storm/Singles` otherwise
+     */
+    fun subFolderFor(song: Song?): String {
+        if (song == null) return ""
+        val artist = sanitise(song.artist).take(60).trimEnd()
+        val album = sanitise(song.albumName.orEmpty()).take(60).trimEnd()
+        return when {
+            artist.isNotEmpty() && album.isNotEmpty() -> "$artist/$album"
+            artist.isNotEmpty() -> artist
+            else -> "Singles"
+        }
+    }
+
+    private fun relativePathFor(subFolder: String): String =
+        if (subFolder.isBlank()) baseRelativePath else "$baseRelativePath/$subFolder"
 
     /**
      * Whether saving needs `WRITE_EXTERNAL_STORAGE` asked for at runtime.
@@ -90,22 +110,30 @@ object DownloadStore {
      * the other. The reservation closes the gap between choosing and writing,
      * and is released by [Pending.commit] or [Pending.abort].
      */
-    fun reserveAndBegin(context: Context, baseName: String, mimeType: String): Pending = synchronized(nameLock) {
+    fun reserveAndBegin(
+        context: Context,
+        baseName: String,
+        mimeType: String,
+        subFolder: String = "",
+    ): Pending = synchronized(nameLock) {
         val dot = baseName.lastIndexOf('.')
         val stem = if (dot > 0) baseName.substring(0, dot) else baseName
         val extension = if (dot > 0) baseName.substring(dot) else ""
         var candidate = baseName
         var suffix = 2
-        while (candidate in reservedNames || existing(context, candidate) != null) {
+        val reserveKey = if (subFolder.isBlank()) candidate else "$subFolder/$candidate"
+        var key = reserveKey
+        while (key in reservedNames || existing(context, candidate, subFolder) != null) {
             candidate = "$stem (${suffix++})$extension"
+            key = if (subFolder.isBlank()) candidate else "$subFolder/$candidate"
         }
-        reservedNames += candidate
+        reservedNames += key
         try {
-            begin(context, candidate, mimeType).also { pending ->
-                pending.releaseReservation = { synchronized(nameLock) { reservedNames.remove(candidate) } }
+            begin(context, candidate, mimeType, subFolder).also { pending ->
+                pending.releaseReservation = { synchronized(nameLock) { reservedNames.remove(key) } }
             }
         } catch (t: Throwable) {
-            reservedNames.remove(candidate)
+            reservedNames.remove(key)
             throw t
         }
     }
@@ -263,27 +291,28 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
      * taps download twice gets two copies rather than being told they already
      * have one.
      */
-    fun existing(context: Context, name: String): Uri? =
+    fun existing(context: Context, name: String, subFolder: String = ""): Uri? =
         if (!AppSettings.exportDownloads.value) {
-            privateFile(context, name).takeIf { it.exists() }?.let(Uri::fromFile)
+            privateFile(context, name, subFolder).takeIf { it.exists() }?.let(Uri::fromFile)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            mediaStoreEntry(context, name)
+            mediaStoreEntry(context, name, subFolder)
         } else {
-            legacyFile(name).takeIf { it.exists() }?.let(Uri::fromFile)
+            legacyFile(name, subFolder).takeIf { it.exists() }?.let(Uri::fromFile)
         }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun mediaStoreEntry(context: Context, name: String): Uri? = runCatching {
+    private fun mediaStoreEntry(context: Context, name: String, subFolder: String = ""): Uri? = runCatching {
+        val relLike = if (subFolder.isBlank()) "%$FOLDER%" else "%$FOLDER/$subFolder%"
         context.contentResolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             arrayOf(MediaStore.MediaColumns._ID),
             "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
                 "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-            arrayOf(name, "%$FOLDER%"),
+            arrayOf(name, relLike),
             null,
         )?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI.buildUpon()
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI.buildUpon()
                 .appendPath(cursor.getLong(0).toString())
                 .build()
         }
@@ -399,10 +428,10 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
      *   made — a failure worth surfacing, since every one of them means the
      *   download cannot start rather than that it might not finish.
      */
-    fun begin(context: Context, name: String, mimeType: String): Pending {
+    fun begin(context: Context, name: String, mimeType: String, subFolder: String = ""): Pending {
         requireFreeSpace(StatFs(freeSpacePath(context)).availableBytes, MIN_FREE_BYTES)
         if (!AppSettings.exportDownloads.value) {
-            val target = privateFile(context, name)
+            val target = privateFile(context, name, subFolder)
             val folder = target.parentFile ?: error("No download folder")
             if (!folder.exists() && !folder.mkdirs()) error("Could not create ${folder.path}")
             val part = File(folder, ".$name.part")
@@ -413,27 +442,20 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePathFor(subFolder))
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            // A MIME type the audio collection doesn't recognise is not a null
-            // return but an IllegalArgumentException thrown from inside the
-            // resolver, several frames away from anything that names the
-            // download it belongs to. Every type written here came from
-            // [storable] or from the stream resolver, so landing in this branch
-            // means one of those two is wrong about this device — worth saying
-            // in those words the first time it happens again.
             val uri = runCatching {
-                context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             }.getOrElse { cause ->
                 Log.w(TAG, "the media store refused $mimeType for $name: ${cause.message}")
-                error("Android won't store ${name.substringAfterLast('.', mimeType)} files in Music")
-            } ?: error("Could not create $name in Music")
+                error("Android won't store ${name.substringAfterLast('.', mimeType)} files in Downloads/Storm")
+            } ?: error("Could not create $name in Downloads/Storm")
             return Pending(context, uri, name, part = null, target = null)
         }
 
-        val target = legacyFile(name)
-        val folder = target.parentFile ?: error("No Music folder on this device")
+        val target = legacyFile(name, subFolder)
+        val folder = target.parentFile ?: error("No Downloads folder on this device")
         if (!folder.exists() && !folder.mkdirs()) error("Could not create ${folder.path}")
         val part = File(folder, "$name.part")
         part.delete()
@@ -441,10 +463,11 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
     }
 
     @Suppress("DEPRECATION")
-    private fun legacyFile(name: String) = File(
-        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), FOLDER),
-        name,
-    )
+    private fun legacyFile(name: String, subFolder: String = ""): File {
+        val base = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), FOLDER)
+        val dir = if (subFolder.isBlank()) base else File(base, subFolder)
+        return File(dir, name)
+    }
 
     /**
      * The volume a download is about to be written to.
@@ -538,6 +561,9 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
             context.filesDir.path
         }
 
-    private fun privateFile(context: Context, name: String) =
-        File(File(context.filesDir, "downloads"), name)
+    private fun privateFile(context: Context, name: String, subFolder: String = ""): File {
+        val base = File(context.filesDir, "downloads")
+        val dir = if (subFolder.isBlank()) base else File(base, subFolder)
+        return File(dir, name)
+    }
 }

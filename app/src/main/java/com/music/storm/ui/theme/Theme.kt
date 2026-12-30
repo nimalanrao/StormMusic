@@ -386,6 +386,9 @@ fun StormTheme(
         isDark = darkTheme || isMelzoTheme,
         accent = if (isMelzoTheme) MelzoAccent else if (darkTheme) Color.White else Color.Black,
     )
+    androidx.compose.runtime.SideEffect {
+        com.music.storm.ui.components.GlassTint.accent = stormColorScheme.primary
+    }
     val resolvedContainerBase = if (customGlassSurfaceTint != 0) Color(customGlassSurfaceTint) else baseGlassColors.container
     val resolvedContainerAlpha = (baseGlassColors.container.alpha * glassTintStrength.coerceIn(
         AppSettings.MIN_GLASS_TINT_STRENGTH,

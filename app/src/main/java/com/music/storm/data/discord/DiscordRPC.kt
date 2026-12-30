@@ -36,9 +36,9 @@ class DiscordRPC(
     token: String,
 ) : KizzyRPC(
     token = token,
-    os = "Android",
-    browser = "Discord Android",
-    device = android.os.Build.DEVICE,
+    os = SuperProperties.OS,
+    browser = SuperProperties.BROWSER,
+    device = "",
     userAgent = SuperProperties.userAgent,
     superPropertiesBase64 = SuperProperties.superPropertiesBase64,
 ) {
@@ -147,10 +147,10 @@ class DiscordRPC(
         context.getString(R.string.app_name).removeSuffix(" Dev")
 
     companion object {
-        const val PROJECT_URL = "https://github.com/kushagrasinghx/BitChord"
+        const val PROJECT_URL = "https://github.com/nimalanrao/StormMusic"
 
         const val DEFAULT_BUTTON_1 = "Listen on YouTube Music"
-        const val DEFAULT_BUTTON_2 = "Visit BitChord"
+        const val DEFAULT_BUTTON_2 = "Visit Storm"
 
         /** Discord draws the sleeve at roughly 96dp; 480px covers it on any density. */
         private const val ART_PX = 480

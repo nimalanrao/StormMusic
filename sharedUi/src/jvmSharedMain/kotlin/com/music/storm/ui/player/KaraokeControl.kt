@@ -1,16 +1,18 @@
 package com.music.storm.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,19 +29,29 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicExternalOn
 import androidx.compose.material.icons.rounded.Piano
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +94,12 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.storm.data.lyrics.LyricLine
+import com.music.storm.data.lyrics.LyricsSource
+import com.music.storm.ui.components.optimizedHazeEffect
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 import com.music.storm.sharedui.resources.Res
 import com.music.storm.sharedui.resources.karaoke_device_too_slow
 import com.music.storm.sharedui.resources.karaoke_failed
@@ -100,9 +118,8 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 /**
- * The lyrics view's buttons, one side at a time. With Karaoke off in Settings it is the
- * layout from before Karaoke: romanization on the left, translation on the right. With it
- * on, the two that change how the words read share the left and the mic has the right.
+ * All lyrics controls — Lyrics (provider & timing), Karaoke, Translation, and
+ * Romanization — consolidated under one blurred circular glass button on the right.
  */
 @Composable
 internal fun LyricsToggles(
@@ -114,36 +131,769 @@ internal fun LyricsToggles(
     onKaraokeTouch: () -> Unit = {},
     karaokeSheetOpen: Boolean = false,
     onOpenKaraokeSheet: (() -> Unit)? = null,
+    hazeState: HazeState? = null,
+    lyricsSource: LyricsSource? = null,
+    onOpenLyricsProviders: (() -> Unit)? = null,
+    onOpenLyricsOffset: (() -> Unit)? = null,
 ) {
-    val hasLyrics = enabled && !lyrics.isNullOrEmpty()
-    val translate = @Composable {
-        TranslationToggleButton(
-            state = translation.translationState,
-            showingTranslation = translation.showingTranslation,
-            enabled = hasLyrics,
-            onClick = translation.toggleTranslation,
+    // Everything lives under the single right-side blurred circle button now.
+    if (left) return
+    LyricsToolsButton(
+        translation = translation,
+        lyrics = lyrics,
+        karaoke = karaoke,
+        enabled = enabled,
+        hazeState = hazeState,
+        lyricsSource = lyricsSource,
+        menuOpen = karaokeSheetOpen,
+        onToggleMenu = onOpenKaraokeSheet,
+        onOpenLyricsProviders = onOpenLyricsProviders,
+        onOpenLyricsOffset = onOpenLyricsOffset,
+        onTouch = onKaraokeTouch,
+    )
+}
+
+/**
+ * Single larger blurred circular glass button on the right side of the lyrics panel
+ * that houses Lyrics (provider & sync offset), Translation, Romanization, and Karaoke
+ * inside a 1:1 Glasmio Liquid Glass menu with switches.
+ *
+ * The icon stays fixed as the Lyrics glyph and does not bounce or swap when toggled.
+ */
+@OptIn(ExperimentalHazeApi::class)
+@Composable
+internal fun LyricsToolsButton(
+    translation: LyricsTranslationUi,
+    lyrics: List<LyricLine>?,
+    karaoke: Boolean,
+    enabled: Boolean = true,
+    hazeState: HazeState? = null,
+    lyricsSource: LyricsSource? = null,
+    menuOpen: Boolean = false,
+    onToggleMenu: (() -> Unit)? = null,
+    onOpenLyricsProviders: (() -> Unit)? = null,
+    onOpenLyricsOffset: (() -> Unit)? = null,
+    onTouch: () -> Unit = {},
+) {
+    val settings = PlayerSettings
+    val karaokeOn by settings.karaokeEnabled.collectAsStateWithLifecycle()
+    val karaokeStatus by settings.karaokeStatus.collectAsStateWithLifecycle()
+    val karaokeProgress by settings.karaokeProgress.collectAsStateWithLifecycle()
+    val karaokeEngineMode by settings.karaokeEngineMode.collectAsStateWithLifecycle()
+    val karaokeMix by settings.karaokeMix.collectAsStateWithLifecycle()
+    val karaokeUnsupported by settings.karaokeUnsupported.collectAsStateWithLifecycle()
+    val lyricsOffsetMs by settings.lyricsOffsetMs.collectAsStateWithLifecycle()
+    val reduceDynamicBlur by settings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val haptics = rememberHaptics()
+
+    var localOpen by remember { mutableStateOf(false) }
+    var anchorBounds by remember { mutableStateOf<Rect?>(null) }
+    val isOpen = if (onToggleMenu != null) menuOpen else localOpen
+    val closeMenu: () -> Unit = {
+        onTouch()
+        if (onToggleMenu != null) {
+            if (menuOpen) onToggleMenu()
+        } else {
+            localOpen = false
+        }
+    }
+
+    LaunchedEffect(isOpen) {
+        if (isOpen) onTouch()
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val glassRim = remember {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.44f),
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.28f),
+            ),
         )
     }
-    when {
-        left -> Row(verticalAlignment = Alignment.Top) {
-            RomanizationToggleButton(
-                state = translation.romanizationState,
-                showingRomanization = translation.showingRomanization,
-                enabled = hasLyrics,
-                onClick = translation.toggleRomanization,
+    val blurModifier = if (hazeState != null && !reduceDynamicBlur) {
+        Modifier.optimizedHazeEffect(
+            state = hazeState,
+            style = HazeStyle(
+                backgroundColor = Color.Transparent,
+                tints = listOf(HazeTint(Color(0xFF1A1A20).copy(alpha = 0.36f))),
+                blurRadius = 22.dp,
+                noiseFactor = 0f,
+                fallbackTint = HazeTint(Color(0xFF1E1E24).copy(alpha = 0.62f)),
+            ),
+        ) {
+            canDrawArea = { true }
+        }
+    } else {
+        Modifier.background(Color(0xFF1E1E24).copy(alpha = 0.62f))
+    }
+
+    val hasLyrics = !lyrics.isNullOrEmpty()
+    val transLoading = translation.translationState is LyricsTranslationUiState.Loading
+    val transSame = translation.translationState is LyricsTranslationUiState.SameLanguage
+    val romLoading = translation.romanizationState is LyricsTranslationUiState.Loading
+    val romSame = translation.romanizationState is LyricsTranslationUiState.SameLanguage
+
+    val frost = LocalPlayerFrost.current
+    Box(contentAlignment = Alignment.Center) {
+        // Static blurred / Auren Liquid Glass circle button (no bounce, fixed Lyrics icon)
+        val circleModifier = if (frost != null) {
+            with(frost) {
+                Modifier.playerGlassCircle(CircleShape) {
+                    clip(CircleShape)
+                        .then(blurModifier)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.16f),
+                                    Color.White.copy(alpha = 0.05f),
+                                ),
+                            ),
+                        )
+                        .border(width = 1.dp, brush = glassRim, shape = CircleShape)
+                }
+            }
+        } else {
+            Modifier
+                .clip(CircleShape)
+                .then(blurModifier)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.16f),
+                            Color.White.copy(alpha = 0.05f),
+                        ),
+                    ),
+                )
+                .border(width = 1.dp, brush = glassRim, shape = CircleShape)
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(46.dp)
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) anchorBounds = coords.boundsInWindow()
+                }
+                .then(circleModifier)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                    indication = null,
+                ) {
+                    onTouch()
+                    haptics.play(Haptic.Tap)
+                    if (onToggleMenu != null) {
+                        onToggleMenu()
+                    } else {
+                        localOpen = !localOpen
+                    }
+                }
+                .semantics { contentDescription = "Lyrics, Karaoke, Translation and Romanization" },
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lyrics,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.94f),
+                modifier = Modifier.size(22.dp),
             )
-            if (karaoke) {
-                Spacer(Modifier.width(8.dp))
-                translate()
+        }
+
+        // On Android, delegate 1:1 to Glasmio's Liquid Menu popover (`IosMenuPopover` + `GlasmioSwitch`).
+        val hostHandled = PlayerPlatform.host.LyricsToolsMenu(
+            open = isOpen,
+            anchor = anchorBounds,
+            hazeState = hazeState,
+            lyricsSource = lyricsSource,
+            hasLyrics = hasLyrics,
+            karaokeFeature = karaoke,
+            showingTranslation = translation.showingTranslation,
+            translationLoading = transLoading,
+            translationSameLanguage = transSame,
+            onToggleTranslation = {
+                onTouch()
+                translation.toggleTranslation()
+            },
+            showingRomanization = translation.showingRomanization,
+            romanizationLoading = romLoading,
+            romanizationSameLanguage = romSame,
+            onToggleRomanization = {
+                onTouch()
+                translation.toggleRomanization()
+            },
+            onOpenLyricsProviders = onOpenLyricsProviders?.let { open ->
+                {
+                    haptics.play(Haptic.Tap)
+                    closeMenu()
+                    open()
+                }
+            },
+            onOpenLyricsOffset = onOpenLyricsOffset?.let { open ->
+                {
+                    haptics.play(Haptic.Tap)
+                    closeMenu()
+                    open()
+                }
+            },
+            onDismiss = closeMenu,
+            onTouch = onTouch,
+        )
+
+        if (!hostHandled && isOpen) {
+            val density = LocalDensity.current
+            val gapPx = with(density) { 12.dp.roundToPx() }
+            val marginPx = with(density) { 14.dp.roundToPx() }
+            val positionProvider = remember(gapPx, marginPx) {
+                object : PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: IntRect,
+                        windowSize: IntSize,
+                        layoutDirection: LayoutDirection,
+                        popupContentSize: IntSize,
+                    ): IntOffset {
+                        val x = (anchorBounds.right - popupContentSize.width)
+                            .coerceIn(
+                                marginPx,
+                                (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx),
+                            )
+                        val y = (anchorBounds.top - popupContentSize.height - gapPx)
+                            .coerceAtLeast(marginPx)
+                        return IntOffset(x, y)
+                    }
+                }
+            }
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = closeMenu,
+                properties = PopupProperties(focusable = true),
+            ) {
+                var shown by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { shown = true }
+                // Critically-damped Glasmio Liquid Menu open/close (no bounce).
+                AnimatedVisibility(
+                    visible = shown,
+                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                        scaleIn(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 360f,
+                            ),
+                            initialScale = 0.86f,
+                            transformOrigin = TransformOrigin(0.92f, 1f),
+                        ),
+                    exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                        scaleOut(
+                            animationSpec = tween(160, easing = FastOutSlowInEasing),
+                            targetScale = 0.88f,
+                            transformOrigin = TransformOrigin(0.92f, 1f),
+                        ),
+                ) {
+                    LyricsToolsUnifiedCard(
+                        hazeState = hazeState,
+                        reduceDynamicBlur = reduceDynamicBlur,
+                        lyricsSource = lyricsSource,
+                        lyricsOffsetMs = lyricsOffsetMs,
+                        hasLyrics = hasLyrics,
+                        translation = translation,
+                        karaokeEnabledFeature = karaoke,
+                        karaokeOn = karaokeOn,
+                        karaokeStatus = karaokeStatus,
+                        karaokeProgress = karaokeProgress,
+                        karaokeEngineMode = karaokeEngineMode,
+                        karaokeMix = karaokeMix,
+                        karaokeUnsupported = karaokeUnsupported,
+                        onOpenLyricsProviders = onOpenLyricsProviders?.let { open ->
+                            {
+                                haptics.play(Haptic.Tap)
+                                closeMenu()
+                                open()
+                            }
+                        },
+                        onOpenLyricsOffset = onOpenLyricsOffset?.let { open ->
+                            {
+                                haptics.play(Haptic.Tap)
+                                closeMenu()
+                                open()
+                            }
+                        },
+                        onToggleTranslation = {
+                            onTouch()
+                            translation.toggleTranslation()
+                        },
+                        onToggleRomanization = {
+                            onTouch()
+                            translation.toggleRomanization()
+                        },
+                        onToggleKaraoke = {
+                            onTouch()
+                            val next = !karaokeOn
+                            haptics.play(if (next) Haptic.ToggleOn else Haptic.ToggleOff)
+                            settings.setKaraokeEnabled(next)
+                        },
+                        onKaraokeEngineModeChange = { mode ->
+                            onTouch()
+                            haptics.play(Haptic.Tap)
+                            settings.setKaraokeEngineMode(mode)
+                        },
+                        onKaraokeLevelChange = { stem, value ->
+                            onTouch()
+                            if (!karaokeOn && !karaokeUnsupported) settings.setKaraokeEnabled(true)
+                            settings.setKaraokeLevel(stem, value)
+                        },
+                        onKaraokeInstrumentalChange = { value ->
+                            onTouch()
+                            if (!karaokeOn && !karaokeUnsupported) settings.setKaraokeEnabled(true)
+                            settings.setKaraokeLevel(KaraokeStem.Drums, value)
+                            settings.setKaraokeLevel(KaraokeStem.Bass, value)
+                            settings.setKaraokeLevel(KaraokeStem.Other, value)
+                        },
+                    )
+                }
             }
         }
-        karaoke -> KaraokeControl(
-            enabled = enabled,
-            onTouch = onKaraokeTouch,
-            sheetOpen = karaokeSheetOpen,
-            onOpenSheet = onOpenKaraokeSheet,
+    }
+}
+
+@OptIn(ExperimentalHazeApi::class)
+@Composable
+private fun LyricsToolsUnifiedCard(
+    hazeState: HazeState?,
+    reduceDynamicBlur: Boolean,
+    lyricsSource: LyricsSource?,
+    lyricsOffsetMs: Int,
+    hasLyrics: Boolean,
+    translation: LyricsTranslationUi,
+    karaokeEnabledFeature: Boolean,
+    karaokeOn: Boolean,
+    karaokeStatus: KaraokeStatus,
+    karaokeProgress: Float,
+    karaokeEngineMode: Int,
+    karaokeMix: KaraokeMix,
+    karaokeUnsupported: Boolean,
+    onOpenLyricsProviders: (() -> Unit)?,
+    onOpenLyricsOffset: (() -> Unit)?,
+    onToggleTranslation: () -> Unit,
+    onToggleRomanization: () -> Unit,
+    onToggleKaraoke: () -> Unit,
+    onKaraokeEngineModeChange: (Int) -> Unit,
+    onKaraokeLevelChange: (KaraokeStem, Float) -> Unit,
+    onKaraokeInstrumentalChange: (Float) -> Unit,
+) {
+    val cardShape = remember { RoundedCornerShape(34.dp) }
+    val glassBg = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFF2C2C34).copy(alpha = 0.80f),
+                Color(0xFF18181E).copy(alpha = 0.88f),
+            ),
         )
-        else -> translate()
+    }
+    val glassRim = remember {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.44f),
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.28f),
+            ),
+        )
+    }
+    val surfaceBlur = if (hazeState != null && !reduceDynamicBlur) {
+        Modifier.optimizedHazeEffect(
+            state = hazeState,
+            style = HazeStyle(
+                backgroundColor = Color.Transparent,
+                tints = listOf(HazeTint(Color(0xFF18181E).copy(alpha = 0.56f))),
+                blurRadius = 28.dp,
+                noiseFactor = 0f,
+                fallbackTint = HazeTint(Color(0xFF18181E).copy(alpha = 0.84f)),
+            ),
+        ) {
+            canDrawArea = { true }
+        }
+    } else {
+        Modifier
+    }
+
+    val pct = (karaokeProgress * 100f).roundToInt().coerceIn(0, 100)
+    val animatedProgress by animateFloatAsState(
+        targetValue = if (karaokeOn) karaokeProgress.coerceIn(0f, 1f) else 0f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 260f),
+        label = "unifiedKaraokeProgress",
+    )
+
+    Column(
+        modifier = Modifier
+            .width(300.dp)
+            .clip(cardShape)
+            .then(surfaceBlur)
+            .background(glassBg)
+            .border(width = 1.dp, brush = glassRim, shape = cardShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // ---- Lyrics section: Provider & Timing ----
+        if (onOpenLyricsProviders != null || onOpenLyricsOffset != null) {
+            if (onOpenLyricsProviders != null) {
+                UnifiedActionRow(
+                    icon = Icons.Rounded.Lyrics,
+                    title = "Lyrics Source",
+                    subtitle = lyricsSource?.label ?: "Select provider",
+                    onClick = onOpenLyricsProviders,
+                )
+            }
+            if (onOpenLyricsOffset != null) {
+                val offsetLabel = when {
+                    lyricsOffsetMs > 0 -> "+${lyricsOffsetMs} ms"
+                    lyricsOffsetMs < 0 -> "${lyricsOffsetMs} ms"
+                    else -> "0 ms"
+                }
+                UnifiedActionRow(
+                    icon = Icons.Rounded.Tune,
+                    title = "Lyrics Timing",
+                    subtitle = offsetLabel,
+                    onClick = onOpenLyricsOffset,
+                )
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 0.5.dp)
+        }
+
+        // ---- Translation ----
+        val transLoading = translation.translationState is LyricsTranslationUiState.Loading
+        val transSame = translation.translationState is LyricsTranslationUiState.SameLanguage
+        UnifiedToggleRow(
+            icon = Icons.Rounded.Translate,
+            title = "Translation",
+            subtitle = when {
+                transLoading -> "Translating…"
+                translation.showingTranslation -> "Showing below lyrics"
+                transSame -> "Already in your language"
+                else -> "Translate lyrics"
+            },
+            active = translation.showingTranslation,
+            loading = transLoading,
+            enabled = hasLyrics && !transSame,
+            onClick = onToggleTranslation,
+        )
+
+        // ---- Romanization ----
+        val romLoading = translation.romanizationState is LyricsTranslationUiState.Loading
+        val romSame = translation.romanizationState is LyricsTranslationUiState.SameLanguage
+        UnifiedToggleRow(
+            icon = Icons.Rounded.Language,
+            title = "Romanization",
+            subtitle = when {
+                romLoading -> "Romanizing…"
+                translation.showingRomanization -> "Showing pronunciation"
+                romSame -> "Already romanized"
+                else -> "Pronunciation guide"
+            },
+            active = translation.showingRomanization,
+            loading = romLoading,
+            enabled = hasLyrics && !romSame,
+            onClick = onToggleRomanization,
+        )
+
+        // ---- Karaoke (with inline collapsible stem mixer) ----
+        if (karaokeEnabledFeature) {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 0.5.dp)
+            val karaokeStatusText = when {
+                karaokeUnsupported -> stringResource(Res.string.karaoke_device_too_slow)
+                !karaokeOn -> "Vocal & stem mixer"
+                karaokeStatus == KaraokeStatus.NotOnThisOutput -> stringResource(Res.string.karaoke_not_on_output)
+                karaokeStatus == KaraokeStatus.Failed -> stringResource(Res.string.karaoke_failed)
+                karaokeStatus == KaraokeStatus.Preparing -> if (pct > 0) "Preparing · $pct%" else stringResource(Res.string.karaoke_preparing)
+                pct >= 100 -> "Separated · 100%"
+                else -> "Separating · $pct%"
+            }
+            UnifiedToggleRow(
+                icon = Icons.Rounded.MicExternalOn,
+                title = "Karaoke",
+                subtitle = karaokeStatusText,
+                active = karaokeOn,
+                loading = karaokeOn && karaokeStatus == KaraokeStatus.Preparing,
+                enabled = !karaokeUnsupported,
+                onClick = onToggleKaraoke,
+            )
+
+            AnimatedVisibility(
+                visible = karaokeOn && !karaokeUnsupported,
+                enter = expandVertically(spring(dampingRatio = 0.82f, stiffness = 420f)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (karaokeStatus != KaraokeStatus.Failed && karaokeStatus != KaraokeStatus.NotOnThisOutput) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(animatedProgress.coerceAtLeast(0.02f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.70f),
+                                                Color.White.copy(alpha = 0.96f),
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(0 to "Storm", 1 to "ONNX").forEach { (mode, label) ->
+                            val selected = karaokeEngineMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (selected) Color.White else Color.Transparent)
+                                    .clickable { onKaraokeEngineModeChange(mode) }
+                                    .padding(vertical = 5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) Color(0xFF141416) else Color.White.copy(alpha = 0.78f),
+                                )
+                            }
+                        }
+                    }
+
+                    if (karaokeEngineMode == 1) {
+                        AppleMusicGlasmioStemSlider(
+                            stem = KaraokeStem.Vocals,
+                            value = karaokeMix[KaraokeStem.Vocals],
+                            active = karaokeOn,
+                            onValueChange = { onKaraokeLevelChange(KaraokeStem.Vocals, it) },
+                        )
+                        val instLevel = ((karaokeMix.drums + karaokeMix.bass + karaokeMix.other) / 3f).coerceIn(0f, 1f)
+                        AppleMusicGlasmioStemSlider(
+                            stem = KaraokeStem.Other,
+                            value = instLevel,
+                            active = karaokeOn,
+                            labelOverride = "Instrumental",
+                            onValueChange = onKaraokeInstrumentalChange,
+                        )
+                    } else {
+                        val stems = remember {
+                            listOf(
+                                KaraokeStem.Vocals,
+                                KaraokeStem.Drums,
+                                KaraokeStem.Bass,
+                                KaraokeStem.Other,
+                            )
+                        }
+                        stems.forEach { stem ->
+                            AppleMusicGlasmioStemSlider(
+                                stem = stem,
+                                value = karaokeMix[stem],
+                                active = karaokeOn,
+                                onValueChange = { onKaraokeLevelChange(stem, it) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnifiedActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.68f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.55f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun UnifiedToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    loading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (active) Color.White else Color.White.copy(alpha = 0.12f),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 1.8.dp,
+                        color = if (active) Color(0xFF141416) else Color.White,
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (active) Color(0xFF141416) else Color.White.copy(alpha = if (enabled) 0.92f else 0.42f),
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = if (enabled) 1f else 0.48f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = if (enabled) 0.68f else 0.38f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        GlasmioCompactSwitch(
+            checked = active,
+            enabled = enabled,
+            onCheckedChange = { onClick() },
+        )
+    }
+}
+
+/** Smooth critically-damped Glasmio-style capsule switch for the shared/desktop menu. */
+@Composable
+private fun GlasmioCompactSwitch(
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 2.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f),
+        label = "glasmioCompactSwitchThumb",
+    )
+    val trackColor = when {
+        !enabled -> Color.White.copy(alpha = 0.10f)
+        checked -> Color(0xFF34C759)
+        else -> Color.White.copy(alpha = 0.22f)
+    }
+    Box(
+        modifier = Modifier
+            .size(width = 48.dp, height = 28.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(0.75.dp, Color.White.copy(alpha = if (checked) 0.35f else 0.18f), CircleShape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onCheckedChange(!checked) },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = if (enabled) 0.96f else 0.45f)),
+        )
     }
 }
 

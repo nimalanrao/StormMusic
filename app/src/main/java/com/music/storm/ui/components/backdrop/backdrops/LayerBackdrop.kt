@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Vendored from Kyant0/backdrop v2.0.0 (io.github.kyant0:backdrop)
  * https://github.com/Kyant0/backdrop — Copyright 2025 Kyant0, Apache License 2.0
  *
@@ -33,22 +33,30 @@ private val DefaultOnDraw: ContentDrawScope.() -> Unit = { drawContent() }
 @Composable
 fun rememberLayerBackdrop(
     graphicsLayer: GraphicsLayer = rememberGraphicsLayer(),
+    isCoarse: Boolean = false,
     onDraw: ContentDrawScope.() -> Unit = DefaultOnDraw
 ): LayerBackdrop {
-    return remember(graphicsLayer, onDraw) {
-        LayerBackdrop(graphicsLayer, onDraw)
+    return remember(graphicsLayer, isCoarse, onDraw) {
+        LayerBackdrop(graphicsLayer, isCoarse, onDraw)
     }
 }
 
 @Stable
 class LayerBackdrop internal constructor(
     val graphicsLayer: GraphicsLayer,
+    override val isCoarse: Boolean,
     internal val onDraw: ContentDrawScope.() -> Unit
 ) : Backdrop {
 
     override val isCoordinatesDependent: Boolean = true
 
     internal var layerCoordinates: LayoutCoordinates? by mutableStateOf(null)
+
+    /**
+     * Vendored addition: drawn into this layer, over what the exporting surface recorded, and nowhere else — so
+     * what is refracted from the layer can carry something (a rim) the surface itself does not draw twice.
+     */
+    var onExport: (DrawScope.() -> Unit)? = null
 
     private var inverseLayerScope: InverseLayerScope? = null
 

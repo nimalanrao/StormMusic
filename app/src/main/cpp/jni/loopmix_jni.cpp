@@ -1,8 +1,8 @@
-// JNI bridge for the Automix loop mix renderer (native/loopmix/). Every call
+﻿// JNI bridge for the Automix loop mix renderer (native/loopmix/). Every call
 // but render() is made while the mix is being set up; render() runs on the
 // player's playback thread, inside its audio sink.
 //
-// Copyright (C) 2026 Kushagra Singh. GPL-3.0-or-later, with the rest of Storm.
+// Copyright (C) 2026 Kushagra Singh. GPL-3.0-or-later, with the rest of BitChord.
 #include <jni.h>
 
 #include <algorithm>
@@ -10,9 +10,9 @@
 
 #include "loopmix/loop_mix_renderer.h"
 
-using storm::loopmix::Deck;
-using storm::loopmix::Envelope;
-using storm::loopmix::Renderer;
+using bitchord::loopmix::Deck;
+using bitchord::loopmix::Envelope;
+using bitchord::loopmix::Renderer;
 
 namespace {
 

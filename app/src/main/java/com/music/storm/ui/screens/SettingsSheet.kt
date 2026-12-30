@@ -58,13 +58,16 @@ import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.BlurOff
 import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
@@ -72,11 +75,14 @@ import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MicExternalOn
@@ -290,7 +296,6 @@ fun SettingsScreen(
     val smartFade by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
     val automixModels by AutomixModels.state.collectAsStateWithLifecycle()
     val karaokeModelState by AutomixModels.karaokeState.collectAsStateWithLifecycle()
-    val roformerModelState by AutomixModels.roformerState.collectAsStateWithLifecycle()
     val karaokeFeature by AppSettings.karaokeFeature.collectAsStateWithLifecycle()
     val karaokeUnsupported by com.music.storm.playback.karaoke.KaraokeDevice.unsupported.collectAsStateWithLifecycle()
     val bypassKaraokeDeviceSupport by AppSettings.bypassKaraokeDeviceSupport.collectAsStateWithLifecycle()
@@ -299,7 +304,7 @@ fun SettingsScreen(
     val karaokeCpuPriority by AppSettings.karaokeCpuPriority.collectAsStateWithLifecycle()
     val karaokeAheadWindows by AppSettings.karaokeAheadWindows.collectAsStateWithLifecycle()
     val karaokeLowMemory by AppSettings.karaokeLowMemoryMode.collectAsStateWithLifecycle()
-    val karaokeEngineMode by AppSettings.karaokeEngineMode.collectAsStateWithLifecycle()
+    var showKaraokeAdvanced by remember { mutableStateOf(false) }
     val fakeLossless by AppSettings.fakeLosslessEnabled.collectAsStateWithLifecycle()
     val lyricsShaderEnabled by AppSettings.lyricsShaderEnabled.collectAsStateWithLifecycle()
     val playerBeatParticlesEnabled by AppSettings.playerBeatParticlesEnabled.collectAsStateWithLifecycle()
@@ -500,7 +505,6 @@ fun SettingsScreen(
     val cachedLyricsBytes by com.music.storm.data.lyrics.LyricsDiskCache.totalBytes.collectAsStateWithLifecycle()
     var confirmDeleteAutomixModel by remember { mutableStateOf(false) }
     var confirmDeleteKaraokeModel by remember { mutableStateOf(false) }
-    var confirmDeleteRoformerModel by remember { mutableStateOf(false) }
     var showPerformanceWarning by remember { mutableStateOf(false) }
     var showPerformanceConfirmation by remember { mutableStateOf(false) }
     val backupScope = rememberCoroutineScope()
@@ -1379,257 +1383,7 @@ fun SettingsScreen(
             }
         }
 
-        if (shows(SettingsCategory.KARAOKE)) {
-            SearchableSettingsGroup(search, header = "Karaoke") {
-                val karaokeTitle = stringResource(R.string.karaoke_setting)
-                row(karaokeTitle, "karaoke", "vocals", "stems", "sing", "mic", "instrumental") {
-                    val blocked = karaokeUnsupported && !bypassKaraokeDeviceSupport
-                    SettingsRow(
-                        icon = Icons.Rounded.MicExternalOn,
-                        title = karaokeTitle,
-                        subtitle = stringResource(
-                            if (blocked) R.string.karaoke_setting_unsupported else R.string.karaoke_setting_subtitle,
-                        ),
-                        enabled = !blocked,
-                        trailing = {
-                            IosSwitch(
-                                checked = karaokeFeature && !blocked,
-                                enabled = !blocked,
-                                onCheckedChange = { on ->
-                                    if (on) KaraokeAlert.asking = true else AppSettings.setKaraokeFeature(false)
-                                },
-                            )
-                        },
-                        onClick = if (blocked) null else {
-                            {
-                                if (!karaokeFeature) KaraokeAlert.asking = true else AppSettings.setKaraokeFeature(false)
-                            }
-                        },
-                    )
-                }
-                row("Download Karaoke Model", "karaoke", "model", "download", "scnet", "onnx", "stems", "storage") {
-                    val karaokeMb = (AutomixModels.karaokeModelBytes / 1_000_000).toInt().coerceAtLeast(1)
-                    when (val model = karaokeModelState) {
-                        is AutomixModels.State.Downloading -> ModelDownloadProgressRow(
-                            icon = SfIcons.Download,
-                            title = "Karaoke Stem Model",
-                            fraction = model.fraction,
-                            downloadedBytes = model.downloadedBytes,
-                            totalBytes = model.totalBytes.takeIf { it > 0L } ?: AutomixModels.karaokeModelBytes,
-                        )
-                        AutomixModels.State.Failed -> SettingsRow(
-                            icon = SfIcons.Download,
-                            title = "Karaoke Stem Model",
-                            subtitleContent = {
-                                SubtitleWithAction(
-                                    "Download failed ($karaokeMb MB)",
-                                    stringResource(R.string.retry),
-                                )
-                            },
-                            onClick = AutomixModels::downloadKaraoke,
-                            trailing = {},
-                        )
-                        AutomixModels.State.Ready -> SettingsRow(
-                            icon = SfIcons.Downloaded,
-                            title = "Karaoke Stem Model",
-                            subtitleContent = {
-                                SubtitleWithAction(
-                                    "Downloaded ($karaokeMb MB · SCNet 4-stem)",
-                                    stringResource(R.string.delete),
-                                    actionColor = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            onClick = { confirmDeleteKaraokeModel = true },
-                            trailing = {},
-                        )
-                        AutomixModels.State.Missing -> SettingsRow(
-                            icon = SfIcons.Download,
-                            title = "Karaoke Stem Model",
-                            subtitleContent = {
-                                SubtitleWithAction(
-                                    "Required for real-time vocal & stem separation",
-                                    "Download ($karaokeMb MB)",
-                                )
-                            },
-                            onClick = AutomixModels::downloadKaraoke,
-                            trailing = {},
-                        )
-                    }
-                }
-                row("Karaoke Engine Mode", "karaoke", "storm", "onnx", "roformer", "bs-roformer", "voice", "vocal", "engine") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = ROW_INSET, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "Vocal Removal Engine",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "Storm separates 4 stems fast; ONNX uses BS-RoFormer for ultra-detailed voice-only removal",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SegmentedControl(
-                            options = listOf("Storm (4-Stem)", "ONNX (BS-RoFormer)"),
-                            selectedIndex = karaokeEngineMode.coerceIn(0, 1),
-                            onSelect = AppSettings::setKaraokeEngineMode,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-                row("Download BS-RoFormer ONNX Model", "karaoke", "roformer", "bs-roformer", "onnx", "download", "model", "voice") {
-                    val rfMb = (AutomixModels.roformerModelBytes / 1_000_000).toInt().coerceAtLeast(1)
-                    when (val model = roformerModelState) {
-                        is AutomixModels.State.Downloading -> ModelDownloadProgressRow(
-                            icon = SfIcons.Download,
-                            title = "BS-RoFormer ONNX Model",
-                            fraction = model.fraction,
-                            downloadedBytes = model.downloadedBytes,
-                            totalBytes = model.totalBytes.takeIf { it > 0L } ?: AutomixModels.roformerModelBytes,
-                        )
-                        AutomixModels.State.Failed -> SettingsRow(
-                            icon = SfIcons.Download,
-                            title = "BS-RoFormer ONNX Model",
-                            subtitleContent = {
-                                SubtitleWithAction(
-                                    "Download failed ($rfMb MB · Voice-Only)",
-                                    stringResource(R.string.retry),
-                                )
-                            },
-                            onClick = AutomixModels::downloadRoformer,
-                            trailing = {},
-                        )
-                        AutomixModels.State.Ready -> SettingsRow(
-                            icon = SfIcons.Downloaded,
-                            title = "BS-RoFormer ONNX Model",
-                            subtitleContent = {
-                                SubtitleWithAction(
-                                    "Downloaded ($rfMb MB · Mel-Band RoFormer MIT)",
-                                    stringResource(R.string.delete),
-                                    actionColor = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            onClick = { confirmDeleteRoformerModel = true },
-                            trailing = {},
-                        )
-                        AutomixModels.State.Missing -> SettingsRow(
-                            icon = SfIcons.Download,
-                            title = "BS-RoFormer ONNX Model",
-                            subtitleContent = {
-                                SubtitleWithAction(
-                                    "Ultra-detailed voice-only removal (port-bs-roformer-onnx)",
-                                    "Download ($rfMb MB)",
-                                )
-                            },
-                            onClick = AutomixModels::downloadRoformer,
-                            trailing = {},
-                        )
-                    }
-                }
-            }
-            SearchableSettingsGroup(search, header = "Multi-Threading & Performance") {
-                val maxCores = remember { Runtime.getRuntime().availableProcessors().coerceIn(2, 8) }
-                row("Multi-Thread Karaoke", "karaoke", "thread", "multi", "cpu", "parallel", "fast") {
-                    SettingsRow(
-                        icon = SfIcons.Tune,
-                        title = "Multi-Thread Separation",
-                        subtitle = "Use multiple CPU threads for faster real-time stem separation",
-                        trailing = {
-                            IosSwitch(
-                                checked = karaokeMultiThread,
-                                onCheckedChange = AppSettings::setKaraokeMultiThreadEnabled,
-                            )
-                        },
-                        onClick = { AppSettings.setKaraokeMultiThreadEnabled(!karaokeMultiThread) },
-                    )
-                }
-                if (karaokeMultiThread) {
-                    row("Karaoke CPU Threads", "karaoke", "threads", "cores", "cpu", "allocation") {
-                        SliderRow(
-                            icon = SfIcons.Tune,
-                            title = "Worker Threads",
-                            subtitle = "More threads separate faster; 2–4 threads keeps UI smooth on most phones",
-                            value = "$karaokeThreads / $maxCores cores",
-                            sliderValue = karaokeThreads.coerceIn(1, maxCores).toFloat(),
-                            onSliderValue = { AppSettings.setKaraokeThreads(it.roundToInt()) },
-                            valueRange = 1f..maxCores.toFloat(),
-                            steps = (maxCores - 2).coerceAtLeast(0),
-                        )
-                    }
-                }
-            }
-            SearchableSettingsGroup(search, header = "Advanced Allocation") {
-                row("CPU Allocation Priority", "karaoke", "cpu", "allocation", "priority", "lag", "smooth", "background") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = ROW_INSET, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "CPU Allocation",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "Background keeps scrolling and animations lag-free while separating",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SegmentedControl(
-                            options = listOf("Background", "Balanced", "Fast"),
-                            selectedIndex = karaokeCpuPriority.coerceIn(0, 2),
-                            onSelect = AppSettings::setKaraokeCpuPriority,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-                row("Lookahead Buffer", "karaoke", "buffer", "ahead", "windows", "stutter", "precompute") {
-                    SliderRow(
-                        icon = SfIcons.Storage,
-                        title = "Lookahead Buffer",
-                        subtitle = "Higher buffer prevents audio cutouts; lower buffer uses less RAM",
-                        value = "${karaokeAheadWindows}× (~${(karaokeAheadWindows * 7.3f).roundToInt()}s)",
-                        sliderValue = karaokeAheadWindows.coerceIn(1, 4).toFloat(),
-                        onSliderValue = { AppSettings.setKaraokeAheadWindows(it.roundToInt()) },
-                        valueRange = 1f..4f,
-                        steps = 2,
-                    )
-                }
-                row("Low-Memory Mode", "karaoke", "memory", "ram", "arena", "onnx", "allocation") {
-                    SettingsRow(
-                        icon = SfIcons.Storage,
-                        title = "Low-Memory Allocation",
-                        subtitle = "Keep peak RAM lower (~0.85 GB) by disabling ONNX CPU arena caching",
-                        trailing = {
-                            IosSwitch(
-                                checked = karaokeLowMemory,
-                                onCheckedChange = AppSettings::setKaraokeLowMemoryMode,
-                            )
-                        },
-                        onClick = { AppSettings.setKaraokeLowMemoryMode(!karaokeLowMemory) },
-                    )
-                }
-                row("Force Enable Karaoke", "karaoke", "stems", "device", "ram", "cores", "bypass", "force") {
-                    SettingsRow(
-                        icon = SfIcons.Artist,
-                        title = "Force Enable Karaoke",
-                        subtitle = "Allow Karaoke stem separation on any device regardless of RAM, cores, or speed checks",
-                        trailing = {
-                            IosSwitch(
-                                checked = bypassKaraokeDeviceSupport,
-                                onCheckedChange = AppSettings::setBypassKaraokeDeviceSupport,
-                            )
-                        },
-                        onClick = { AppSettings.setBypassKaraokeDeviceSupport(!bypassKaraokeDeviceSupport) },
-                    )
-                }
-            }
-        }
+        // Karaoke moved cleanly under Fun settings (ONNX RoFormer removed).
 
         if (shows(SettingsCategory.CONTENT_PREFERENCES)) SearchableSettingsGroup(search, header = stringResource(R.string.content_preferences)) {
             val customizeHomeTitle = stringResource(R.string.customize_home)
@@ -1769,7 +1523,7 @@ fun SettingsScreen(
                         subtitle = playerTheme.description(),
                     )
                     val availablePlayerThemes = remember {
-                        listOf(PlayerTheme.DEFAULT, PlayerTheme.POSTER, PlayerTheme.MELZO)
+                        listOf(PlayerTheme.DEFAULT, PlayerTheme.AUREN, PlayerTheme.POSTER, PlayerTheme.MELZO)
                     }
                     SegmentedControl(
                         options = availablePlayerThemes.map { it.localizedLabel() },
@@ -1855,116 +1609,68 @@ fun SettingsScreen(
             }
 
             SearchableSettingsGroup(search, header = stringResource(R.string.liquid_glass)) {
-                val performanceModeActive = !liquidGlass && reduceDynamicBlur
-                val togglePerformanceMode: (Boolean) -> Unit = { enabled ->
-                    if (enabled) {
-                        AppSettings.setLiquidGlass(false)
-                        AppSettings.setProgressiveBlur(false)
-                        AppSettings.setReduceDynamicBlur(true)
-                    } else {
-                        AppSettings.setReduceDynamicBlur(false)
-                        if (liquidGlassSupported) AppSettings.setLiquidGlass(true)
-                    }
-                }
-                val performanceModeTitle = "Low End Mode"
-                row(
-                    performanceModeTitle,
-                    "low end", "low-end", "performance", "disable", "no glass", "solid", "grey", "gray", "fast", "fps", "battery", "simple", "glasmio",
-                ) {
-                    SettingsRow(
-                        icon = SfIcons.Tune,
-                        title = performanceModeTitle,
-                        subtitle = "Disable Liquid Glass and live blurs; use solid grey surfaces and simple animations",
-                        trailing = {
-                            IosSwitch(
-                                checked = performanceModeActive,
-                                onCheckedChange = togglePerformanceMode,
-                            )
-                        },
-                        onClick = { togglePerformanceMode(!performanceModeActive) },
-                    )
-                }
-                val liquidGlassTitle = stringResource(R.string.liquid_glass)
-                row(liquidGlassTitle, "glasmio", "navigation", "navbar", "bottom bar", "tabs", "glass", "blur") {
-                    SettingsRow(
-                        icon = SfIcons.AutoAwesome,
-                        title = liquidGlassTitle,
-                        subtitle = stringResource(
-                            if (liquidGlassSupported) {
-                                R.string.liquid_glass_subtitle
-                            } else {
-                                R.string.liquid_glass_unavailable
-                            },
-                        ),
-                        enabled = liquidGlassSupported,
-                        trailing = {
-                            IosSwitch(
-                                checked = liquidGlass,
-                                onCheckedChange = AppSettings::setLiquidGlass,
-                                enabled = liquidGlassSupported,
-                            )
-                        },
-                        onClick = { AppSettings.setLiquidGlass(!liquidGlass) },
-                    )
-                }
-                val glassEngineLabel = when (liquidGlassMode) {
+                val glassModeLabel = when (liquidGlassMode) {
+                    LiquidGlassMode.LOW_END -> "Low End"
                     LiquidGlassMode.LEGACY -> "Legacy"
-                    LiquidGlassMode.ADVANCED -> "Glasmio"
-                    LiquidGlassMode.ZENITH -> "Zenith"
+                    LiquidGlassMode.GLASMIO -> "Glasmio"
+                    LiquidGlassMode.AUREN -> "Auren"
                 }
-                val glassEngineRowTitle = "Glass Engine"
+                val glassModeIcon = when (liquidGlassMode) {
+                    LiquidGlassMode.LOW_END -> Icons.Rounded.BatterySaver
+                    LiquidGlassMode.LEGACY -> Icons.Rounded.Layers
+                    LiquidGlassMode.GLASMIO -> Icons.Rounded.BlurOn
+                    LiquidGlassMode.AUREN -> Icons.Rounded.Diamond
+                }
+                val glassModeSubtitle = when (liquidGlassMode) {
+                    LiquidGlassMode.LOW_END -> "No blur or glass shaders · best battery & FPS"
+                    LiquidGlassMode.LEGACY -> "Classic Kyant0 backdrop liquid glass"
+                    LiquidGlassMode.GLASMIO -> "Glasmio native iOS liquid glass"
+                    LiquidGlassMode.AUREN -> "1:1 Auren liquid glass with IPR & Prism optics"
+                }
                 row(
-                    glassEngineRowTitle,
-                    "legacy", "glasmio", "zenith", "bitchord", "glass", "liquid", "navbar", "mini player",
+                    "Liquid Glass",
+                    "low end", "low-end", "performance", "legacy", "glasmio", "auren", "auden",
+                    "glass", "liquid", "navbar", "mini player", "blur", "progressive blur",
                 ) {
                     SettingsRow(
-                        icon = when (liquidGlassMode) {
-                            LiquidGlassMode.LEGACY -> SfIcons.BlurOn
-                            LiquidGlassMode.ADVANCED -> com.music.storm.ui.icons.LiquidGlassIcons.PresetPanes
-                            LiquidGlassMode.ZENITH -> SfIcons.AutoAwesome
-                        },
-                        title = glassEngineRowTitle,
-                        subtitle = when (liquidGlassMode) {
-                            LiquidGlassMode.LEGACY -> "Lightweight BitChord glass engine"
-                            LiquidGlassMode.ADVANCED -> "Glasmio native iOS Liquid Glass"
-                            LiquidGlassMode.ZENITH -> "Zenith iOS 27 glass with AGSL rim & full tuning"
-                        },
-                        value = glassEngineLabel,
-                        enabled = liquidGlassSupported && liquidGlass,
+                        icon = glassModeIcon,
+                        title = stringResource(R.string.liquid_glass),
+                        subtitle = if (liquidGlassSupported) glassModeSubtitle else stringResource(R.string.liquid_glass_unavailable),
+                        value = glassModeLabel,
                     )
                     SegmentedControl(
-                        options = listOf("Legacy", "Glasmio", "Zenith"),
+                        options = listOf("Low End", "Legacy", "Glasmio", "Auren"),
                         selectedIndex = when (liquidGlassMode) {
-                            LiquidGlassMode.LEGACY -> 0
-                            LiquidGlassMode.ADVANCED -> 1
-                            LiquidGlassMode.ZENITH -> 2
+                            LiquidGlassMode.LOW_END -> 0
+                            LiquidGlassMode.LEGACY -> 1
+                            LiquidGlassMode.GLASMIO -> 2
+                            LiquidGlassMode.AUREN -> 3
                         },
                         onSelect = { idx ->
-                            AppSettings.setLiquidGlassMode(
-                                when (idx) {
-                                    0 -> LiquidGlassMode.LEGACY
-                                    1 -> LiquidGlassMode.ADVANCED
-                                    else -> LiquidGlassMode.ZENITH
-                                },
-                            )
+                            val picked = when (idx) {
+                                0 -> LiquidGlassMode.LOW_END
+                                1 -> LiquidGlassMode.LEGACY
+                                2 -> LiquidGlassMode.GLASMIO
+                                else -> LiquidGlassMode.AUREN
+                            }
+                            if (picked == LiquidGlassMode.LOW_END || liquidGlassSupported) {
+                                AppSettings.setLiquidGlassMode(picked)
+                            }
                         },
-                        enabled = liquidGlassSupported && liquidGlass,
                         modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                     )
                 }
-                val advancedLiquidGlassTitle = "Liquid Glass Settings"
+                val advancedLiquidGlassTitle = "Customize Liquid Glass"
                 row(
                     advancedLiquidGlassTitle,
-                    "glass", "diffusion", "clear", "tinted", "tint", "optics", "glasmio", "zenith", "legacy",
-                    "clarity", "preset", "indicator", "rim", "refraction",
-                    "reduce animation", "reduce dynamic blur", "blend", "progressive blur",
+                    "glass", "diffusion", "clear", "tinted", "tint", "optics", "glasmio", "auren", "legacy",
+                    "low end", "prism", "refraction", "reduce animation", "progressive blur",
                 ) {
                     SettingsRow(
-                        icon = SfIcons.Tune,
+                        icon = Icons.Rounded.Diamond,
                         title = advancedLiquidGlassTitle,
-                        subtitle = "Customize Legacy, Glasmio, and Zenith glass optics & layout",
-                        value = glassEngineLabel,
-                        enabled = liquidGlassSupported && liquidGlass,
+                        subtitle = "Tune Low End, Legacy, Glasmio & Auren optics and progressive blur",
+                        value = glassModeLabel,
                         onClick = onOpenAdvancedLiquidGlass,
                     )
                 }
@@ -2382,6 +2088,64 @@ fun SettingsScreen(
                     onClick = { if (lockScreenPlayer) AppSettings.setLockScreenKeepAwake(!lockScreenKeepAwake) },
                 )
             }
+            val lockArtworkStyle by AppSettings.lockScreenArtworkStyle.collectAsStateWithLifecycle()
+            row("Artwork Style", "artwork", "cover", "framed", "full bleed", "compact", "lock screen") {
+                SettingsRow(
+                    icon = SfIcons.Appearance,
+                    title = "Artwork Layout",
+                    subtitle = "Choose how album cover art sits on the lock screen",
+                )
+                val styles = listOf("FULL_BLEED" to "Full Bleed", "FRAMED" to "Framed", "COMPACT" to "Compact")
+                SegmentedControl(
+                    options = styles.map { it.second },
+                    selectedIndex = styles.indexOfFirst { it.first == lockArtworkStyle }.coerceAtLeast(0),
+                    onSelect = { AppSettings.setLockScreenArtworkStyle(styles[it].first) },
+                    enabled = lockScreenPlayer,
+                    modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                )
+            }
+            val lockClockScale by AppSettings.lockScreenClockScale.collectAsStateWithLifecycle()
+            row("Clock Size", "clock", "size", "scale", "lock screen") {
+                SliderRow(
+                    icon = SfIcons.Clock,
+                    title = "Clock Size",
+                    subtitle = "Scale the lock screen clock from compact to oversized",
+                    value = "${(lockClockScale * 100f).roundToInt()}%",
+                    sliderValue = lockClockScale,
+                    onSliderValue = AppSettings::setLockScreenClockScale,
+                    valueRange = 0.75f..1.35f,
+                    steps = 0,
+                )
+            }
+            val lockBackdropDim by AppSettings.lockScreenBackdropDim.collectAsStateWithLifecycle()
+            row("Backdrop Dim", "dim", "brightness", "scrim", "dark", "lock screen") {
+                SliderRow(
+                    icon = SfIcons.Gradient,
+                    title = "Backdrop Dim",
+                    subtitle = "Darken the blurred background behind lock screen controls",
+                    value = "${(lockBackdropDim * 100f).roundToInt()}%",
+                    sliderValue = lockBackdropDim,
+                    onSliderValue = AppSettings::setLockScreenBackdropDim,
+                    valueRange = 0f..0.75f,
+                    steps = 0,
+                )
+            }
+            val lockShowLyrics by AppSettings.lockScreenShowLyrics.collectAsStateWithLifecycle()
+            row("Lock Screen Lyrics", "lyrics", "synced", "lock screen") {
+                SettingsRow(
+                    icon = SfIcons.Waves,
+                    title = "Allow Synced Lyrics",
+                    subtitle = "Show the lyrics view toggle on the lock screen player",
+                    trailing = {
+                        IosSwitch(
+                            checked = lockShowLyrics,
+                            onCheckedChange = AppSettings::setLockScreenShowLyrics,
+                            enabled = lockScreenPlayer,
+                        )
+                    },
+                    onClick = { if (lockScreenPlayer) AppSettings.setLockScreenShowLyrics(!lockShowLyrics) },
+                )
+            }
         }
 
         if (shows(SettingsCategory.LOCAL_MUSIC)) SearchableSettingsGroup(search, header = stringResource(R.string.local_music)) {
@@ -2508,36 +2272,7 @@ fun SettingsScreen(
             }
         }
 
-        if (shows(SettingsCategory.NETWORK)) SearchableSettingsGroup(search, header = stringResource(R.string.network)) {
-            val proxyTitle = stringResource(R.string.proxy)
-            val proxySubtitle = when {
-                !proxyEnabled -> stringResource(R.string.proxy_off)
-                proxyHost.isBlank() || proxyPort == 0 -> stringResource(R.string.proxy_not_configured)
-                else -> "${proxyProtocol.name} · $proxyHost:$proxyPort"
-            }
-            row(proxyTitle, "proxy", "http", "https", "socks", "socks5", "network", "vpn") {
-                SettingsRow(
-                    icon = SfIcons.Wifi,
-                    title = proxyTitle,
-                    subtitle = proxySubtitle,
-                    value = stringResource(if (proxyEnabled) R.string.proxy_on else R.string.off),
-                    onClick = onEditProxy,
-                )
-            }
-            val dnsTitle = "DNS Resolver"
-            row(
-                dnsTitle,
-                "dns", "doh", "dot", "cloudflare", "1.1.1.1", "google", "8.8.8.8",
-                "quad9", "9.9.9.9", "adguard", "uncensored", "network", "proxy", "unblock",
-            ) {
-                SettingsRow(
-                    icon = Icons.Rounded.Dns,
-                    title = dnsTitle,
-                    value = dnsProvider.displayName,
-                    onClick = { showDnsSheet = true },
-                )
-            }
-        }
+        // Network (Proxy & DNS Resolver) moved cleanly under Miscellaneous.
 
         if (shows(SettingsCategory.YOUR_DATA)) SearchableSettingsGroup(search, header = stringResource(R.string.your_data)) {
             val replayTitle = stringResource(R.string.replay)
@@ -2629,6 +2364,45 @@ fun SettingsScreen(
         // No footer: it only restated the stop-on-close row's own subtitle,
         // which sits four rows above it and says the same thing in fewer words.
         if (shows(SettingsCategory.MISCELLANEOUS)) SearchableSettingsGroup(search, header = stringResource(R.string.miscellaneous)) {
+            val proxyTitle = stringResource(R.string.proxy)
+            val proxySubtitle = when {
+                !proxyEnabled -> stringResource(R.string.proxy_off)
+                proxyHost.isBlank() || proxyPort == 0 -> stringResource(R.string.proxy_not_configured)
+                else -> "${proxyProtocol.name} · $proxyHost:$proxyPort"
+            }
+            row(proxyTitle, "proxy", "http", "https", "socks", "socks5", "network", "vpn") {
+                SettingsRow(
+                    icon = SfIcons.Wifi,
+                    title = proxyTitle,
+                    subtitle = proxySubtitle,
+                    value = stringResource(if (proxyEnabled) R.string.proxy_on else R.string.off),
+                    onClick = onEditProxy,
+                )
+            }
+            val dnsTitle = "DNS Resolver"
+            row(
+                dnsTitle,
+                "dns", "doh", "dot", "cloudflare", "1.1.1.1", "google", "8.8.8.8",
+                "quad9", "9.9.9.9", "adguard", "uncensored", "network", "proxy", "unblock",
+            ) {
+                SettingsRow(
+                    icon = Icons.Rounded.Dns,
+                    title = dnsTitle,
+                    value = dnsProvider.displayName,
+                    onClick = { showDnsSheet = true },
+                )
+            }
+            val appLanguageTitle = stringResource(R.string.app_language)
+            row(appLanguageTitle, "language", "locale", "translate") {
+                val selectedLanguage = AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag()
+                    ?: Locale.getDefault().toLanguageTag()
+                SettingsRow(
+                    icon = SfIcons.Language,
+                    title = appLanguageTitle,
+                    subtitle = stringResource(languageDisplayNameRes(selectedLanguage)),
+                    onClick = onAppLanguage,
+                )
+            }
             val keepScreenOnTitle = stringResource(R.string.keep_screen_on)
             row(keepScreenOnTitle, "screen", "awake", "timeout", "display", "player") {
                 SettingsRow(
@@ -2846,19 +2620,7 @@ fun SettingsScreen(
             }
         }
 
-        if (shows(SettingsCategory.LANGUAGE)) SearchableSettingsGroup(search, header = stringResource(R.string.language)) {
-            val appLanguageTitle = stringResource(R.string.app_language)
-            row(appLanguageTitle, "locale", "translate") {
-                val selectedLanguage = AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag()
-                    ?: Locale.getDefault().toLanguageTag()
-                SettingsRow(
-                    icon = SfIcons.Language,
-                    title = appLanguageTitle,
-                    subtitle = stringResource(languageDisplayNameRes(selectedLanguage)),
-                    onClick = onAppLanguage,
-                )
-            }
-        }
+        // App Language moved cleanly under Miscellaneous.
 
         val displayVersion = remember(version) {
             val formatted = version.replace('-', ' ').removePrefix("v").removePrefix("V")
@@ -2890,147 +2652,281 @@ fun SettingsScreen(
             }
         }
 
-        if (shows(SettingsCategory.FUN)) SearchableSettingsGroup(
-            search,
-            header = stringResource(R.string.fun_settings),
-        ) {
-            row("Lossless Larp", "fake", "lossless", "larp", "24-bit", "flac", "fun") {
-                SettingsRow(
-                    icon = SfIcons.AutoAwesome,
-                    title = "Lossless Larp",
-                    subtitle = "yeah bro keep larping for the funsies",
-                    trailing = {
-                        IosSwitch(
-                            checked = fakeLossless,
-                            onCheckedChange = AppSettings::setFakeLosslessEnabled,
-                        )
-                    },
-                    onClick = { AppSettings.setFakeLosslessEnabled(!fakeLossless) },
-                )
-            }
-            val melzoActive = theme == ThemeMode.MELZO
-            row("Spotify Theme", "melzo", "spotify", "theme", "fun") {
-                SettingsRow(
-                    icon = SfIcons.Appearance,
-                    title = "Spotify Theme",
-                    trailing = {
-                        IosSwitch(
-                            checked = melzoActive,
-                            onCheckedChange = { enabled ->
-                                AppSettings.setThemeMode(if (enabled) ThemeMode.MELZO else ThemeMode.DARK)
-                            },
-                        )
-                    },
-                    onClick = {
-                        AppSettings.setThemeMode(if (melzoActive) ThemeMode.DARK else ThemeMode.MELZO)
-                    },
-                )
-            }
-            val mochyModulesEnabled by AppSettings.mochyModulesEnabled.collectAsStateWithLifecycle()
-            val mochyStyles by com.music.storm.data.mochy.MochyThemeRegistry.styles.collectAsStateWithLifecycle()
-            val activeMochyKey by com.music.storm.data.mochy.MochyThemeRegistry.activeStyleKey.collectAsStateWithLifecycle()
-            val activeMochyName = mochyStyles.firstOrNull { it.key == activeMochyKey }?.displayName
-            row("Mochy Modules Compatibility", "mochy", "module", "modules", "theme", "player", "plugin", "addon", "fun") {
-                SettingsRow(
-                    icon = SfIcons.Extension,
-                    title = "Mochy Modules Compatibility",
-                    subtitle = "Enable Mochy-Music player skin modules & Styles importer",
-                    trailing = {
-                        IosSwitch(
-                            checked = mochyModulesEnabled,
-                            onCheckedChange = AppSettings::setMochyModulesEnabled,
-                        )
-                    },
-                    onClick = { AppSettings.setMochyModulesEnabled(!mochyModulesEnabled) },
-                )
-            }
-            if (mochyModulesEnabled) {
-                row("Mochy Player Themes", "mochy", "theme", "player", "plugin", "addon", "fun") {
+        if (shows(SettingsCategory.FUN)) {
+            SearchableSettingsGroup(
+                search,
+                header = stringResource(R.string.fun_settings),
+            ) {
+                row("Lossless Larp", "fake", "lossless", "larp", "24-bit", "flac", "fun") {
                     SettingsRow(
-                        icon = SfIcons.Appearance,
-                        title = "Mochy Player Themes",
-                        value = activeMochyName ?: if (mochyStyles.isEmpty()) "Add" else "${mochyStyles.size}",
-                        onClick = { showMochyThemesSheet = true },
+                        icon = Icons.Rounded.Verified,
+                        title = "Lossless Larp",
+                        subtitle = "yeah bro keep larping for the funsies",
+                        trailing = {
+                            IosSwitch(
+                                checked = fakeLossless,
+                                onCheckedChange = AppSettings::setFakeLosslessEnabled,
+                            )
+                        },
+                        onClick = { AppSettings.setFakeLosslessEnabled(!fakeLossless) },
                     )
                 }
-            }
-            row("FPS Counter", "fps", "frame", "rate", "hud", "fun") {
-                SettingsRow(
-                    icon = SfIcons.Tune,
-                    title = "FPS Counter",
-                    trailing = {
-                        IosSwitch(
-                            checked = showFpsCounter,
-                            onCheckedChange = AppSettings::setShowFpsCounter,
+                val melzoActive = theme == ThemeMode.MELZO
+                row("Spotify Theme", "melzo", "spotify", "theme", "fun") {
+                    SettingsRow(
+                        icon = SfIcons.Appearance,
+                        title = "Spotify Theme",
+                        trailing = {
+                            IosSwitch(
+                                checked = melzoActive,
+                                onCheckedChange = { enabled ->
+                                    AppSettings.setThemeMode(if (enabled) ThemeMode.MELZO else ThemeMode.DARK)
+                                },
+                            )
+                        },
+                        onClick = {
+                            AppSettings.setThemeMode(if (melzoActive) ThemeMode.DARK else ThemeMode.MELZO)
+                        },
+                    )
+                }
+                val mochyModulesEnabled by AppSettings.mochyModulesEnabled.collectAsStateWithLifecycle()
+                val mochyStyles by com.music.storm.data.mochy.MochyThemeRegistry.styles.collectAsStateWithLifecycle()
+                val activeMochyKey by com.music.storm.data.mochy.MochyThemeRegistry.activeStyleKey.collectAsStateWithLifecycle()
+                val activeMochyName = mochyStyles.firstOrNull { it.key == activeMochyKey }?.displayName
+                row("Mochy Modules Compatibility", "mochy", "module", "modules", "theme", "player", "plugin", "addon", "fun") {
+                    SettingsRow(
+                        icon = SfIcons.Extension,
+                        title = "Mochy Modules Compatibility",
+                        subtitle = "Enable Mochy-Music player skin modules & Styles importer",
+                        trailing = {
+                            IosSwitch(
+                                checked = mochyModulesEnabled,
+                                onCheckedChange = AppSettings::setMochyModulesEnabled,
+                            )
+                        },
+                        onClick = { AppSettings.setMochyModulesEnabled(!mochyModulesEnabled) },
+                    )
+                }
+                if (mochyModulesEnabled) {
+                    row("Mochy Player Themes", "mochy", "theme", "player", "plugin", "addon", "fun") {
+                        SettingsRow(
+                            icon = SfIcons.Appearance,
+                            title = "Mochy Player Themes",
+                            value = activeMochyName ?: if (mochyStyles.isEmpty()) "Add" else "${mochyStyles.size}",
+                            onClick = { showMochyThemesSheet = true },
                         )
-                    },
-                    onClick = { AppSettings.setShowFpsCounter(!showFpsCounter) },
-                )
-            }
-            row("Lyrics Shader", "lyrics", "shader", "apple", "glow", "fun") {
-                SettingsRow(
-                    icon = SfIcons.Waves,
-                    title = "Lyrics Shader",
-                    trailing = {
-                        IosSwitch(
-                            checked = lyricsShaderEnabled,
-                            onCheckedChange = AppSettings::setLyricsShaderEnabled,
-                        )
-                    },
-                    onClick = { AppSettings.setLyricsShaderEnabled(!lyricsShaderEnabled) },
-                )
-            }
-            val lyricsShaderBgEnabled by AppSettings.lyricsShaderBackgroundEnabled.collectAsStateWithLifecycle()
-            row("Lyrics Shader Background", "lyrics", "shader", "background", "gradient", "fluid", "aurora", "fun") {
-                SettingsRow(
-                    icon = SfIcons.Gradient,
-                    title = "Lyrics Shader Background",
-                    subtitle = "Ultra-detailed animated fluid gradient mesh behind Lyrics",
-                    trailing = {
-                        IosSwitch(
-                            checked = lyricsShaderBgEnabled,
-                            onCheckedChange = AppSettings::setLyricsShaderBackgroundEnabled,
-                        )
-                    },
-                    onClick = { AppSettings.setLyricsShaderBackgroundEnabled(!lyricsShaderBgEnabled) },
-                )
-            }
-            val rocklyFlowEnabled by AppSettings.rocklyFlowEnabled.collectAsStateWithLifecycle()
-            row("Rockly Flow (Beta)", "rockly", "flow", "beta", "swirl", "zenith", "apple", "backdrop", "fun") {
-                SettingsRow(
-                    icon = SfIcons.AutoAwesome,
-                    title = "Rockly Flow (Beta)",
-                    subtitle = "Apple Music-inspired swirling fluid Now Playing backdrop",
-                    trailing = {
-                        IosSwitch(
-                            checked = rocklyFlowEnabled,
-                            onCheckedChange = AppSettings::setRocklyFlowEnabled,
-                        )
-                    },
-                    onClick = { AppSettings.setRocklyFlowEnabled(!rocklyFlowEnabled) },
-                )
-            }
-            row("Beat Particles", "particles", "beat", "visualizer", "player", "fun") {
-                SettingsRow(
-                    icon = SfIcons.AutoAwesome,
-                    title = "Beat Particles",
-                    trailing = {
-                        IosSwitch(
-                            checked = playerBeatParticlesEnabled,
-                            onCheckedChange = AppSettings::setPlayerBeatParticlesEnabled,
-                        )
-                    },
-                    onClick = { AppSettings.setPlayerBeatParticlesEnabled(!playerBeatParticlesEnabled) },
-                )
-            }
-            if (playerBeatParticlesEnabled) {
-                row("Particle Tuning", "particles", "sensitivity", "amount", "beat", "fun") {
+                    }
+                }
+                row("FPS Counter", "fps", "frame", "rate", "hud", "fun") {
                     SettingsRow(
                         icon = SfIcons.Tune,
-                        title = "Particle Tuning",
-                        value = "${(playerBeatParticlesSensitivity * 100f).roundToInt()}% · ${(playerBeatParticlesAmount * 100f).roundToInt()}%",
-                        onClick = { showBeatParticlesSheet = true },
+                        title = "FPS Counter",
+                        trailing = {
+                            IosSwitch(
+                                checked = showFpsCounter,
+                                onCheckedChange = AppSettings::setShowFpsCounter,
+                            )
+                        },
+                        onClick = { AppSettings.setShowFpsCounter(!showFpsCounter) },
                     )
+                }
+                row("Lyrics Shader", "lyrics", "shader", "apple", "glow", "fun") {
+                    SettingsRow(
+                        icon = SfIcons.Waves,
+                        title = "Lyrics Shader",
+                        trailing = {
+                            IosSwitch(
+                                checked = lyricsShaderEnabled,
+                                onCheckedChange = AppSettings::setLyricsShaderEnabled,
+                            )
+                        },
+                        onClick = { AppSettings.setLyricsShaderEnabled(!lyricsShaderEnabled) },
+                    )
+                }
+                row("Beat Particles", "particles", "beat", "visualizer", "player", "fun") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Grain,
+                        title = "Beat Particles",
+                        trailing = {
+                            IosSwitch(
+                                checked = playerBeatParticlesEnabled,
+                                onCheckedChange = AppSettings::setPlayerBeatParticlesEnabled,
+                            )
+                        },
+                        onClick = { AppSettings.setPlayerBeatParticlesEnabled(!playerBeatParticlesEnabled) },
+                    )
+                }
+                if (playerBeatParticlesEnabled) {
+                    row("Particle Tuning", "particles", "sensitivity", "amount", "beat", "fun") {
+                        SettingsRow(
+                            icon = SfIcons.Tune,
+                            title = "Particle Tuning",
+                            value = "${(playerBeatParticlesSensitivity * 100f).roundToInt()}% · ${(playerBeatParticlesAmount * 100f).roundToInt()}%",
+                            onClick = { showBeatParticlesSheet = true },
+                        )
+                    }
+                }
+            }
+
+            // Karaoke moved cleanly under Fun settings (SCNet 4-stem only; ONNX RoFormer removed).
+            SearchableSettingsGroup(search, header = "Karaoke") {
+                val karaokeTitle = stringResource(R.string.karaoke_setting)
+                row(karaokeTitle, "karaoke", "vocals", "stems", "sing", "mic", "instrumental", "fun") {
+                    val blocked = karaokeUnsupported && !bypassKaraokeDeviceSupport
+                    SettingsRow(
+                        icon = Icons.Rounded.MicExternalOn,
+                        title = karaokeTitle,
+                        subtitle = stringResource(
+                            if (blocked) R.string.karaoke_setting_unsupported else R.string.karaoke_setting_subtitle,
+                        ),
+                        enabled = !blocked,
+                        trailing = {
+                            IosSwitch(
+                                checked = karaokeFeature && !blocked,
+                                enabled = !blocked,
+                                onCheckedChange = { on ->
+                                    if (on) KaraokeAlert.asking = true else AppSettings.setKaraokeFeature(false)
+                                },
+                            )
+                        },
+                        onClick = if (blocked) null else {
+                            {
+                                if (!karaokeFeature) KaraokeAlert.asking = true else AppSettings.setKaraokeFeature(false)
+                            }
+                        },
+                    )
+                }
+                row("Download Karaoke Model", "karaoke", "model", "download", "scnet", "stems", "storage", "fun") {
+                    val karaokeMb = (AutomixModels.karaokeModelBytes / 1_000_000).toInt().coerceAtLeast(1)
+                    when (val model = karaokeModelState) {
+                        is AutomixModels.State.Downloading -> ModelDownloadProgressRow(
+                            icon = SfIcons.Download,
+                            title = "Karaoke Stem Model",
+                            fraction = model.fraction,
+                            downloadedBytes = model.downloadedBytes,
+                            totalBytes = model.totalBytes.takeIf { it > 0L } ?: AutomixModels.karaokeModelBytes,
+                        )
+                        AutomixModels.State.Failed -> SettingsRow(
+                            icon = SfIcons.Download,
+                            title = "Karaoke Stem Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Download failed ($karaokeMb MB)",
+                                    stringResource(R.string.retry),
+                                )
+                            },
+                            onClick = AutomixModels::downloadKaraoke,
+                            trailing = {},
+                        )
+                        AutomixModels.State.Ready -> SettingsRow(
+                            icon = SfIcons.Downloaded,
+                            title = "Karaoke Stem Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Downloaded ($karaokeMb MB · SCNet 4-stem)",
+                                    stringResource(R.string.delete),
+                                    actionColor = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = { confirmDeleteKaraokeModel = true },
+                            trailing = {},
+                        )
+                        AutomixModels.State.Missing -> SettingsRow(
+                            icon = SfIcons.Download,
+                            title = "Karaoke Stem Model",
+                            subtitleContent = {
+                                SubtitleWithAction(
+                                    "Required for real-time vocal & stem separation",
+                                    "Download ($karaokeMb MB)",
+                                )
+                            },
+                            onClick = AutomixModels::downloadKaraoke,
+                            trailing = {},
+                        )
+                    }
+                }
+                row("Karaoke Performance Tuning", "karaoke", "thread", "cpu", "buffer", "memory", "force", "fun") {
+                    SettingsRow(
+                        icon = SfIcons.Tune,
+                        title = "Performance & Allocation",
+                        subtitle = if (showKaraokeAdvanced) "Hide CPU & buffer controls" else "Threads, buffer, low-memory & device override",
+                        value = if (showKaraokeAdvanced) "Open" else "${karaokeThreads}t",
+                        onClick = { showKaraokeAdvanced = !showKaraokeAdvanced },
+                    )
+                }
+                if (showKaraokeAdvanced) {
+                    val maxCores = remember { Runtime.getRuntime().availableProcessors().coerceIn(2, 8) }
+                    row("Multi-Thread Karaoke", "karaoke", "thread", "cpu") {
+                        SettingsRow(
+                            icon = SfIcons.Tune,
+                            title = "Multi-Thread Separation",
+                            trailing = {
+                                IosSwitch(
+                                    checked = karaokeMultiThread,
+                                    onCheckedChange = AppSettings::setKaraokeMultiThreadEnabled,
+                                )
+                            },
+                            onClick = { AppSettings.setKaraokeMultiThreadEnabled(!karaokeMultiThread) },
+                        )
+                    }
+                    if (karaokeMultiThread) {
+                        row("Karaoke CPU Threads", "karaoke", "threads", "cores") {
+                            SliderRow(
+                                icon = SfIcons.Tune,
+                                title = "Worker Threads",
+                                value = "$karaokeThreads / $maxCores cores",
+                                sliderValue = karaokeThreads.coerceIn(1, maxCores).toFloat(),
+                                onSliderValue = { AppSettings.setKaraokeThreads(it.roundToInt()) },
+                                valueRange = 1f..maxCores.toFloat(),
+                                steps = (maxCores - 2).coerceAtLeast(0),
+                            )
+                        }
+                    }
+                    row("CPU Allocation Priority", "karaoke", "cpu", "priority") {
+                        SegmentedControl(
+                            options = listOf("Background", "Balanced", "Fast"),
+                            selectedIndex = karaokeCpuPriority.coerceIn(0, 2),
+                            onSelect = AppSettings::setKaraokeCpuPriority,
+                            modifier = Modifier.padding(horizontal = ROW_INSET, vertical = 10.dp),
+                        )
+                    }
+                    row("Lookahead Buffer", "karaoke", "buffer", "ahead") {
+                        SliderRow(
+                            icon = SfIcons.Storage,
+                            title = "Lookahead Buffer",
+                            value = "${karaokeAheadWindows}× (~${(karaokeAheadWindows * 7.3f).roundToInt()}s)",
+                            sliderValue = karaokeAheadWindows.coerceIn(1, 4).toFloat(),
+                            onSliderValue = { AppSettings.setKaraokeAheadWindows(it.roundToInt()) },
+                            valueRange = 1f..4f,
+                            steps = 2,
+                        )
+                    }
+                    row("Low-Memory Mode", "karaoke", "memory", "ram") {
+                        SettingsRow(
+                            icon = SfIcons.Storage,
+                            title = "Low-Memory Allocation",
+                            trailing = {
+                                IosSwitch(
+                                    checked = karaokeLowMemory,
+                                    onCheckedChange = AppSettings::setKaraokeLowMemoryMode,
+                                )
+                            },
+                            onClick = { AppSettings.setKaraokeLowMemoryMode(!karaokeLowMemory) },
+                        )
+                    }
+                    row("Force Enable Karaoke", "karaoke", "force", "bypass") {
+                        SettingsRow(
+                            icon = SfIcons.Artist,
+                            title = "Force Enable Karaoke",
+                            trailing = {
+                                IosSwitch(
+                                    checked = bypassKaraokeDeviceSupport,
+                                    onCheckedChange = AppSettings::setBypassKaraokeDeviceSupport,
+                                )
+                            },
+                            onClick = { AppSettings.setBypassKaraokeDeviceSupport(!bypassKaraokeDeviceSupport) },
+                        )
+                    }
                 }
             }
         }
@@ -3426,18 +3322,6 @@ fun SettingsScreen(
                 AutomixModels.deleteKaraoke()
             },
             onDismiss = { confirmDeleteKaraokeModel = false },
-        )
-    }
-
-    if (confirmDeleteRoformerModel) {
-        val rfMb = (AutomixModels.roformerModelBytes / 1_000_000).toInt().coerceAtLeast(1)
-        HoldToConfirmSheet(
-            title = "Delete BS-RoFormer ONNX Model?",
-            description = "Frees $rfMb MB of storage. You can download it again anytime.",
-            holdActionLabel = "Hold to Delete Model",
-            icon = SfIcons.DeleteSweep,
-            onConfirmed = { AutomixModels.deleteRoformer() },
-            onDismiss = { confirmDeleteRoformerModel = false },
         )
     }
 
@@ -4077,6 +3961,7 @@ private fun PlayerTheme.localizedLabel(): String = when (this) {
     PlayerTheme.LEGACY -> stringResource(R.string.player_theme_legacy)
     PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster)
     PlayerTheme.MELZO -> "Melzo"
+    PlayerTheme.AUREN -> "Auren"
 }
 
 @Composable
@@ -4086,6 +3971,7 @@ private fun PlayerTheme.description(): String = when (this) {
     PlayerTheme.LEGACY -> stringResource(R.string.player_theme_legacy_subtitle)
     PlayerTheme.POSTER -> stringResource(R.string.player_theme_poster_subtitle)
     PlayerTheme.MELZO -> "1:1 Melzo Spotify player with cover gradient, hairline seek bar & inline lyrics"
+    PlayerTheme.AUREN -> "1:1 Auren player with seamless full-bleed artwork, Auden liquid glass & live editing"
 }
 
 @Composable
@@ -4487,11 +4373,8 @@ private inline fun SearchableSettingsGroup(
  */
 @Composable
 internal fun SettingsPageTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.displayLarge,
-        color = MaterialTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp),
+    com.music.storm.ui.components.LargePageTitle(
+        title = com.music.storm.ui.components.rememberPageTitle(text),
     )
 }
 
@@ -5013,36 +4896,30 @@ internal fun SegmentedControl(
 enum class SettingsCategory(@param:StringRes val title: Int) {
     DOWNLOADS(R.string.downloads),
     PLAYBACK(R.string.playback),
-    KARAOKE(R.string.karaoke_setting),
     CONTENT_PREFERENCES(R.string.content_preferences),
     APPEARANCE(R.string.appearance),
     LOCK_SCREEN(R.string.lock_screen),
     LOCAL_MUSIC(R.string.local_music),
     STORAGE(R.string.storage),
-    NETWORK(R.string.network),
     YOUR_DATA(R.string.your_data),
     MISCELLANEOUS(R.string.miscellaneous),
-    FUN(R.string.fun_settings),
-    LANGUAGE(R.string.language),
     DEVELOPER_OPTIONS(R.string.developer_options),
     ABOUT(R.string.about),
+    FUN(R.string.fun_settings),
     ;
 
     val icon: ImageVector
         get() = when (this) {
             DOWNLOADS -> SfIcons.Download
             PLAYBACK -> SfIcons.PlayCircle
-            KARAOKE -> Icons.Rounded.MicExternalOn
             CONTENT_PREFERENCES -> SfIcons.Video
             APPEARANCE -> SfIcons.Appearance
             LOCK_SCREEN -> SfIcons.Lock
             LOCAL_MUSIC -> SfIcons.LibraryMusic
             STORAGE -> SfIcons.Storage
-            NETWORK -> SfIcons.Wifi
             YOUR_DATA -> SfIcons.YourData
             MISCELLANEOUS -> SfIcons.Miscellaneous
-            FUN -> SfIcons.AutoAwesome
-            LANGUAGE -> SfIcons.Language
+            FUN -> Icons.Rounded.Bolt
             DEVELOPER_OPTIONS -> SfIcons.Tune
             ABOUT -> Icons.Outlined.Info
         }
@@ -5274,17 +5151,25 @@ private fun StormChangelogDialog(
 ) {
     val entries = remember {
         listOf(
-            "YouTube Streaming & Stability" to listOf(
-                "Upgraded InnerTubeX YouTube stream extractor to v0.14.0 to restore reliable YouTube song & video streaming.",
-                "Fixed crashes when using the Glasmio Liquid Glass engine, Zenith rim shaders, or dynamic blur effects across dialogs, sheets, and older GPU drivers.",
+            "Storm v1.0 Official Release · Liquid Glass" to listOf(
+                "Unified 4 visual modes: Low End, Legacy, Glasmio, and 1:1 Auren Liquid Glass (IPR & Prism optics) with zero Low-End conflicts.",
+                "Global Blur customization: adjusting blur in Liquid Glass Settings updates buttons, top bar pills, backgrounds, dropdowns, 3-dot menus, and sheets together.",
+                "Native 2-pass Progressive Blur enabled by default, plus fast 120fps green iOS switches with smooth directional fade turn-on/turn-off.",
             ),
-            "Melzo 1:1 Redesign & Player Theme" to listOf(
-                "Added 1:1 Melzo Home (sticky header, filter pills, 2-column shortcuts, carousels), Explore (Browse all vibrant tilted-cover grid), and Library (list/grid toggle & inline search).",
-                "Added the new 1:1 Melzo Music Player theme with cover-tinted gradient, hairline seek bar, white play disc, animated green check, and inline lyrics card.",
+            "1:1 Auren Player, Lyrics & YouTube Comments" to listOf(
+                "Ported 1:1 Auren (Auden) Player physics, HeroFade 64-stop full-bleed cover dissolve, ThinSlider rubber-band overscroll, and landscape full-bleed mode while keeping Glasmio Liquid Glass sheets and Storm icons.",
+                "Unified right-side Lyrics circle opening a Glasmio Liquid Glass menu (Translation, Romanization, Karaoke switches) and Glasmio Lyrics Source sheet.",
+                "Added YouTube Comments in the player 3-dot menu inside an animated Glasmio Liquid Glass bottom sheet.",
             ),
-            "Player Editor & Fun Mode" to listOf(
-                "Removed the drag-to-move coordinates banner in the Player Editor and replaced it with thin low-opacity alignment guide lines directly on the player preview.",
-                "Moved all Mochy-Music player theme modules compatibility and importer controls under Fun Mode.",
+            "1:1 AutoMix, Lock Screen & Navigation Depth" to listOf(
+                "Ported 1:1 Auden AutoMix & LoopMix transitions with per-pair MixChoice planning and native Signalsmith Stretch rendering.",
+                "Added predictive swipe-back depth effect (left & right edge) with pre-curved 44dp corners, smooth Audio Pipeline slide-down on Done/Back, and collapsing top-center headers on Settings, Playlist, and Artist pages.",
+                "Expanded Lock Screen Player customization (Artwork layout, Clock size, Backdrop dim, Synced Lyrics toggle).",
+            ),
+            "Settings, Downloads, Scrobbling & Performance" to listOf(
+                "Fixed Discord RPC (Android Chrome web identity + mutex), Resonance scrobbling lifecycle, and Last.fm sign-in/scrobbling.",
+                "Organized downloads into Downloads/Storm/<Artist>/<Album>/ folders automatically.",
+                "Cleaned up Settings (Fun moved to bottom with lightning icon, Karaoke moved under Fun without ONNX RoFormer, Network & Language under Miscellaneous) and trimmed dead glass stacks & heavy shaders for smaller APK size and smoother performance.",
             ),
         )
     }

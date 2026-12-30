@@ -567,7 +567,7 @@ private fun artworkPageSurface(
         .clip(shape)
         .then(
             when {
-                useLiquidGlass && liquidGlassMode == LiquidGlassMode.ADVANCED ->
+                useLiquidGlass && liquidGlassMode == LiquidGlassMode.GLASMIO ->
                     Modifier.lightweightLiquidGlass(shape = shape, fallbackColor = container)
                 useLiquidGlass -> Modifier.liquidGlass(shape)
                 reduceDynamicBlur || hazeState == null -> Modifier.background(container)

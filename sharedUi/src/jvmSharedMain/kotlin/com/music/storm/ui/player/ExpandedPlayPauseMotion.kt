@@ -1,4 +1,4 @@
-package com.music.storm.ui.player
+﻿package com.music.storm.ui.player
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing

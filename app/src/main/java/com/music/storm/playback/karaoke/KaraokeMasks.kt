@@ -47,17 +47,6 @@ class KaraokeMasks(context: Context) {
         },
         lowMemoryProvider = { com.music.storm.data.settings.AppSettings.karaokeLowMemoryMode.value },
     )
-    private val roformer = RoformerSeparator(
-        modelPath = { AutomixModels.path(AutomixModels.ROFORMER) },
-        threadsProvider = {
-            if (com.music.storm.data.settings.AppSettings.karaokeMultiThreadEnabled.value) {
-                com.music.storm.data.settings.AppSettings.karaokeThreads.value.coerceIn(1, 8)
-            } else {
-                1
-            }
-        },
-        lowMemoryProvider = { com.music.storm.data.settings.AppSettings.karaokeLowMemoryMode.value },
-    )
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val scope = CoroutineScope(
         SupervisorJob() +
@@ -111,7 +100,6 @@ class KaraokeMasks(context: Context) {
         // On the same single thread, so after any segment still running.
         scope.launch {
             separator.close()
-            roformer.close()
         }
     }
 
@@ -125,14 +113,7 @@ class KaraokeMasks(context: Context) {
         runCatching { android.os.Process.setThreadPriority(priority) }
         val start = index * TrackMasks.STEP_SECONDS
         if (item.durationSeconds > 0 && start >= item.durationSeconds) return Result.PastEnd
-        val wantsRoformer = com.music.storm.data.settings.AppSettings.karaokeEngineMode.value == 1
-        if (wantsRoformer) {
-            if (!AutomixModels.isRoformerModelReady) {
-                awaitingModel = true
-                AutomixModels.downloadRoformer()
-                return Result.NotYet
-            }
-        } else if (runCatching { AutomixModels.path(AutomixModels.STEMS) }.isFailure) {
+        if (runCatching { AutomixModels.path(AutomixModels.STEMS) }.isFailure) {
             // path() has already asked for the download; this makes sure a recent failure doesn't hold it back.
             awaitingModel = true
             AutomixModels.downloadKaraoke()
@@ -146,35 +127,19 @@ class KaraokeMasks(context: Context) {
             // A whole copy that won't decode here: past its end, unless it's the first window.
             ?: return if (!copy.complete) Result.NotYet else if (index > 0) Result.PastEnd else Result.Failed
         val (pcm, realStart) = decoded
-        val decodedAt = System.currentTimeMillis() // TEMP-TIMING
         val left = resampleOrFallback(pcm.left, pcm.sampleRate, TrackMasks.MODEL_RATE) ?: return Result.Failed
         val right = resampleOrFallback(pcm.right, pcm.sampleRate, TrackMasks.MODEL_RATE) ?: return Result.Failed
         val prepMillis = System.currentTimeMillis() - began
-        Log.i(TAG, "TEMP-TIMING decode ${decodedAt - began} ms, resample ${System.currentTimeMillis() - decodedAt} ms at ${pcm.sampleRate}")
         val wanted = ((minOf(end, item.durationSeconds.takeIf { it > 0 } ?: end) - realStart) *
             TrackMasks.MODEL_RATE).toInt()
         // Short of what was asked for with more still to download: the rest isn't on disk yet.
         if (!copy.complete && left.size < wanted * 0.98) return Result.NotYet
         val samples = minOf(left.size, StemSeparator.SEGMENT_SAMPLES)
         if (samples == 0) return if (index > 0) Result.PastEnd else Result.Failed
-        val result = if (wantsRoformer) {
-            separator.close()
-            roformer.separate(left.copyOf(samples), right.copyOf(samples))
-                ?: if (AutomixModels.isKaraokeModelReady) {
-                    // Graceful fallback to Storm 4-stem SCNet if RoFormer hits memory limits
-                    roformer.close()
-                    separator.separate(left.copyOf(samples), right.copyOf(samples))
-                } else {
-                    null
-                }
-        } else {
-            roformer.close()
-            separator.separate(left.copyOf(samples), right.copyOf(samples))
-        } ?: return Result.Failed.also { Log.w(TAG, "No stems for ${item.id} window $index") }
-        // Only benchmark steady-state SCNet windows (never penalize first-time cold ONNX
-        // session creation, and never delete the user's model for heavy ONNX RoFormer).
-        if (!wantsRoformer &&
-            !result.coldOpen &&
+        val result = separator.separate(left.copyOf(samples), right.copyOf(samples))
+            ?: return Result.Failed.also { Log.w(TAG, "No stems for ${item.id} window $index") }
+        // Only benchmark steady-state SCNet windows (never penalize first-time cold session creation).
+        if (!result.coldOpen &&
             samples >= StemSeparator.SEGMENT_SAMPLES * 0.9 &&
             KaraokeDevice.record(TrackMasks.STEP_SECONDS, prepMillis + result.millis) ==
             KaraokeDevice.Verdict.TooSlow

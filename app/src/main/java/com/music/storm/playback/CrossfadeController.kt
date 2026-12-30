@@ -1,4 +1,4 @@
-package com.music.storm.playback
+﻿package com.music.storm.playback
 
 import android.os.SystemClock
 import android.util.Log
@@ -10,6 +10,9 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.music.storm.data.listentogether.ListenTogether
+import com.music.storm.data.settings.MixChoice
+import com.music.storm.data.settings.MixMenu
+import com.music.storm.data.settings.PairMix
 import com.music.storm.data.settings.AppSettings
 import com.music.storm.data.settings.MixBlend
 import com.music.storm.data.settings.MixDeck
@@ -19,7 +22,6 @@ import com.music.storm.data.settings.SmartAnalysis
 import com.music.storm.data.settings.TrackAnalysisState
 import com.music.storm.data.settings.TransitionWindow
 import com.music.storm.data.lyrics.LyricLine
-import com.music.storm.data.model.QueueEntryIdentity
 import com.music.storm.playback.loopmix.LoopMixPort
 import com.music.storm.playback.loopmix.LoopMixRenderer
 import com.music.storm.playback.loopmix.LoopMixSession
@@ -155,6 +157,12 @@ class CrossfadeController(
      * them, and this class is the only place that already knows it.
      */
     private val requestAnalysis: (MediaItem, Long) -> Unit = { _, _ -> },
+    /**
+     * The media ids worth analysing right now, most urgent first: the track playing and the one
+     * after it. Whatever the analyzer was working through for a track not named here belongs to
+     * a song that has been skipped past, and gives way.
+     */
+    private val retainAnalysis: (List<String>) -> Unit = {},
     /**
      * The low-pass and high-pass riding each side of a transition. This is what
      * makes a plan's
@@ -632,6 +640,9 @@ class CrossfadeController(
     private var easeStepMs = 0L
     private var easeNextAtMs = 0L
     private var easeItemIndex = 0
+
+    /** The tempo ease-back was started inside the blend, so [finish] must not start it again. */
+    private var easeBackStarted = false
     private var softSpeedJob: Job? = null
 
     /**
@@ -678,55 +689,13 @@ class CrossfadeController(
     private var visualGeneration: Long? = null
     private var visualQueue: List<MediaItem> = emptyList()
     private var visualCurrentIndex = C.INDEX_UNSET
-    private val visualDeckErrors = object : Player.Listener {
-        override fun onPlayerError(error: PlaybackException) = cancelAutoMixVisual()
-    }
 
     fun cancelAutoMixVisual() = AutoMixVisualFeed.cancel(visualGeneration)
 
-    private fun armAutoMixVisual(out: ExoPlayer, into: ExoPlayer, nextIndex: Int, items: List<MediaItem>) {
-        fun trackAt(index: Int): AutoMixVisualTrack? {
-            val item = items.getOrNull(index) ?: return null
-            val entryId = item.queueEntryId
-            val ordinal = (0 until index).count {
-                val prior = items[it]
-                prior.mediaId == item.mediaId && prior.queueEntryId == entryId
-            }
-            return AutoMixVisualTrack(
-                QueueEntryIdentity(item.mediaId, entryId, ordinal),
-                index,
-                item.mediaMetadata.artworkUri?.toString(),
-            )
-        }
-        val from = trackAt(out.currentMediaItemIndex) ?: return
-        val to = trackAt(nextIndex) ?: return
-        visualQueue = items
-        visualCurrentIndex = from.armedIndex
-        visualGeneration = AutoMixVisualFeed.arm(from, to)
-        out.addListener(visualDeckErrors)
-        into.addListener(visualDeckErrors)
-    }
-
-    private fun clearAutoMixVisual() {
-        if (visualGeneration == null) return
-        cancelAutoMixVisual()
-        outgoing?.removeListener(visualDeckErrors)
-        incoming?.removeListener(visualDeckErrors)
-        visualGeneration = null
-        visualQueue = emptyList()
-        visualCurrentIndex = C.INDEX_UNSET
-    }
-
-    // MediaMetadata.equals does not compare the contents of extras.
     private fun sameVisualQueueItem(expected: MediaItem, actual: MediaItem?): Boolean =
         actual != null && expected == actual && expected.queueEntryId == actual.queueEntryId &&
             expected.queueTier == actual.queueTier
 
-    /**
-     * Raw playlist mutations can bypass the session wrapper. Allow the controller's pure
-     * append reconciliation and the service's post-handoff history trim/rotation, but
-     * not a replaced or reordered snapshot. Accepted user edits use the intent hook.
-     */
     fun checkAutoMixVisualTimeline(player: ExoPlayer) {
         val visual = AutoMixVisualFeed.pending(visualGeneration) ?: return
         val index = player.currentMediaItemIndex
@@ -768,11 +737,7 @@ class CrossfadeController(
                 return
             }
             when (reason) {
-                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> {
-                    cancelAutoMixVisual()
-                    ranOutBeforeHandoff()
-                }
-                Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> cancelAutoMixVisual()
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> ranOutBeforeHandoff()
             }
         }
 
@@ -788,25 +753,15 @@ class CrossfadeController(
             val held = heldAtEnd ?: return
             if (held !== listeningTo) return
             val into = incoming
-            if ((phase == Phase.FADING || phase == Phase.LOOP_RUNNING) &&
-                !handedOff &&
-                into != null &&
-                into.playerError == null &&
-                into.playbackState != Player.STATE_IDLE
-            ) {
-                // The blend is running and the incoming track is ready under it:
-                // ensure incoming is playing and hand off cleanly.
-                if (!into.playWhenReady) into.playWhenReady = true
+            if (phase == Phase.FADING && !handedOff && into != null) {
+                // The blend is running and the incoming track is already
+                // playing under it: this is just the handoff, a little late.
                 handOff(held, into)
                 return
             }
             // No blend to hand to. Let the queue move on as it would have.
             releaseHold()
-            when (phase) {
-                Phase.ARMING -> bail()
-                Phase.LOOP_ARMING, Phase.LOOP_RUNNING -> loopBail("reached end", settle = false)
-                else -> Unit
-            }
+            if (phase == Phase.ARMING) bail()
             held.play()
         }
     }
@@ -876,7 +831,6 @@ class CrossfadeController(
     }
 
     fun release() {
-        clearAutoMixVisual()
         tickerJob?.cancel()
         tickerJob = null
         loopBuildJob?.cancel()
@@ -918,14 +872,12 @@ class CrossfadeController(
      * player this class has finished with.
      */
     fun onSkipRequested() {
-        cancelAutoMixVisual()
         if (phase != Phase.IDLE) bail()
     }
 
     // ---- Ticker -------------------------------------------------------------
 
     private fun tick() {
-        if (visualGeneration != null && !AppSettings.smartFadeEnabled.value) cancelAutoMixVisual()
         // A pause has to take the other player with it, or one half of the blend
         // carries on alone over a stopped one. Mirrored every tick rather than
         // handled as an event, so audio focus loss, the sleep timer and the
@@ -951,7 +903,14 @@ class CrossfadeController(
         publishAutomixDetail()
         expireMixPreview()
 
-        if (easing != null && phase == Phase.IDLE) driveEase()
+        // Also in the closing stretch of a blend, once the incoming track is the session's:
+        // the tempo walks back while the old track is still fading out, not after it is gone.
+        if (easing != null && (phase == Phase.IDLE || (phase == Phase.FADING && handedOff))) driveEase()
+
+        // Another transition asked for while the last one was being got ready, which nobody has heard yet: ready that one.
+        if (phase == Phase.ARMING || phase == Phase.LOOP_ARMING) {
+            armedMix?.let { if (smartFadeActive && AppSettings.mixChoiceFor(it.outgoing, it.incoming) != it.choice) bail() }
+        }
 
         when (phase) {
             Phase.IDLE -> considerAutoTransition()
@@ -1003,7 +962,7 @@ class CrossfadeController(
         val step = if (AppSettings.mixViewOpen.value) IDLE_STEP_MS else PAUSED_MARKER_STEP_MS
         if (now - pausedMarkerAt < step) return
         pausedMarkerAt = now
-        if (versionSwapActive() || ListenTogether.state.value.inParty || AppSettings.karaokeEnabled.value) return
+        if (versionSwapActive() || ListenTogether.state.value.inParty) return
         if (!player.hasNextMediaItem() || player.repeatMode == Player.REPEAT_MODE_ONE) return
         // A queue restored paused is not prepared yet, so the player has no
         // duration until play: the runtime the item was queued with stands in,
@@ -1013,10 +972,25 @@ class CrossfadeController(
             ?: queuedDurationMs(item).takeIf { it > 0L }
             ?: (analysisFor(item).duration * 1000).roundToLong().takeIf { it > 0L }
             ?: return
+        // The plan is a pure function of these, so while none has moved the answer
+        // is the one already published: re-planning it every second is what made a
+        // paused app tick for nothing. Still redone every [PAUSED_REPLAN_MS] in case
+        // something outside this list (the cache, a setting) changed the answer.
+        val fingerprint = listOf(
+            item.mediaId, player.nextMediaItemIndex, duration, player.currentPosition,
+            configuredFadeMs(), AppSettings.smartAnalysis.value, AppSettings.mixViewOpen.value,
+            AppSettings.automixTransition.value, AppSettings.pairMix.value,
+            player.getMediaItemCount(),
+        )
+        if (fingerprint == pausedMarkerFingerprint && now - pausedMarkerPlannedAt < PAUSED_REPLAN_MS) return
+        pausedMarkerFingerprint = fingerprint
+        pausedMarkerPlannedAt = now
         considerSmartTransition(duration, markerOnly = true)
     }
 
     private var pausedMarkerAt = 0L
+    private var pausedMarkerPlannedAt = 0L
+    private var pausedMarkerFingerprint: List<Any?>? = null
 
     /**
      * Where the next transition out of a track starts, in media ms, as the
@@ -1030,6 +1004,9 @@ class CrossfadeController(
         plannedTransition?.takeIf { it.first == mediaId }?.second
 
     private var plannedTransition: Pair<String, Long>? = null
+
+    /** The pair last planned and what was asked for it, for [tick] to see that change once it is armed. */
+    private var armedMix: PairMix? = null
 
     private fun planAutoTransition(player: ExoPlayer) {
         plannedTransition = null
@@ -1053,7 +1030,7 @@ class CrossfadeController(
         // but a request made a tick before the party started would otherwise
         // run to completion: a whole-track decode and two model passes, spent
         // on a transition that cannot happen.
-        if (ListenTogether.state.value.inParty || AppSettings.karaokeEnabled.value) {
+        if (ListenTogether.state.value.inParty) {
             // Left behind by the last pair planned before the party started.
             // The marker describes a transition that is no longer going to
             // happen, and the flag a mix that is no longer running; both would
@@ -1192,8 +1169,10 @@ class CrossfadeController(
         val analysisState = AppSettings.smartAnalysis.value
         // The DJ planner is Automix now; there is no separate mode switch.
         val advanced = true
+        // What the listener asked for between these two: Automix's own choice, unless they said otherwise.
+        val choice = AppSettings.mixChoiceFor(currentItem.mediaId, nextItem.mediaId)
 
-        val plan = planTransition(
+        fun planAs(wanted: MixChoice) = planTransition(
             analysis = currentAnalysis,
             nextAnalysis = nextAnalysis,
             currentTrack = currentItem.toTransitionInfo(duration),
@@ -1203,10 +1182,12 @@ class CrossfadeController(
             fadeSeconds = fallbackSeconds,
             mode = CrossfadeMode.SMART,
             advanced = advanced,
+            choice = wanted,
         )
+        val plan = planAs(choice)
         // One line per distinct verdict rather than one per 250ms tick, so the
         // log says what the planner decided for this pair without burying it.
-        val verdict = "${plan.reason}|${plan.transitionStyle}|fade=${plan.fadeMs}" +
+        val verdict = "$choice|${plan.reason}|${plan.transitionStyle}|fade=${plan.fadeMs}" +
             "|cue=${plan.incomingCueTime}|rate=${plan.incomingPlaybackRate}" +
             "|vocalOverlap=${"%.2f".format(Locale.ROOT, plan.vocalOverlap)}" +
             "|advanced=$advanced|lock=${plan.phaseLock}|variant=${plan.filterVariant}|echo=${plan.echoSeconds}" +
@@ -1223,13 +1204,42 @@ class CrossfadeController(
 
         lastSmartPlan = plan
         lastSmartPlanStartMs = (plan.transitionStart * 1000).roundToLong()
-        publishMixPreview(currentItem, nextItem, duration, nextDuration, currentAnalysis, nextAnalysis, analysisState, plan, advanced)
+        // The loop mix first: a pair it can do never reaches the blend below, unless another was asked for. With the mix
+        // view open it is planned all the same, for the menu there to know whether it can be asked for.
+        val wantsLoop = choice == MixChoice.AUTO || choice == MixChoice.LOOP
+        val loop = if (wantsLoop || AppSettings.mixViewOpen.value) {
+            loopPlanFor(player, currentItem, nextItem, currentAnalysis, nextAnalysis, duration, nextDuration, analysisState)
+        } else {
+            null
+        }
+        val loops = wantsLoop && loop != null && nextStreamReady(nextItem)
+        publishMixPreview(
+            currentItem, nextItem, duration, nextDuration, currentAnalysis, nextAnalysis, analysisState, plan, advanced,
+            mode = if (loops) MixChoice.LOOP else MixChoice.of(plan),
+        ) {
+            MixMenu(
+                outgoing = currentItem.mediaId,
+                incoming = nextItem.mediaId,
+                chosen = choice,
+                available = buildSet {
+                    add(MixChoice.AUTO)
+                    add(MixChoice.NONE)
+                    if (loop != null) add(MixChoice.LOOP)
+                    if (plan.blocked) return@buildSet
+                    add(MixChoice.CROSSFADE)
+                    listOf(MixChoice.BLEND, MixChoice.FILTER, MixChoice.BASS, MixChoice.ECHO)
+                        .filterTo(this) { MixChoice.of(planAs(it)) == it }
+                },
+            )
+        }
+        armedMix = PairMix(currentItem.mediaId, nextItem.mediaId, choice)
+        if (choice == MixChoice.NONE) {
+            // Nothing to arm: the player goes on to the next song by itself.
+            AppSettings.smartTransitionWindow.value = null
+            return
+        }
 
-        // The loop mix first: a pair it can do never reaches the blend below.
-        val loop = loopPlanFor(
-            player, currentItem, nextItem, currentAnalysis, nextAnalysis, duration, nextDuration, analysisState,
-        )
-        if (loop != null && nextStreamReady(nextItem)) {
+        if (loop != null && loops) {
             val loopStartMs = (loop.out.loopStart * 1000).roundToLong()
             AppSettings.smartTransitionWindow.value = TransitionWindow(
                 start = (loopStartMs.toFloat() / duration).coerceIn(0f, 1f),
@@ -1380,6 +1390,14 @@ class CrossfadeController(
     private fun requestAnalysisAround(player: ExoPlayer, duration: Long) {
         val currentItem = player.currentMediaItem ?: return
         val nextIndex = player.nextMediaItemIndex
+        // Before any early return below: a skip to the last track, or onto a video, has to
+        // release whatever was being measured for the songs left behind.
+        retainAnalysis(
+            listOfNotNull(
+                currentItem.mediaId,
+                if (nextIndex == C.INDEX_UNSET) null else player.getMediaItemAt(nextIndex).mediaId,
+            ),
+        )
         if (nextIndex == C.INDEX_UNSET) return
         val nextItem = player.getMediaItemAt(nextIndex)
         if (currentItem.isVideoOrigin || nextItem.isVideoOrigin) return
@@ -1478,7 +1496,7 @@ class CrossfadeController(
         return if (seconds > 0) seconds * 1000L else 0L
     }
 
-    /** Storm doesn't carry album metadata on [MediaMetadata] yet, so [TransitionTrackInfo.album] stays blank. */
+    /** BitChord doesn't carry album metadata on [MediaMetadata] yet, so [TransitionTrackInfo.album] stays blank. */
     private fun MediaItem.toTransitionInfo(durationMs: Long) = TransitionTrackInfo(
         id = mediaId,
         durationMs = durationMs,
@@ -1527,6 +1545,7 @@ class CrossfadeController(
         incomingCueTimeMs = cueTimeMs.coerceAtLeast(0L)
         incomingPlaybackRate = playbackRate
         outgoingPlaybackRate = outgoingRate
+        easeBackStarted = false
         rampSteps = if (beatMs > 0L) rampStepsFor(outgoingRate) else 0
         rampStepMs = beatMs
         rampStartMs = endMs - fade - rampSteps * beatMs
@@ -1566,10 +1585,9 @@ class CrossfadeController(
 
         // Carried across so the incoming track inherits the listener's own
         // settings rather than whatever the standby was left on last time.
-        into.pauseAtEndOfMediaItems = false
         into.skipSilenceEnabled = out.skipSilenceEnabled
         into.repeatMode = out.repeatMode
-        into.shuffleModeEnabled = false
+        into.shuffleModeEnabled = out.shuffleModeEnabled
         // Stacks on top of the listener's speed control rather than replacing
         // it, so a beatmatched transition and "play everything at 1.25x" don't
         // fight each other. Undone in [finish].
@@ -1582,6 +1600,7 @@ class CrossfadeController(
         val after = into.nextMediaItemIndex
         val afterId = if (after in 0 until out.mediaItemCount) out.getMediaItemAt(after).mediaId else null
         onArmIncoming(inItem, afterId)
+        if (smartFadeActive) onArmAutoMixIncoming(inItem)
         // Buffers without sounding. Started for real in [startFade].
         into.playWhenReady = false
         into.prepare()
@@ -1602,14 +1621,6 @@ class CrossfadeController(
         }
 
         phase = Phase.ARMING
-        if (smart) {
-            // The AutoMix visual keeps the queue it was armed against, so it
-            // needs its own snapshot; the plain crossfade above no longer
-            // copies the queue at every boundary.
-            val snapshot = List(out.mediaItemCount) { out.getMediaItemAt(it) }
-            armAutoMixVisual(out, into, nextIndex, snapshot)
-            onArmAutoMixIncoming(inItem)
-        }
         return true
     }
 
@@ -1799,7 +1810,6 @@ class CrossfadeController(
         // would run straight over the marker for the transition now under way.
         AppSettings.smartTransitionWindow.value = null
         phase = Phase.FADING
-        AutoMixVisualFeed.start(visualGeneration, audioSeconds = 0.0)
     }
 
     /**
@@ -1810,12 +1820,7 @@ class CrossfadeController(
      * point it becomes the louder of the two. From here [outgoing] is the idle
      * player, still audible, being faded away.
      */
-    private fun handOff(
-        out: ExoPlayer,
-        into: ExoPlayer,
-        visualAudioSeconds: Double? = null,
-        visualEndSeconds: Double? = null,
-    ) {
+    private fun handOff(out: ExoPlayer, into: ExoPlayer) {
         if (handedOff) return
         // AutoPlay may have appended to the queue since the standby was loaded
         // with a copy of it — during arming or the first half of the blend,
@@ -1827,38 +1832,9 @@ class CrossfadeController(
 
         // Before the swap, so the listener follows the session rather than
         // firing on a player this class is about to demote.
-        into.pauseAtEndOfMediaItems = false
-        if ((out.playWhenReady || phase == Phase.FADING || phase == Phase.LOOP_RUNNING) && !into.playWhenReady) {
-            into.playWhenReady = true
-        }
         listenTo(into)
         handedOff = true
-        AutoMixVisualFeed.pending(visualGeneration)?.let { visual ->
-            val expected = visualQueue.getOrNull(visual.incoming.armedIndex)
-            if (expected == null || into.currentMediaItemIndex != visual.incoming.armedIndex ||
-                !sameVisualQueueItem(expected, into.currentMediaItem)
-            ) {
-                cancelAutoMixVisual()
-            } else {
-                visualQueue = (0 until into.mediaItemCount).map(into::getMediaItemAt)
-                visualCurrentIndex = into.currentMediaItemIndex
-            }
-        }
-        val endOfItemSample = if (visualAudioSeconds == null && AutoMixVisualFeed.pending(visualGeneration) != null) {
-            // A hold can hand over between ticks. Sample positions without advancing
-            // the interpolated clock used by the faders, before changing session roles.
-            val span = effectiveFadeSpan(into)
-            val axisMs = if (render.advanced) span * mediaRatio.toFloat() else span.toFloat()
-            val elapsed = (into.currentPosition - incomingCueTimeMs).coerceAtLeast(0L).toFloat()
-            val remaining = out.duration.takeIf { it != C.TIME_UNSET && it > 0L }?.minus(out.currentPosition)
-            val endProgress = remaining?.let { (span - it).toFloat() / span } ?: 0f
-            val progress = maxOf(elapsed / axisMs, endProgress).coerceIn(0f, 1f)
-            (progress * axisMs / 1000.0) to (axisMs / 1000.0)
-        } else null
         onHandoff(out, into)
-        val swap = visualAudioSeconds ?: endOfItemSample?.first
-        val end = visualEndSeconds ?: endOfItemSample?.second
-        if (swap != null && end != null) AutoMixVisualFeed.swap(visualGeneration, swap, end)
 
         // The outgoing player holds the whole queue too, and a standard
         // crossfade runs right up to its track's natural end — at which point
@@ -1905,15 +1881,6 @@ class CrossfadeController(
         Log.d(TAG, "reconciled ${appended.size} appended item(s) onto the incoming player")
     }
 
-    private fun effectiveFadeSpan(player: ExoPlayer): Long {
-        val remainingIncoming = player.duration
-            .takeIf { it != C.TIME_UNSET && it > 0L }
-            ?.minus(incomingCueTimeMs)
-            ?.coerceAtLeast(0L)
-        val incomingCap = remainingIncoming?.div(3) ?: Long.MAX_VALUE
-        return minOf(fadeMs, incomingCap).coerceAtLeast(1L)
-    }
-
     /**
      * The crossfade proper.
      *
@@ -1939,7 +1906,12 @@ class CrossfadeController(
         // end of an 8-second fade — finishing the blend on its first tick and
         // landing as an abrupt cut, which is precisely the failure a cued
         // transition is supposed to avoid.
-        val span = effectiveFadeSpan(player)
+        val remainingIncoming = player.duration
+            .takeIf { it != C.TIME_UNSET && it > 0L }
+            ?.minus(incomingCueTimeMs)
+            ?.coerceAtLeast(0L)
+        val incomingCap = remainingIncoming?.div(3) ?: Long.MAX_VALUE
+        val span = minOf(fadeMs, incomingCap).coerceAtLeast(1L)
         val elapsed = (inClock.read(player) - incomingCueTimeMs).coerceAtLeast(0.0).toFloat()
         // Advanced: [fadeMs] is outgoing time, and a stretched incoming track
         // covers `rate` times as much of its own timeline in it — unscaled, a
@@ -1951,11 +1923,8 @@ class CrossfadeController(
         // analysed anchor. In that case the outgoing deck must still reach
         // zero before its final sample instead of remaining loud and appearing
         // to stop. Normally this is zero and incoming timing remains authority.
-        // Through [outClock], not the raw report: near the file end this term leads the
-        // blend, and the raw position only moves every ~280ms (see [PositionClock]). Read
-        // raw, the faders and the AutoMix artwork reveal advanced in quarter-second lurches.
         val outRemaining = out.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-            ?.minus(outClock.read(out).toLong())
+            ?.minus(out.currentPosition)
         val endDrivenProgress = outRemaining?.let {
             ((span - it).toFloat() / span).coerceIn(0f, 1f)
         } ?: 0f
@@ -1982,18 +1951,24 @@ class CrossfadeController(
             headroomFor(mixRise(outgoingAt), outgoingLevel(elapsed / wallSpan + tracks.outgoingLeadMs() / span.toFloat(), wallSpan)),
         )
         if (render.phaseLock) holdPhase(out, player, progress)
+        // The beat only has to match while the old track is clearly audible. Past
+        // EASE_BACK_FROM the incoming tempo starts walking back to the listener's,
+        // so the new song is not left running fast for seconds once it is alone.
+        // Not while a phase-lock pulse is still in flight: it would put the speed back.
+        if (handedOff && !easeBackStarted && easing == null && progress >= EASE_BACK_FROM && nudgeUntil == 0L &&
+            abs(incomingPlaybackRate - 1.0) >= EASE_DONE
+        ) {
+            easeBackStarted = true
+            beginEase(player, incomingPlaybackRate, incomingAnalysis, availableMs = (wallSpan * (1f - progress)).toLong())
+        }
 
         // The midpoint, or sooner if the outgoing track is about to run out
         // from under it: until the handoff its queue still runs on past the
         // track, and reaching the end would start the next item — the very
         // song fading in — a second time on the player that is leaving.
-        val visualEnd = wallSpan / 1000.0
-        val visualTime = progress * wallSpan / 1000.0
         if (!handedOff && (progress >= render.handoffAt || (outRemaining != null && outRemaining <= HANDOFF_GUARD_MS))) {
-            handOff(out, player, visualTime, visualEnd)
+            handOff(out, player)
         }
-        AutoMixVisualFeed.advance(visualGeneration, visualTime, visualEnd)
-        if (progress >= 1f) AutoMixVisualFeed.complete(visualGeneration)
         publishBlend(out, player)
         if (AppSettings.smartMixView.value != null) AppSettings.smartMixProgress.value = progress
         rideFilters(incomingAt, outgoingAt)
@@ -2260,8 +2235,11 @@ class CrossfadeController(
         state: SmartAnalysis,
         plan: TransitionPlan,
         advanced: Boolean,
+        mode: MixChoice,
+        menuOf: () -> MixMenu,
     ) {
         if (!AppSettings.mixViewOpen.value || AppSettings.smartMixView.value != null) return
+        val menu = menuOf()
         mixPreviewAt = SystemClock.elapsedRealtime()
         val outStart = plan.transitionStart
         val outEnd = maxOf(plan.transitionEnd, outStart + 0.5)
@@ -2283,7 +2261,7 @@ class CrossfadeController(
         val ids = currentItem.mediaId to nextItem.mediaId
         val key = "${ids.first}|${ids.second}|${round(outStart * 20)}|${round(outEnd * 20)}|${round(inStart * 20)}|" +
             "$beats|$currentAnalysing|$nextAnalysing|${currentAnalysis.bpm}|${nextAnalysis.bpm}|" +
-            "${currentAnalysis.key}|${nextAnalysis.key}|${plan.transitionStyle}|${plan.bassSwap}"
+            "${currentAnalysis.key}|${nextAnalysis.key}|${plan.transitionStyle}|${plan.bassSwap}|$mode|$menu"
         if (key == mixPreviewKey && mixPreviewIds == ids && AppSettings.smartMixPreview.value != null) return
         mixPreviewKey = key
 
@@ -2336,6 +2314,8 @@ class CrossfadeController(
                     planned.bassSwap -> planned.swapAtF
                     else -> -1f
                 },
+                mode = mode,
+                menu = menu,
             ),
             ids,
         )
@@ -2425,6 +2405,7 @@ class CrossfadeController(
                 render.bassSwap -> render.swapAtF
                 else -> -1f
             },
+            mode = MixChoice.of(plan),
         )
         republishWaves()
     }
@@ -2549,6 +2530,8 @@ class CrossfadeController(
     private var loopRefusal: String? = null
     private var lastLoopVerdict = ""
     private var loopIncomingStarted = false
+    private var loopIncomingChecked = false
+    private var lastIncomingState = -1
     private var lastLoopPositionMs = -1L
     private var lastLoopAnnounceAt = 0L
     private var lastLoopBeat = -1
@@ -2645,6 +2628,10 @@ class CrossfadeController(
         loopPlanKey = key
         loopPlanned = plan
         val lyricsNote = "lyrics ${if (outLyrics.spans != null) "out" else "-"}/${if (inLyrics.spans != null) "in" else "-"}"
+        if (plan != null) {
+            val next = outLyrics.spans?.filter { it.end > plan.out.loopEnd }?.minOfOrNull { it.start + LoopMix.LYRIC_LEAD_SEC }
+            Log.d(TAG, "loop out ${"%.2f".format(plan.out.loopStart)}-${"%.2f".format(plan.out.loopEnd)}s, next sung line ${next?.let { "%.2f".format(it) } ?: "none"}s, run-on ${"%.2f".format(plan.outRunOnSec)}s")
+        }
         noteLoopVerdict(pair, plan, if (plan == null) "$why; $lyricsNote" else null)
         return plan
     }
@@ -2675,7 +2662,8 @@ class CrossfadeController(
             }
             return "${pick.bars}-bar, clear by $by"
         }
-        return "out ${side(plan.out)} · in ${side(plan.inn)} · $tempo$fold"
+        val after = if (plan.outPlaysOn) "plays on ${"%.1f".format(plan.outRunOnSec)}s" else "loops to the end"
+        return "out ${side(plan.out)} ($after) · in ${side(plan.inn)} · $tempo$fold"
     }
 
     /**
@@ -2704,8 +2692,11 @@ class CrossfadeController(
         outgoing = out
         incoming = into
         outgoingItemIndex = out.currentMediaItemIndex
-        armDeadline = SystemClock.elapsedRealtime() + LOOP_BUILD_TIMEOUT_MS
-        armAutoMixVisual(out, into, nextIndex, (0 until out.mediaItemCount).map(out::getMediaItemAt))
+        // As long as the build is allowed, but never past the loop's start: after that the song has
+        // played through the place the mix was meant to take over.
+        val untilLoopMs = (plan.out.loopStart * 1000).roundToLong() - out.currentPosition
+        armDeadline = SystemClock.elapsedRealtime() +
+            minOf(LOOP_BUILD_TIMEOUT_MS, (untilLoopMs - LOOP_BUILD_MARGIN_MS).coerceAtLeast(2_000L))
         holdAtEnd(out)
         val sampleRate = outPort.sampleRate
         val inLevel = (loudnessGain(inItem.mediaId) / loudnessGain(outItem.mediaId))
@@ -2752,10 +2743,9 @@ class CrossfadeController(
     ) {
         val items = (0 until out.mediaItemCount).map { out.getMediaItemAt(it) }
         queuedItemCount = items.size
-        into.pauseAtEndOfMediaItems = false
         into.skipSilenceEnabled = false
         into.repeatMode = out.repeatMode
-        into.shuffleModeEnabled = false
+        into.shuffleModeEnabled = out.shuffleModeEnabled
         into.setPlaybackSpeed(AppSettings.playbackSpeed.value)
         // Silent through its own sink until the handover, so the player's
         // volume stays where the listener's ear expects it.
@@ -2768,6 +2758,7 @@ class CrossfadeController(
             val after = into.nextMediaItemIndex
             val afterId = if (after == C.INDEX_UNSET) null else items.getOrNull(after)?.mediaId
             onArmIncoming(item, afterId)
+        if (smartFadeActive) onArmAutoMixIncoming(item)
         }
         into.playWhenReady = false
         inPort.armIncoming(LoopMixPort.InArm((session.handoverTrack * 1_000_000).roundToLong()))
@@ -2775,6 +2766,8 @@ class CrossfadeController(
         session.attach(outPort, inPort)
         loopSession = session
         loopIncomingStarted = false
+        loopIncomingChecked = false
+        lastIncomingState = -1
         lastLoopPositionMs = -1L
         lastLoopBeat = -1
         Log.d(
@@ -2783,16 +2776,11 @@ class CrossfadeController(
                 "incoming from ${"%.3f".format(Locale.ROOT, session.inStartTrack)}s, handover at " +
                 "${"%.3f".format(Locale.ROOT, session.handoverTrack)}s, mix ${"%.1f".format(Locale.ROOT, session.clock.elementAt)}s",
         )
-        items.getOrNull(nextIndex)?.let(onArmAutoMixIncoming)
     }
 
     /** Waits for the outgoing sink to splice over to the renderer. */
     private fun driveLoopArming() {
         val out = outgoing ?: return loopBail("no outgoing player")
-        val into = incoming
-        if (into != null && into.playerError != null) {
-            return loopBail("incoming failed during arming", settle = false)
-        }
         if (!out.playWhenReady) return loopBail("paused before the loop")
         val session = loopSession
         if (session == null) {
@@ -2825,9 +2813,6 @@ class CrossfadeController(
         val out = outgoing ?: return loopBail("no outgoing player")
         val into = incoming ?: return loopBail("no incoming player")
         val sessionPlayer = if (handedOff) into else out
-        if (!handedOff && (into.playerError != null || (loopIncomingStarted && into.playbackState == Player.STATE_IDLE))) {
-            return loopBail("incoming failed", settle = false)
-        }
         if (session.outPort.interrupted || (loopIncomingStarted && session.inPort.interrupted)) {
             return loopBail("a sink was flushed", settle = false)
         }
@@ -2838,23 +2823,32 @@ class CrossfadeController(
             into.playWhenReady = true
             loopIncomingStarted = true
         }
+        if (loopIncomingStarted && into.playbackState != lastIncomingState) {
+            // Every change of the incoming player's state while the mix runs: a stall that reaches the listener shows here.
+            lastIncomingState = into.playbackState
+            Log.d(TAG, "loop incoming state ${stateName(lastIncomingState)} at mix ${"%.2f".format(Locale.ROOT, m)}s, position ${into.currentPosition}ms")
+        }
         if (loopIncomingStarted && loopAlignJob == null && into.isPlaying &&
             session.inPort.positionUs != C.TIME_UNSET && m >= session.inStartAt + LOOP_ALIGN_SETTLE_SECONDS
         ) {
             startLoopAlignment(session)
         }
-        val visualEnd = session.clock.releaseAt
-        if (m >= 0.0) AutoMixVisualFeed.start(visualGeneration, m.coerceAtMost(visualEnd))
-        if (!handedOff && m >= session.clock.handoffAt) {
-            if (!into.playWhenReady) {
-                into.playWhenReady = true
-                loopIncomingStarted = true
+        // The incoming player has to be really playing, in step with the deck, for the handover at the
+        // end to be there: one that is still loading would leave the mix running out into silence and
+        // then start its song from where it was parked. Found early, the mix is dropped while the
+        // outgoing song can still carry on as itself.
+        if (loopIncomingStarted && !loopIncomingChecked && m >= session.inStartAt + LOOP_INCOMING_READY_SECONDS) {
+            loopIncomingChecked = true
+            if (!into.isPlaying) {
+                return loopBail("the incoming song was not playing ${LOOP_INCOMING_READY_SECONDS}s after its start", settle = true)
             }
-            handOff(out, into, m, visualEnd)
         }
-        if (m >= 0.0) {
-            AutoMixVisualFeed.advance(visualGeneration, m.coerceAtMost(visualEnd), visualEnd)
-            if (m >= visualEnd) AutoMixVisualFeed.complete(visualGeneration)
+        // Not before the incoming player has been started: the session moves onto it at the handoff, and
+        // a player still waiting for its start (its song is shorter than the mix's timeline, so it
+        // starts late) has playWhenReady false, which the pause check above would read as the listener
+        // pausing and drop the mix, leaving playback stopped.
+        if (!handedOff && loopIncomingStarted && m >= session.clock.handoffAt) {
+            handOff(out, into)
         }
         publishLoopBeat(session, m, now)
         announceLoopPosition()
@@ -2885,6 +2879,12 @@ class CrossfadeController(
                 )
                 session.recordAligned(error)
                 if (LoopMixSession.aligned(error)) return@launch
+                if (error > LoopMixSession.MAX_SILENCE_SECONDS) {
+                    // Cancelling this would mean seconds of silence with the player's position frozen,
+                    // which ExoPlayer fails as a stuck player.
+                    loopBail("the incoming player is ${"%.1f".format(Locale.ROOT, error)}s ahead of the deck", settle = true)
+                    return@launch
+                }
                 // A shift lands where the sink is processing, its lead ahead of
                 // what is heard, and runs for as long as it is: both have to
                 // have played out before the next reading means anything.
@@ -2949,8 +2949,47 @@ class CrossfadeController(
     }
 
     /** The mix played out: the incoming player is the song, the outgoing one is retired. */
+    private fun stateName(state: Int): String = when (state) {
+        Player.STATE_IDLE -> "IDLE"
+        Player.STATE_BUFFERING -> "BUFFERING"
+        Player.STATE_READY -> "READY"
+        Player.STATE_ENDED -> "ENDED"
+        else -> state.toString()
+    }
+
     private fun finishLoop() {
         val session = loopSession
+        // The song must be where the deck left it. If its player has fallen out of step (still loading,
+        // or parked at its start), it is put there now rather than left to play from the wrong place.
+        val into = incoming
+        if (session != null && into != null) {
+            val m = session.mixSeconds(System.nanoTime(), outgoing?.isPlaying ?: true)
+            val expectedMs = if (m != null) {
+                ((session.handoverTrack + (m - session.clock.elementAt).coerceAtLeast(0.0)) * 1000).roundToLong()
+            } else {
+                null
+            }
+            Log.d(
+                TAG,
+                "loop handover: incoming ${if (into.isPlaying) "playing" else "state ${into.playbackState}"} at " +
+                    "${into.currentPosition}ms, expected ${expectedMs}ms",
+            )
+            // A seek makes the player reload its buffer, and that is the pause heard as "loading" right as the new
+            // song takes over. So a player that is playing, and whose sink was measured in step with the deck, is left
+            // alone: its reported position carries buffer latency the measurement does not, and on a busy phone that
+            // can read more than the tolerance off while the audio is exactly where it should be.
+            val inStep = LoopMixSession.aligned(session.alignedErrorMs / 1000.0)
+            val needsMoving = expectedMs != null && when {
+                !into.isPlaying -> true
+                inStep -> false
+                else -> abs(into.currentPosition - expectedMs) > LOOP_HANDOVER_TOLERANCE_MS
+            }
+            if (needsMoving && expectedMs != null) {
+                Log.w(TAG, "loop handover: incoming out of step, moved to ${expectedMs}ms")
+                into.seekTo(expectedMs)
+                into.playWhenReady = true
+            }
+        }
         Log.d(
             TAG,
             "loop mix done: incoming ${"%+.2f".format(Locale.ROOT, session?.alignedErrorMs ?: Double.NaN)}ms " +
@@ -2972,7 +3011,6 @@ class CrossfadeController(
      * already put it.
      */
     private fun loopBail(reason: String, settle: Boolean = true) {
-        cancelAutoMixVisual()
         val session = loopSession
         Log.d(TAG, "loop mix stops ($phase): $reason")
         loopBuildJob?.cancel()
@@ -3031,7 +3069,7 @@ class CrossfadeController(
         val player = active()
         val item = player.currentMediaItem
         val text = when {
-            !AppSettings.smartFadeEnabled.value || item == null || ListenTogether.state.value.inParty || AppSettings.karaokeEnabled.value -> null
+            !AppSettings.smartFadeEnabled.value || item == null || ListenTogether.state.value.inParty -> null
             else -> describeAutomix(player, item)
         }
         if (AppSettings.automixDetail.value != text) AppSettings.automixDetail.value = text
@@ -3108,7 +3146,6 @@ class CrossfadeController(
      * away gracefully.
      */
     private fun bail() {
-        cancelAutoMixVisual()
         if (phase == Phase.IDLE || phase == Phase.BAILING) return
         if (phase == Phase.LOOP_ARMING || phase == Phase.LOOP_RUNNING) {
             loopBail("interrupted", settle = false)
@@ -3139,7 +3176,6 @@ class CrossfadeController(
     private fun leavingOnBail(): ExoPlayer? = if (handedOff) outgoing else incoming
 
     private fun finish() {
-        clearAutoMixVisual()
         val wasTransitioning = phase != Phase.IDLE
         if (phase != Phase.IDLE) {
             Log.d(TAG, "finish from $phase")
@@ -3178,7 +3214,8 @@ class CrossfadeController(
                 // walked back a beat at a time over a few bars rather than in
                 // one jump — the tempo lurch a DJ never lets anyone hear. An
                 // unstretched track goes straight to the listener's speed.
-                beginEase(it, incomingPlaybackRate, incomingAnalysis)
+                // Already under way if the blend got far enough to start it itself.
+                if (!easeBackStarted) beginEase(it, incomingPlaybackRate, incomingAnalysis)
             }
             outgoing?.let(::retire)
         } else {
@@ -3202,6 +3239,7 @@ class CrossfadeController(
         incomingCueTimeMs = 0L
         incomingPlaybackRate = 1.0
         outgoingPlaybackRate = 1.0
+        easeBackStarted = false
         rampSteps = 0
         outgoingAnalysis = TrackAnalysis()
         incomingAnalysis = TrackAnalysis()
@@ -3873,7 +3911,7 @@ class CrossfadeController(
      * Plain speed changes, like [rampOutgoing]'s, not [setPlaybackSpeedClickless]:
      * its gain notch on every beat was the audible part, heard as a pump.
      */
-    private fun beginEase(player: ExoPlayer, rate: Double, analysis: TrackAnalysis) {
+    private fun beginEase(player: ExoPlayer, rate: Double, analysis: TrackAnalysis, availableMs: Long = 0L) {
         val stretch = rate - 1.0
         if (abs(stretch) < EASE_DONE) {
             player.setPlaybackSpeed(AppSettings.playbackSpeed.value)
@@ -3884,10 +3922,20 @@ class CrossfadeController(
             analysis.bpm > 0.0 -> 60.0 / analysis.bpm
             else -> 0.0
         }
-        val steps = rampStepsFor(rate)
+        easeStepMs = if (beat > 0.0) (beat * 1000).roundToLong() else EASE_FALLBACK_STEP_MS
+        // Started inside a blend, [availableMs] is what is left of it: the walk-back
+        // takes as few beats as fit there, at no more than EASE_MAX_STEP a beat, and
+        // otherwise runs on gently past the blend's end.
+        val steps = if (availableMs > 0L) {
+            maxOf(
+                ceil(abs(stretch) / EASE_MAX_STEP).toInt(),
+                minOf(rampStepsFor(rate), (availableMs / easeStepMs).toInt()),
+            ).coerceAtLeast(1)
+        } else {
+            rampStepsFor(rate)
+        }
         easeStep = stretch / steps
         easeRate = rate
-        easeStepMs = if (beat > 0.0) (beat * 1000).roundToLong() else EASE_FALLBACK_STEP_MS
         easeItemIndex = player.currentMediaItemIndex
         easeNextAtMs = player.currentPosition + easeStepMs
         easing = player
@@ -3908,7 +3956,7 @@ class CrossfadeController(
         if (player !== active() ||
             player.currentMediaItemIndex != easeItemIndex ||
             position < easeNextAtMs - 2 * easeStepMs ||
-            ListenTogether.state.value.inParty || AppSettings.karaokeEnabled.value
+            ListenTogether.state.value.inParty
         ) {
             endEase()
             return
@@ -4016,6 +4064,7 @@ class CrossfadeController(
 
         /** How often a paused track's seek-bar marker is re-planned. */
         const val PAUSED_MARKER_STEP_MS = 1_000L
+        const val PAUSED_REPLAN_MS = 5_000L
 
         /** Extra decoded either side of the popup's own window, for a plan that shifts before it arms. */
         const val MIX_PREFETCH_PAD_SECONDS = 3.0
@@ -4029,7 +4078,7 @@ class CrossfadeController(
         /** How long the popup's preview outlives the last plan that laid it out. */
         const val MIX_PREVIEW_STALE_MS = 1_500L
 
-        const val TAG = "StormCrossfade"
+        const val TAG = "BitChordCrossfade"
 
         /**
          * Used only before a pair has been analysed, or when the evidence is
@@ -4214,7 +4263,13 @@ class CrossfadeController(
         const val MAX_NUDGE_MS = 1_500L
 
         /** Past this much of the blend the outgoing track is too far gone for its beat to matter. */
-        const val LOCK_UNTIL = 0.9f
+        const val LOCK_UNTIL = 0.7f
+
+        /** From here the incoming tempo walks back to the listener's, with the old track on its way out. */
+        const val EASE_BACK_FROM = 0.7f
+
+        /** The most the tempo moves in one beat when it has to be eased back within a blend. */
+        const val EASE_MAX_STEP = 0.02
 
         /**
          * More than this far apart — in beats of the shared pulse — is two grids
@@ -4456,9 +4511,12 @@ class CrossfadeController(
 
         /** The loop mix's setup: how far ahead its loop must start, and when its decks start building. */
         const val LOOP_SETUP_SECONDS = 15.0
-        const val LOOP_ARM_LEAD_MS = 12_000L
+        const val LOOP_ARM_LEAD_MS = 30_000L
         const val LOOP_MIN_LEAD_MS = 9_000L
-        const val LOOP_BUILD_TIMEOUT_MS = 8_000L
+        const val LOOP_BUILD_TIMEOUT_MS = 25_000L
+
+        /** Kept free before the loop for the sink to be armed once the decks are built. */
+        const val LOOP_BUILD_MARGIN_MS = 1_500L
 
         /** After the incoming player starts, how long its clock settles before it is measured against the deck. */
         const val LOOP_ALIGN_SETTLE_SECONDS = 1.2
@@ -4468,6 +4526,12 @@ class CrossfadeController(
 
         /** Past the incoming player's takeover, before the outgoing one is retired. */
         const val LOOP_END_MARGIN_SECONDS = 0.3
+
+        /** The incoming player must be playing this long after it is started, or the mix is dropped. */
+        const val LOOP_INCOMING_READY_SECONDS = 4.0
+
+        /** The most its position may be from the deck's at the handover before it is moved there. */
+        const val LOOP_HANDOVER_TOLERANCE_MS = 400L
 
         /** A position this far back is a loop wrap; and how often the ramp re-anchors controllers. */
         const val LOOP_WRAP_MS = 400L

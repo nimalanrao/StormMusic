@@ -43,6 +43,9 @@ enum class PlayerTheme {
 
     /** Melzo 1:1 Spotify player: cover-tinted gradient, hairline seek bar, white play disc, green check, inline lyrics card. */
     MELZO,
+
+    /** 1:1 Auren (Auden) player: seamless full-bleed continuation mesh, Auden liquid glass controls, and full live Studio editing. */
+    AUREN,
 }
 
 /** Background treatment behind the Poster Style player. */

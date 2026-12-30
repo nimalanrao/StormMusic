@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -195,9 +196,17 @@ fun SongActionsMenu(
     fromQueue: Boolean = false,
 ) {
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
+    var showingComments by remember(song.videoId) { mutableStateOf(false) }
     var pickingSleepTimer by remember { mutableStateOf(false) }
-    // A menu has no pages to swap, so Song Info opens as a dialog.
+    // A menu has no pages to swap, so Song Info and YouTube Comments open as Glasmio sheets/dialogs.
     if (showingSongInfo) SongInfoDialog(song) { showingSongInfo = false }
+    if (showingComments) {
+        com.music.storm.ui.player.GlasmioYouTubeCommentsSheet(
+            videoId = song.videoId,
+            songTitle = song.title,
+            onDismiss = { showingComments = false },
+        )
+    }
     // Neutral rather than the sleeve's colours: the panel floats over the page
     // or the player, and an accent pitched against the artwork's tint is not
     // guaranteed to read against the panel.
@@ -394,6 +403,13 @@ fun SongActionsMenu(
         // about the song as a thing in a library.
         if (showSleepTimer || onOpenCast != null || onOpenAudioPipeline != null || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null) {
             if (startsGroup()) IosMenuSeparator()
+            if (showSleepTimer && !isOffline) {
+                ActionRow(
+                    icon = Icons.AutoMirrored.Rounded.Comment,
+                    label = "Comments",
+                    accent = palette.accent,
+                ) { showingComments = true }
+            }
             onOpenCast?.let {
                 ActionRow(
                     icon = Icons.Rounded.Cast,

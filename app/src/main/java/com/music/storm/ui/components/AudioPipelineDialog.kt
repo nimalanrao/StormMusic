@@ -301,9 +301,17 @@ fun AudioPipelineDialog(
     androidx.compose.runtime.CompositionLocalProvider(
         io.github.neoruaa.glasmio.core.LocalGlassColors provides darkGlassColors,
     ) {
+        val sheetState = io.github.neoruaa.glasmio.ui.rememberGlasmioSheetState(skipPartiallyExpanded = true)
+        val dismissScope = rememberCoroutineScope()
+        val dismissAnimated: () -> Unit = {
+            dismissScope.launch {
+                sheetState.hide()
+            }
+        }
         io.github.neoruaa.glasmio.ui.GlasmioBottomSheet(
             onDismissRequest = onDismiss,
             modifier = modifier,
+            sheetState = sheetState,
             skipPartiallyExpanded = true,
             backdrop = sheetBackdrop,
             visible = true,
@@ -668,7 +676,7 @@ fun AudioPipelineDialog(
                         .clip(RoundedCornerShape(percent = 50))
                         .background(Color.White.copy(alpha = 0.16f))
                         .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(percent = 50))
-                        .clickable { onDismiss() }
+                        .clickable { dismissAnimated() }
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center,
                 ) {

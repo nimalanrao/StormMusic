@@ -115,6 +115,7 @@ class StormApplication : Application(), SingletonImageLoader.Factory, Configurat
         // PlaybackService shares this process, so seeding the cookie here means
         // stream resolution is authenticated from the first play onwards.
         authStore = AuthStore(this)
+        com.music.storm.data.discord.SuperProperties.init(this)
         // Opened off the main thread, alongside everything below: none of these
         // reads a setting or the session, and between them they are the slowest
         // opens at startup — SourceRegistry's encrypted store most of all.
@@ -131,10 +132,12 @@ class StormApplication : Application(), SingletonImageLoader.Factory, Configurat
             // all — it is the fix for canvas clips re-fetching the same few
             // seconds of video from the network on every loop.
             CanvasCache.init(this)
-            // Preload Liquid Glass AGSL shader programs + C++ CASDF native engine off the main thread
-            // so the first navbar/menu render has zero shader compilation hitch.
+        }
+        // Preload Liquid Glass AGSL shader programs asynchronously without blocking cold start.
+        thread(name = "glass-warmup", isDaemon = true) {
             runCatching { com.music.storm.ui.components.preloadLiquidGlassEngine() }
         }
+        com.music.storm.data.StormTelemetry.reportSession(this)
         // Migration-safe: an old single cookie becomes the first encrypted
         // session, while newer installs restore the profile the listener chose.
         val restoredSession = authStore.activeSession

@@ -252,27 +252,19 @@ fun OnboardingScreen(
                                 deviceTier = tier
                                 when (tier) {
                                     0 -> {
-                                        // High-end profile: full Glasmio Liquid Glass + progressive blur.
-                                        AppSettings.setLiquidGlass(true)
-                                        AppSettings.setLiquidGlassMode(LiquidGlassMode.ADVANCED)
+                                        // High-end profile: 1:1 Auren Liquid Glass + native progressive blur.
+                                        AppSettings.setLiquidGlassMode(LiquidGlassMode.AUREN)
                                         AppSettings.setProgressiveBlur(true)
-                                        AppSettings.setReduceDynamicBlur(false)
                                     }
                                     1 -> {
-                                        // Low-end profile: 1:1 BitChord lightweight Haze blur effects
-                                        // without heavy Glasmio AGSL Liquid Glass refraction shaders.
-                                        AppSettings.setLiquidGlass(false)
+                                        // Balanced profile: lightweight Legacy backdrop glass.
                                         AppSettings.setLiquidGlassMode(LiquidGlassMode.LEGACY)
-                                        AppSettings.setProgressiveBlur(false)
-                                        AppSettings.setReduceDynamicBlur(false)
+                                        AppSettings.setGlassPerformance(true)
+                                        AppSettings.setProgressiveBlur(true)
                                     }
                                     else -> {
-                                        // Performance Mode: disables Liquid Glass & all live blurs,
-                                        // using solid grey surfaces and simple animations.
-                                        AppSettings.setLiquidGlass(false)
-                                        AppSettings.setLiquidGlassMode(LiquidGlassMode.LEGACY)
-                                        AppSettings.setProgressiveBlur(false)
-                                        AppSettings.setReduceDynamicBlur(true)
+                                        // Low End Mode: disables Liquid Glass & all live blurs cleanly.
+                                        AppSettings.setLiquidGlassMode(LiquidGlassMode.LOW_END)
                                     }
                                 }
                             },

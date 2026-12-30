@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -13,6 +14,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -2197,18 +2199,64 @@ internal fun LyricsPanel(
                 // reach the next line that is actually sung.
                 val swell by animateFloatAsState(
                     targetValue = if (isActive) 1f else 0f,
-                    animationSpec = tween(
-                        durationMillis = if (isActive) 400 else 350,
-                        easing = LYRIC_EASING,
-                    ),
+                    animationSpec = if (reduceAnimation) {
+                        snap()
+                    } else if (isActive) {
+                        tween(durationMillis = 400, easing = LYRIC_EASING)
+                    } else {
+                        // Brief hold so the end-bounce lands visibly before the row folds away.
+                        tween(durationMillis = 360, delayMillis = 150, easing = LYRIC_EASING)
+                    },
                     label = "gapSwell",
                 )
+                // Bouncy spring when the 3 dots come back into view, plus a crisp
+                // little bounce right after the dots finish animating and end.
+                val dotBounceScale = remember(line.timeMs) { Animatable(if (isActive) 1f else 0f) }
+                val dotEndBounce = remember(line.timeMs) { Animatable(1f) }
+                var wasGapActive by remember(line.timeMs) { mutableStateOf(isActive) }
+                LaunchedEffect(isActive, reduceAnimation) {
+                    if (reduceAnimation) {
+                        dotBounceScale.snapTo(if (isActive) 1f else 0f)
+                        dotEndBounce.snapTo(1f)
+                        wasGapActive = isActive
+                        return@LaunchedEffect
+                    }
+                    if (isActive) {
+                        dotEndBounce.snapTo(1f)
+                        // Coming back: spring in with a lively subtle bounce.
+                        dotBounceScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = 0.46f,
+                                stiffness = 360f,
+                            ),
+                        )
+                    } else if (wasGapActive) {
+                        // Finished animating & ending: pop/bounce the 3 dots slightly,
+                        // settle, then fold out smoothly.
+                        dotEndBounce.animateTo(
+                            targetValue = 1.22f,
+                            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                        )
+                        dotEndBounce.animateTo(
+                            targetValue = 0.96f,
+                            animationSpec = spring(dampingRatio = 0.48f, stiffness = 480f),
+                        )
+                        dotBounceScale.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(durationMillis = 260, easing = LYRIC_EASING),
+                        )
+                        dotEndBounce.snapTo(1f)
+                    } else {
+                        dotBounceScale.snapTo(0f)
+                    }
+                    wasGapActive = isActive
+                }
                 val instrumental = stringResource(Res.string.instrumental)
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
-                        .height(((GAP_ROW_HEIGHT + GAP_ROW_SPACING) * swell).coerceAtLeast(0.dp))
-                        .clipToBounds(),
+                        .height(((GAP_ROW_HEIGHT + GAP_ROW_SPACING) * swell).coerceAtLeast(0.dp)),
                 ) {
                 Box(
                     modifier = Modifier
@@ -2226,11 +2274,12 @@ internal fun LyricsPanel(
                             height = GAP_DOT_SIZE,
                         )
                         .graphicsLayer {
-                            val grow = GAP_REST_SCALE + (1f - GAP_REST_SCALE) * swell
+                            val presence = dotBounceScale.value.coerceAtLeast(0f)
+                            val grow = (GAP_REST_SCALE + (1f - GAP_REST_SCALE) * presence) * dotEndBounce.value
                             scaleX = grow
                             scaleY = grow
                             transformOrigin = TransformOrigin(0f, 0.5f)
-                            alpha = lineAlpha * swell
+                            alpha = (lineAlpha * swell).coerceIn(0f, 1f)
                         }
                         .drawBehind {
                             // Read here rather than in composition: the fill
@@ -2239,18 +2288,30 @@ internal fun LyricsPanel(
                             val span = (until - line.timeMs).coerceAtLeast(1L)
                             val through = gapFill.value.takeUnless { it == GAP_RUNNING }
                                 ?: ((clock.longValue - line.timeMs).toFloat() / span).coerceIn(0f, 1f)
-                            val radius = GAP_DOT_SIZE.toPx() / 2f
+                            val baseRadius = GAP_DOT_SIZE.toPx() / 2f
                             val stride = (GAP_DOT_SIZE + GAP_DOT_GAP).toPx()
+                            val bobPx = 2.5.dp.toPx()
+                            // Right as the 3rd dot completes (88%..100%), give all 3 dots
+                            // an elastic end-of-sequence bounce wave.
+                            val finishWave = if (through > 0.88f && !reduceAnimation) {
+                                val u = ((through - 0.88f) / 0.12f).coerceIn(0f, 1f)
+                                sin(PI * u).toFloat()
+                            } else 0f
                             repeat(GAP_DOTS) { dot ->
                                 // Each dot owns its share of the break and
                                 // fills across it, so they light left to right.
                                 val lit = (through * GAP_DOTS - dot).coerceIn(0f, 1f)
+                                val activePulse = if (!reduceAnimation) sin(PI * lit).toFloat() else 0f
+                                val dotScale = (0.84f + 0.16f * lit + 0.16f * activePulse + 0.14f * finishWave)
+                                val liftY = if (!reduceAnimation) {
+                                    -(bobPx * activePulse) - (bobPx * 0.9f * finishWave)
+                                } else 0f
                                 drawCircle(
                                     color = Color.White.copy(
-                                        alpha = GAP_DOT_REST + (1f - GAP_DOT_REST) * lit,
+                                        alpha = (GAP_DOT_REST + (1f - GAP_DOT_REST) * lit).coerceIn(0f, 1f),
                                     ),
-                                    radius = radius,
-                                    center = Offset(radius + dot * stride, size.height / 2f),
+                                    radius = baseRadius * dotScale,
+                                    center = Offset(baseRadius + dot * stride, size.height / 2f + liftY),
                                 )
                             }
                         }

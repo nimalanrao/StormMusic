@@ -138,19 +138,16 @@ fun GlassNavBar(
     // this shape, and a fresh RoundedCornerShape each pass means a fresh factory
     // lambda, which the tab bar sees as a changed argument and recomposes on.
     val pillShape = remember { RoundedCornerShape(percent = 50) }
-    val glassMode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
-    val isZenith = glassMode == com.music.storm.data.settings.LiquidGlassMode.ZENITH
-    val barLayout = if (isZenith) com.music.storm.data.settings.GlassBarMetrics.layout else null
-    val sideMargin = barLayout?.sideMargin?.dp ?: NAV_BAR_GUTTER
-    val bottomLift = barLayout?.bottomLift?.dp ?: NAV_BAR_LIFT
-    val pillInset = barLayout?.pillInset?.dp ?: PILL_INSET
-    val tabVertPad = barLayout?.tabPadding?.dp ?: TAB_VERTICAL_PADDING
-    val inlineGap = barLayout?.inlineGap?.dp ?: INLINE_SPACING
-    val inlineGutter = barLayout?.inlineGutter?.dp ?: INLINE_GUTTER
-    val inlineLift = barLayout?.inlineLift?.dp ?: INLINE_LIFT
-    val tabIconSize = barLayout?.tabIconSize?.dp ?: TAB_ICON_SIZE
-    val tabLabelGap = barLayout?.labelGap?.dp ?: TAB_ICON_LABEL_GAP
-    val edgeDepth = barLayout?.edgeDepth ?: 1f
+    val sideMargin = NAV_BAR_GUTTER
+    val bottomLift = NAV_BAR_LIFT
+    val pillInset = PILL_INSET
+    val tabVertPad = TAB_VERTICAL_PADDING
+    val inlineGap = INLINE_SPACING
+    val inlineGutter = INLINE_GUTTER
+    val inlineLift = INLINE_LIFT
+    val tabIconSize = TAB_ICON_SIZE
+    val tabLabelGap = TAB_ICON_LABEL_GAP
+    val edgeDepth = 1f
     val contentColor = glassContentColor()
     val selectedColor = contentColor
     val unselectedColor = contentColor.copy(alpha = 0.65f)
@@ -359,17 +356,13 @@ private fun GlassNowPlaying(
         label = "accessoryPressScale",
     )
 
-    val glassMode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
-    val zenithBar = if (glassMode == com.music.storm.data.settings.LiquidGlassMode.ZENITH) {
-        com.music.storm.data.settings.GlassBarMetrics.layout
-    } else null
     val titleStyle = MaterialTheme.typography.titleMedium.copy(
-        fontSize = zenithBar?.playerTitleSize?.sp ?: ACCESSORY_TITLE_SIZE,
+        fontSize = ACCESSORY_TITLE_SIZE,
         fontWeight = ACCESSORY_TITLE_WEIGHT,
         letterSpacing = ACCESSORY_TITLE_TRACKING,
     )
     val artistStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = zenithBar?.playerArtistSize?.sp ?: ACCESSORY_ARTIST_SIZE,
+        fontSize = ACCESSORY_ARTIST_SIZE,
         letterSpacing = ACCESSORY_ARTIST_TRACKING,
     )
     // Clean static densities matching BitChord so FloatingTabBar's sharedElement

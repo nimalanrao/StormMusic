@@ -1,4 +1,4 @@
-package com.music.storm.ui.player
+﻿package com.music.storm.ui.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,8 +28,8 @@ import org.jetbrains.compose.resources.stringResource
 // translation arrives exactly as they do in there.
 
 /**
- * The lyric sheet with its provider line and its romanization and translation
- * toggles — the landscape player's lyrics pane, without the player around it.
+ * The lyric sheet with its ⋯ — the provider and the romanization — and its translation
+ * toggle — the landscape player's lyrics pane, without the player around it.
  *
  * [position] is read only by the panel itself, for the same reason the player
  * passes it down as an object: a tick recomposes the lines, not this.
@@ -60,17 +60,14 @@ fun LyricsSidePanel(
     val lyricsTranslation = rememberLyricsTranslation(
         trackId = song.videoId,
         lyrics = lyrics,
-        lyricsSource = lyricsSource,
-        lyricsUnavailable = lyricsUnavailable,
-        loadingText = lyricsLoadingText,
         haptics = haptics,
     )
     // The provider drawer frosts this column, not the page beside it.
     val haze = remember { HazeState() }
     var showLyricsProviders by remember { mutableStateOf(false) }
-    val karaokeFeature by PlayerSettings.karaokeFeature.collectAsStateWithLifecycle()
+    val lyricsMore = remember { LyricsMoreState() }
 
-    Box(modifier) {
+    Box(modifier.closesLyricsMore(lyricsMore)) {
         Box(Modifier.fillMaxSize().hazeSource(haze)) {
             LandscapeLyricsPane(
                 hasLyrics = lyricsTranslation.displayedLyrics.isNotEmpty(),
@@ -79,13 +76,24 @@ fun LyricsSidePanel(
                 } else {
                     lyricsLoadingText
                 },
-                status = lyricsTranslation.status,
-                onStatusClick = { showLyricsProviders = true },
-                romanizationToggle = {
-                    LyricsToggles(lyricsTranslation, lyrics, karaokeFeature, left = true)
+                moreButton = {
+                    LyricsMoreButton(
+                        state = lyricsMore,
+                        romanization = lyricsTranslation.romanizationState,
+                        showingRomanization = lyricsTranslation.showingRomanization,
+                        canRomanize = !lyrics.isNullOrEmpty(),
+                        onRomanize = lyricsTranslation.toggleRomanization,
+                        onProvider = { lyricsMore.open = false; showLyricsProviders = true },
+                    )
                 },
+                wordsAlpha = { lyricsMore.wordsAlpha },
                 translationToggle = {
-                    LyricsToggles(lyricsTranslation, lyrics, karaokeFeature, left = false)
+                    TranslationToggleButton(
+                        state = lyricsTranslation.translationState,
+                        showingTranslation = lyricsTranslation.showingTranslation,
+                        enabled = !lyrics.isNullOrEmpty(),
+                        onClick = lyricsTranslation.toggleTranslation,
+                    )
                 },
             ) { panelModifier ->
                 LyricsTranslationMotion(
@@ -143,7 +151,6 @@ fun QueueSidePanel(
         currentIndex = queueIndex,
         autoplayEnabled = autoplayEnabled,
         controlsLocked = rememberControlsLocked(),
-        hazeState = remember { HazeState() },
         onJumpTo = onJumpTo,
         onRemove = onRemove,
         onMove = onMove,

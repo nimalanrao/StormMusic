@@ -260,8 +260,9 @@ fun Modifier.menuBackdropFrost(backdrop: Backdrop, shape: Shape, fill: Color): M
     backdrop = backdrop,
     shape = { shape },
     effects = {
+        val blurMul = GlobalGlassBlur.factor.coerceIn(0.25f, 2.0f)
         colorControls(saturation = 1.8f)
-        blur(MENU_BLUR.toPx() * MENU_BACKDROP_SCALE)
+        blur((MENU_BLUR * blurMul).toPx() * MENU_BACKDROP_SCALE)
     },
     highlight = null,
     shadow = null,

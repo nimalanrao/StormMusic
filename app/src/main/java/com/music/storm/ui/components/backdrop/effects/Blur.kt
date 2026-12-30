@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Vendored from Kyant0/backdrop v2.0.0 (io.github.kyant0:backdrop)
  * https://github.com/Kyant0/backdrop — Copyright 2025 Kyant0, Apache License 2.0
  *
@@ -20,22 +20,19 @@ fun BackdropEffectScope.blur(
     edgeTreatment: TileMode = TileMode.Clamp
 ) {
     if (!isRenderEffectSupported()) return
-    if (!radius.isFinite() || radius <= 0f) return
-    val clampedRadius = radius.coerceAtMost(150f)
+    if (radius <= 0f) return
 
     if (edgeTreatment != TileMode.Clamp || renderEffect != null) {
-        if (clampedRadius > padding) {
-            padding = clampedRadius
+        if (radius > padding) {
+            padding = radius
         }
     }
 
-    val currentEffect = renderEffect
-    renderEffect = runCatching {
+    renderEffect =
         BlurEffect(
-            currentEffect,
-            clampedRadius,
-            clampedRadius,
+            renderEffect,
+            radius,
+            radius,
             edgeTreatment
         )
-    }.getOrElse { currentEffect }
 }

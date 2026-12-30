@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Vendored from Kyant0/backdrop v2.0.0 (io.github.kyant0:backdrop)
  * https://github.com/Kyant0/backdrop — Copyright 2025 Kyant0, Apache License 2.0
  *
@@ -20,7 +20,12 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -33,6 +38,7 @@ import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ObserverModifierNode
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
@@ -42,10 +48,8 @@ import androidx.compose.ui.unit.IntSize
 import com.music.storm.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.storm.ui.components.backdrop.highlight.Highlight
 import com.music.storm.ui.components.backdrop.highlight.HighlightElement
-import com.music.storm.ui.components.backdrop.internal.RuntimeShaderEffect
 import com.music.storm.ui.components.backdrop.internal.ShapeProvider
 import com.music.storm.ui.components.backdrop.internal.recordLayer
-import com.music.storm.ui.components.backdrop.internal.clipOutline
 import com.music.storm.ui.components.backdrop.shadow.InnerShadow
 import com.music.storm.ui.components.backdrop.shadow.InnerShadowElement
 import com.music.storm.ui.components.backdrop.shadow.Shadow
@@ -110,9 +114,14 @@ fun Modifier.drawBackdrop(
     // refraction) must be pre-multiplied by the same factor by the caller; the blur
     // hides the upscaling. 1f keeps the original full resolution behavior.
     backdropScale: Float = 1f,
-    // The package's iOS 27 rim and outline, drawn at full resolution over the glass body
-    // (backdrop and surface tint, not the content). Replaces [highlight] where AGSL runs.
-    rim: (() -> GlassRim?)? = null
+    // Vendored addition: how strongly the page behind lends its own colour to the rim (0 = none). The backdrop
+    // is drawn again, brighter and more saturated, over a thin ring along the edge and fading in for a few dp.
+    edgeTint: Float = 0f,
+    // Vendored addition: for effects that read past the surface's edge, into the padding they ask for. A
+    // RenderEffect is only worked out where it is drawn, which here is inside the surface's shape: its shaders
+    // found nothing outside it, or whatever else shared the texture. True draws the effect whole, padding and
+    // all, into a layer of its own, and that layer inside the shape.
+    readsOutside: Boolean = false
 ): Modifier {
     val shapeProvider = ShapeProvider(shape)
     return this
@@ -144,7 +153,7 @@ fun Modifier.drawBackdrop(
             }
         )
         .then(
-            if (highlight != null && !(rim != null && isRuntimeShaderSupported())) {
+            if (highlight != null) {
                 HighlightElement(
                     shapeProvider = shapeProvider,
                     highlight = highlight
@@ -165,7 +174,8 @@ fun Modifier.drawBackdrop(
                 onDrawSurface = onDrawSurface,
                 onDrawFront = onDrawFront,
                 backdropScale = backdropScale.coerceIn(0.05f, 1f),
-                rim = rim
+                edgeTint = edgeTint,
+                readsOutside = readsOutside
             )
         )
 }
@@ -181,7 +191,8 @@ private class DrawBackdropElement(
     val onDrawSurface: (DrawScope.() -> Unit)?,
     val onDrawFront: (DrawScope.() -> Unit)?,
     val backdropScale: Float,
-    val rim: (() -> GlassRim?)? = null
+    val edgeTint: Float = 0f,
+    val readsOutside: Boolean = false
 ) : ModifierNodeElement<DrawBackdropNode>() {
 
     override fun create(): DrawBackdropNode {
@@ -196,7 +207,8 @@ private class DrawBackdropElement(
             onDrawSurface = onDrawSurface,
             onDrawFront = onDrawFront,
             backdropScale = backdropScale,
-            rim = rim
+            edgeTint = edgeTint,
+            readsOutside = readsOutside
         )
     }
 
@@ -214,7 +226,8 @@ private class DrawBackdropElement(
         node.onDrawSurface = onDrawSurface
         node.onDrawFront = onDrawFront
         node.backdropScale = backdropScale
-        node.rim = rim
+        node.edgeTint = edgeTint
+        node.readsOutside = readsOutside
         node.invalidateDrawCache()
     }
 
@@ -245,7 +258,8 @@ private class DrawBackdropElement(
         if (onDrawSurface != other.onDrawSurface) return false
         if (onDrawFront != other.onDrawFront) return false
         if (backdropScale != other.backdropScale) return false
-        if (rim != other.rim) return false
+        if (edgeTint != other.edgeTint) return false
+        if (readsOutside != other.readsOutside) return false
 
         return true
     }
@@ -261,7 +275,8 @@ private class DrawBackdropElement(
         result = 31 * result + (onDrawSurface?.hashCode() ?: 0)
         result = 31 * result + (onDrawFront?.hashCode() ?: 0)
         result = 31 * result + backdropScale.hashCode()
-        result = 31 * result + (rim?.hashCode() ?: 0)
+        result = 31 * result + edgeTint.hashCode()
+        result = 31 * result + readsOutside.hashCode()
         return result
     }
 }
@@ -277,7 +292,8 @@ private class DrawBackdropNode(
     var onDrawSurface: (DrawScope.() -> Unit)?,
     var onDrawFront: (DrawScope.() -> Unit)?,
     var backdropScale: Float,
-    var rim: (() -> GlassRim?)?
+    var edgeTint: Float = 0f,
+    var readsOutside: Boolean = false
 ) : LayoutModifierNode, DrawModifierNode, GlobalPositionAwareModifierNode, ObserverModifierNode, Modifier.Node() {
 
     private val effectScope =
@@ -287,6 +303,18 @@ private class DrawBackdropNode(
         }
 
     private var graphicsLayer: GraphicsLayer? = null
+
+    /** The effect drawn whole, for one that [readsOutside]; made when first needed. */
+    private var wholeLayer: GraphicsLayer? = null
+
+    /** The pictures a [BackdropAtlas] is put together from, and it; each made when first needed. */
+    private val atlasLayers = arrayOfNulls<GraphicsLayer>(ATLAS_LAYERS)
+
+    /** Read as it is drawn: another place is another recording. */
+    private var atlasPlace by mutableStateOf<AtlasPlace?>(null)
+
+    /** What the atlas's layers hold, if that can be told. */
+    private var recorded: AtlasPicture? = null
 
     private val layoutLayerBlock: GraphicsLayerScope.() -> Unit = {
         clip = true
@@ -328,9 +356,72 @@ private class DrawBackdropNode(
         }
     }
 
+    private fun atlasLayer(index: Int): GraphicsLayer =
+        atlasLayers[index] ?: requireGraphicsContext().createGraphicsLayer().also {
+            it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+            atlasLayers[index] = it
+        }
+
+    /** The backdrop recorded once, its blurs made small out of that, and all of them side by side under one shader. */
+    private fun DrawScope.drawAtlas(page: GraphicsLayer, place: AtlasPlace) {
+        val node = this@DrawBackdropNode
+        val region = place.region
+        val whole = place.page
+        // A drop that moves over a still changes only what the shader makes of the picture, not the picture: its blurs are
+        // made once, not on every frame of the way.
+        val picture = if (layerBlock == null) backdrop.picture(layoutCoordinates) else null
+        val now = picture?.let { AtlasPicture(it, place, padding, backdropScale, density) }
+        if (now == null || now != recorded) {
+            page.topLeft = IntOffset.Zero
+            recordLayer(node, page, size = whole) {
+                scale(1f / place.by, pivot = Offset.Zero) {
+                    translate(-region.left.toFloat(), -region.top.toFloat()) { recordBackdropBlock() }
+                }
+            }
+            val half = if (place.by == 2) page else atlasLayer(ATLAS_HALF)
+            if (half !== page) recordLayer(node, half, size = place.half) { scale(0.5f, pivot = Offset.Zero) { drawLayer(page) } }
+            val fill = atlasLayer(ATLAS_FILL)
+            recordLayer(node, fill, size = place.fill) { scale(0.5f, pivot = Offset.Zero) { drawLayer(half) } }
+            val bleed = if (place.hasBleed) atlasLayer(ATLAS_BLEED) else null
+            if (bleed != null) {
+                recordLayer(node, bleed, size = place.bleed) { scale(0.5f, pivot = Offset.Zero) { drawLayer(fill) } }
+            }
+            val seen = if (place.isSoft) atlasLayer(ATLAS_SOFT) else page
+            if (seen !== page) recordLayer(node, seen, size = whole) { drawLayer(page) }
+
+            val atlas = atlasLayer(ATLAS_WHOLE)
+            recordLayer(node, atlas, size = place.size) {
+                // A blur reaches past its own picture, which here is into the next one.
+                clipRect(0f, 0f, whole.width.toFloat(), whole.height.toFloat()) { drawLayer(seen) }
+                translate(place.strip.toFloat(), 0f) {
+                    clipRect(0f, 0f, place.fill.width.toFloat(), place.fill.height.toFloat()) { drawLayer(fill) }
+                    if (bleed != null) {
+                        translate(0f, place.bleedTop.toFloat()) {
+                            clipRect(0f, 0f, place.bleed.width.toFloat(), place.bleed.height.toFloat()) { drawLayer(bleed) }
+                        }
+                    }
+                }
+            }
+        }
+        recorded = now
+        // The shader is only given what it is drawn over, so it is drawn over all of it, here.
+        val drawn = wholeLayer ?: requireGraphicsContext().createGraphicsLayer().also {
+            it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+            wholeLayer = it
+        }
+        val atlas = atlasLayer(ATLAS_WHOLE)
+        recordLayer(node, drawn, size = place.size) { drawLayer(atlas) }
+        drawn.topLeft = IntOffset(region.left - padding.toInt(), region.top - padding.toInt())
+        drawRecordedBackdrop()
+    }
+
     private val drawBackdropLayer: DrawScope.() -> Unit = {
         val layer = graphicsLayer
-        if (layer != null) {
+        val place = atlasPlace
+        if (layer != null && place != null) {
+            drawAtlas(layer, place)
+        } else if (layer != null) {
+            recorded = null
             val padding = padding
             val scale = backdropScale
 
@@ -344,9 +435,20 @@ private class DrawBackdropNode(
                 block = recordBackdropBlock
             )
 
-            layer.topLeft =
+            val topLeft =
                 if (padding != 0f) IntOffset(-padding.toInt(), -padding.toInt())
                 else IntOffset.Zero
+            if (readsOutside) {
+                val whole = wholeLayer ?: requireGraphicsContext().createGraphicsLayer().also {
+                    it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                    wholeLayer = it
+                }
+                layer.topLeft = IntOffset.Zero
+                recordLayer(this@DrawBackdropNode, whole, size = layer.size) { drawLayer(layer) }
+                whole.topLeft = topLeft
+            } else {
+                layer.topLeft = topLeft
+            }
             drawRecordedBackdrop()
         }
     }
@@ -356,7 +458,7 @@ private class DrawBackdropNode(
     // re-runs the whole capture and effect chain for the export, which doubles
     // the surface's cost on every frame it is exported.
     private val drawRecordedBackdrop: DrawScope.() -> Unit = {
-        val layer = graphicsLayer
+        val layer = if (readsOutside || atlasPlace != null) wholeLayer else graphicsLayer
         if (layer != null) {
             val scale = backdropScale
             if (scale != 1f) {
@@ -367,6 +469,74 @@ private class DrawBackdropNode(
                 }
             } else {
                 drawLayer(layer)
+            }
+        }
+    }
+
+    private val tintPaint = androidx.compose.ui.graphics.Paint().apply {
+        colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+            androidx.compose.ui.graphics.ColorMatrix().apply {
+                setToSaturation(1.5f)
+                // Some white stays in it: the line is the page's colour lightened, not the colour alone.
+                timesAssign(
+                    androidx.compose.ui.graphics.ColorMatrix(
+                        floatArrayOf(
+                            1f, 0f, 0f, 0f, 70f,
+                            0f, 1f, 0f, 0f, 70f,
+                            0f, 0f, 1f, 0f, 70f,
+                            0f, 0f, 0f, 1f, 0f,
+                        ),
+                    ),
+                )
+            },
+        )
+    }
+
+    /**
+     * The page behind, in its own colours and more saturated, along the rim: the backdrop drawn a second time through
+     * one thin line at the edge. A single line, not a fade, so there is no stepping to see.
+     */
+    private fun DrawScope.drawEdgeTint() {
+        if (graphicsLayer == null) return
+        val inset = 1.2.dp.toPx()
+        if (size.minDimension <= inset * 2f) return
+        val outline = shapeProvider.shape.createOutline(size, layoutDirection, this)
+        val inner = androidx.compose.ui.graphics.Path().apply {
+            when (outline) {
+                is androidx.compose.ui.graphics.Outline.Rounded -> {
+                    val r = outline.roundRect
+                    addRoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
+                            r.left + inset, r.top + inset, r.right - inset, r.bottom - inset,
+                            androidx.compose.ui.geometry.CornerRadius(
+                                (r.topLeftCornerRadius.x - inset).coerceAtLeast(0f),
+                                (r.topLeftCornerRadius.y - inset).coerceAtLeast(0f),
+                            ),
+                        ),
+                    )
+                }
+                is androidx.compose.ui.graphics.Outline.Generic -> addPath(outline.path)
+                is androidx.compose.ui.graphics.Outline.Rectangle -> addRect(outline.rect.deflate(inset))
+            }
+        }
+        tintPaint.alpha = edgeTint.coerceIn(0f, 1f)
+        clipPath(inner, androidx.compose.ui.graphics.ClipOp.Difference) {
+            drawIntoCanvas { canvas ->
+                canvas.saveLayer(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height), tintPaint)
+                drawRecordedBackdrop()
+                // Only along the top and the bottom: the line fades out before the round ends, so it does not go
+                // round the pill.
+                drawRect(
+                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        0f to androidx.compose.ui.graphics.Color.Transparent,
+                        0.22f to androidx.compose.ui.graphics.Color.Black,
+                        0.78f to androidx.compose.ui.graphics.Color.Black,
+                        1f to androidx.compose.ui.graphics.Color.Transparent,
+                    ),
+                    size = size,
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                )
+                canvas.restore()
             }
         }
     }
@@ -383,64 +553,28 @@ private class DrawBackdropNode(
 
     override fun ContentDrawScope.draw() {
         if (effectScope.update(this, backdropScale)) {
-            updateEffects()
+            // Vendored change: observed here too. This is the first run with a size, so what the effects read is often read
+            // for the first time now, and unobserved a change in it left the glass as it was until it was resized.
+            observeEffects()
         }
 
         onDrawBehind?.invoke(this)
-        val rimLayer = prepareRimLayer()
-        if (rimLayer != null) {
-            recordLayer(this@DrawBackdropNode, rimLayer) {
-                drawBackdropLayer()
-                onDrawSurface?.invoke(this)
-            }
-            drawLayer(rimLayer)
-        } else {
-            drawBackdropLayer()
-            onDrawSurface?.invoke(this)
-        }
+        drawBackdropLayer()
+        onDrawSurface?.invoke(this)
+        if (edgeTint > 0f) drawEdgeTint()
         drawContent()
         onDrawFront?.invoke(this)
 
         exportedBackdrop?.graphicsLayer?.let { layer ->
             recordLayer(this@DrawBackdropNode, layer) {
-                // Sesuai bentuk permukaan: tanpa clip, lensa di atasnya melihat persegi panjang.
-                drawContext.canvas.clipOutline(
-                    shapeProvider.shape.createOutline(size, layoutDirection, this),
-                    androidx.compose.ui.graphics.Path(),
-                )
                 onDrawBehind?.invoke(this)
                 drawRecordedBackdrop()
                 onDrawSurface?.invoke(this)
                 onDrawFront?.invoke(this)
+                // Vendored addition: what only the exported copy carries.
+                this@DrawBackdropNode.exportedBackdrop?.onExport?.invoke(this)
             }
         }
-    }
-
-    private var rimLayer: GraphicsLayer? = null
-
-    // Carries the glass body through the package's rim shader, or null when there is
-    // no rim to draw: the shader needs API 33, and a shape other than a rounded
-    // rectangle has no SDF for it.
-    private fun ContentDrawScope.prepareRimLayer(): GraphicsLayer? {
-        val spec = rim?.invoke() ?: return null
-        if (!isRuntimeShaderSupported()) return null
-        if (spec.shade <= 0f && spec.light <= 0f) return null
-        if (!size.width.isFinite() || !size.height.isFinite() || size.width <= 0f || size.height <= 0f) return null
-        val radii = cornerRadiiPx(shapeProvider.innerShape, size, this, layoutDirection) ?: return null
-        val layer = rimLayer?.takeUnless { it.isReleased }
-            ?: requireGraphicsContext().createGraphicsLayer().also { rimLayer = it }
-        return runCatching {
-            val shader = effectScope.obtainRuntimeShader("GlassRim", GlassRimShaderString)
-            shader.setFloatUniform("size", size.width, size.height)
-            shader.setFloatUniform("cornerRadii", radii)
-            shader.setFloatUniform("dprScale", density / 3f)
-            shader.setFloatUniform("thickness", glassRimThicknessPx(size.minDimension / density, density))
-            shader.setFloatUniform("rimConfig", spec.shade, spec.light, spec.shadeEnds)
-            shader.setFloatUniform("indicator", if (spec.indicator) 1f else 0f)
-            shader.setFloatUniform("lightDir", 0f, if (spec.litFromTop) -1f else 1f)
-            layer.renderEffect = RuntimeShaderEffect(shader, "content")
-            layer
-        }.getOrNull()
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
@@ -458,6 +592,8 @@ private class DrawBackdropNode(
 
     override fun onObservedReadsChanged() {
         invalidateDrawCache()
+        // Vendored addition: new effects on the layers are not drawn until something asks for a frame.
+        invalidateDraw()
     }
 
     fun invalidateDrawCache() {
@@ -470,19 +606,24 @@ private class DrawBackdropNode(
 
     private fun updateEffects() {
         if (!isRenderEffectSupported()) return
-        if (!effectScope.size.width.isFinite() || !effectScope.size.height.isFinite() ||
-            effectScope.size.width <= 0f || effectScope.size.height <= 0f
-        ) return
 
-        try {
-            effectScope.apply(effects)
-            graphicsLayer?.renderEffect = effectScope.renderEffect
-            padding = effectScope.padding
-        } catch (_: Throwable) {
-            effectScope.reset()
-            graphicsLayer?.renderEffect = null
-            padding = 0f
+        effectScope.apply(effects)
+        val atlas = effectScope.atlas
+        graphicsLayer?.let { layer ->
+            layer.renderEffect = if (atlas == null) effectScope.renderEffect else null
+            // Read by more than one picture, so drawn once into one of its own.
+            layer.compositingStrategy =
+                if (atlas == null) androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+                else androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
         }
+        if (atlas != null) {
+            if (atlas.place.isSoft) atlasLayer(ATLAS_SOFT).renderEffect = atlas.soft
+            atlasLayer(ATLAS_FILL).renderEffect = atlas.fill
+            if (atlas.place.hasBleed) atlasLayer(ATLAS_BLEED).renderEffect = atlas.bleed
+            atlasLayer(ATLAS_WHOLE).renderEffect = atlas.finish
+        }
+        atlasPlace = atlas?.place
+        padding = effectScope.padding
     }
 
     override fun onAttach() {
@@ -498,13 +639,30 @@ private class DrawBackdropNode(
             graphicsContext.releaseGraphicsLayer(layer)
             graphicsLayer = null
         }
-        rimLayer?.let { layer ->
+        wholeLayer?.let { layer ->
             graphicsContext.releaseGraphicsLayer(layer)
-            rimLayer = null
+            wholeLayer = null
         }
+        for (i in atlasLayers.indices) {
+            atlasLayers[i]?.let(graphicsContext::releaseGraphicsLayer)
+            atlasLayers[i] = null
+        }
+        recorded = null
 
         effectScope.reset()
         layoutCoordinates = null
         exportedBackdrop?.layerCoordinates = null
     }
 }
+
+/** All that a recording of the backdrop into an atlas depends on. */
+private data class AtlasPicture(
+    val of: Any, val place: AtlasPlace, val padding: Float, val scale: Float, val density: Float,
+)
+
+private const val ATLAS_HALF = 0
+private const val ATLAS_FILL = 1
+private const val ATLAS_BLEED = 2
+private const val ATLAS_SOFT = 3
+private const val ATLAS_WHOLE = 4
+private const val ATLAS_LAYERS = 5

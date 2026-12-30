@@ -1,4 +1,4 @@
-package com.music.storm.playback
+﻿package com.music.storm.playback
 
 import android.util.Log
 import androidx.media3.common.C
@@ -485,7 +485,7 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
     }
 
     companion object {
-        private const val TAG = "StormTransitionFilter"
+        private const val TAG = "BitChordTransitionFilter"
 
         /** A low-pass at or above this is doing nothing audible, so it counts as off. */
         const val OPEN_HZ = 20_000f

@@ -207,6 +207,45 @@ interface PlayerHost {
         onDismiss: () -> Unit,
         onTouch: () -> Unit,
     ) = DefaultKaraokeSheet(onDismiss = onDismiss, onTouch = onTouch)
+
+    @Composable
+    fun LyricsProviderSheet(
+        hazeState: HazeState,
+        currentSource: LyricsSource?,
+        states: Map<LyricsSource, com.music.storm.ui.LyricsProviderState>,
+        onSelect: (LyricsSource) -> Unit,
+        onDismiss: () -> Unit,
+        modifier: Modifier = Modifier,
+    ) = DefaultLyricsProviderSheet(
+        hazeState = hazeState,
+        currentSource = currentSource,
+        states = states,
+        onSelect = onSelect,
+        onDismiss = onDismiss,
+        modifier = modifier,
+    )
+
+    @Composable
+    fun LyricsToolsMenu(
+        open: Boolean,
+        anchor: androidx.compose.ui.geometry.Rect?,
+        hazeState: HazeState?,
+        lyricsSource: LyricsSource?,
+        hasLyrics: Boolean,
+        karaokeFeature: Boolean,
+        showingTranslation: Boolean,
+        translationLoading: Boolean,
+        translationSameLanguage: Boolean,
+        onToggleTranslation: () -> Unit,
+        showingRomanization: Boolean,
+        romanizationLoading: Boolean,
+        romanizationSameLanguage: Boolean,
+        onToggleRomanization: () -> Unit,
+        onOpenLyricsProviders: (() -> Unit)?,
+        onOpenLyricsOffset: (() -> Unit)?,
+        onDismiss: () -> Unit,
+        onTouch: () -> Unit,
+    ): Boolean = false
 }
 
 private val NoCast = MutableStateFlow(CastUi())
@@ -481,6 +520,8 @@ class CanvasVideoSpec(
     val onCoverChanged: (Float) -> Unit,
     val bottomFade: Float,
     val bottomFadeEndPx: Float?,
+    /** Share of the clip's width, in from its end edge, over which it dissolves; replaces [bottomFade]. */
+    val endFade: Float = 0f,
     val pausedForTransition: Boolean,
     val resumeDelayMs: Long,
     val startPositionMs: Long,
@@ -532,6 +573,7 @@ fun CanvasArtworkPlayer(
     onCoverChanged: (Float) -> Unit = {},
     bottomFade: Float = 0f,
     bottomFadeEndPx: Float? = null,
+    endFade: Float = 0f,
     pausedForTransition: Boolean = false,
     /** How long the clip holds still after [pausedForTransition] lifts before it plays on. */
     resumeDelayMs: Long = 0L,
@@ -568,6 +610,7 @@ fun CanvasArtworkPlayer(
             onCoverChanged = onCoverChanged,
             bottomFade = bottomFade,
             bottomFadeEndPx = bottomFadeEndPx,
+            endFade = endFade,
             pausedForTransition = pausedForTransition,
             resumeDelayMs = resumeDelayMs,
             startPositionMs = startPositionMs,

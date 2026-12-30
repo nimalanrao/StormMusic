@@ -213,7 +213,7 @@ internal fun PlaybackOriginCaption(
 }
 
 /** How far [PlayerScrubber] draws its times above the slot they are laid out in. */
-internal val SCRUBBER_LABEL_LIFT = 9.dp
+internal val SCRUBBER_LABEL_LIFT = 2.dp
 
 /**
  * The seek bar, with elapsed and remaining either side under it and
@@ -1300,17 +1300,34 @@ internal fun CircleGlyph(
         contentAlignment = Alignment.Center,
     ) {
         if (showDisc) {
-            // The disc carries the blend, dodged as the bottom row's glyphs are, and
-            // the glyph sits on it in plain white. The ink is mixed in at a few times
-            // the plain disc's strength: a dodge laid on this thinly is next to nothing.
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .vibrantChrome(chrome)
-                    .background(discFill(chrome, discAlpha)),
-            )
-            // Outside the blend: the rim is light catching the edge, not ink.
-            Box(Modifier.matchParentSize().glassRim(CircleShape))
+            val frost = LocalPlayerFrost.current
+            if (frost != null) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .then(
+                            with(frost) {
+                                Modifier.playerGlassCircle(CircleShape) {
+                                    vibrantChrome(chrome)
+                                        .background(discFill(chrome, discAlpha))
+                                        .glassRim(CircleShape)
+                                }
+                            },
+                        ),
+                )
+            } else {
+                // The disc carries the blend, dodged as the bottom row's glyphs are, and
+                // the glyph sits on it in plain white. The ink is mixed in at a few times
+                // the plain disc's strength: a dodge laid on this thinly is next to nothing.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .vibrantChrome(chrome)
+                        .background(discFill(chrome, discAlpha)),
+                )
+                // Outside the blend: the rim is light catching the edge, not ink.
+                Box(Modifier.matchParentSize().glassRim(CircleShape))
+            }
         }
         Crossfade(
             targetState = icon,

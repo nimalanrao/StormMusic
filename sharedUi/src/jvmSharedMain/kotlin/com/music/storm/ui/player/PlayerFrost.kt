@@ -56,6 +56,16 @@ interface PlayerFrost {
      * [frostSource]'s still under it blurred, under [fill].
      */
     fun Modifier.frostPanel(shape: Shape, fill: Color): Modifier
+
+    /**
+     * Optional Auren Liquid Glass button treatment over the player (for Lyrics, 3-dot More,
+     * and floating player circles) when Auren Liquid Glass is enabled.
+     */
+    @Composable
+    fun Modifier.playerGlassCircle(
+        shape: androidx.compose.foundation.shape.CornerBasedShape,
+        fallback: @Composable Modifier.() -> Modifier,
+    ): Modifier = fallback()
 }
 
 /**

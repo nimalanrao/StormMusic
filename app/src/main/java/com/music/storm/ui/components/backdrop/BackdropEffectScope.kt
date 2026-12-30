@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Vendored from Kyant0/backdrop v2.0.0 (io.github.kyant0:backdrop)
  * https://github.com/Kyant0/backdrop — Copyright 2025 Kyant0, Apache License 2.0
  *
@@ -27,6 +27,9 @@ sealed interface BackdropEffectScope : Density, RuntimeShaderCache {
     var padding: Float
 
     var renderEffect: RenderEffect?
+
+    /** Vendored addition: drawn instead of [renderEffect] when there is one. */
+    var atlas: BackdropAtlas?
 }
 
 internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeShaderCache {
@@ -37,8 +40,8 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
     override var layoutDirection: LayoutDirection = LayoutDirection.Ltr
     override var padding: Float = 0f
     override var renderEffect: RenderEffect? = null
-    var contentScale: Float = 1f
-        private set
+
+    override var atlas: BackdropAtlas? = null
 
     private val runtimeShaderCache = RuntimeShaderCacheImpl()
 
@@ -50,7 +53,6 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
     // on when the backdrop layer is recorded at a reduced resolution, so shader
     // geometry (e.g. the lens size uniform) matches the layer's pixel grid.
     fun update(scope: DrawScope, contentScale: Float = 1f): Boolean {
-        this.contentScale = contentScale
         val newDensity = scope.density
         val newFontScale = scope.fontScale
         val newSize = if (contentScale != 1f) scope.size * contentScale else scope.size
@@ -74,6 +76,7 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
     fun apply(effects: BackdropEffectScope.() -> Unit) {
         padding = 0f
         renderEffect = null
+        atlas = null
         effects()
     }
 
@@ -84,6 +87,6 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         layoutDirection = LayoutDirection.Ltr
         padding = 0f
         renderEffect = null
-        runtimeShaderCache.clear()
+        atlas = null
     }
 }

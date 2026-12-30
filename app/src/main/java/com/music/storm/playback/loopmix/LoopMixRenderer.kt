@@ -1,4 +1,4 @@
-package com.music.storm.playback.loopmix
+﻿package com.music.storm.playback.loopmix
 
 import android.util.Log
 
@@ -76,9 +76,18 @@ class LoopMixRenderer(val sampleRate: Int) : AutoCloseable {
         const val KIND_LOW_DB = 1
         const val KIND_HIGH_PASS_HZ = 2
 
-        val available: Boolean = runCatching { System.loadLibrary("storm_loopmix") }
-            .onFailure { Log.w("StormLoopMix", "Loop mix renderer unavailable", it) }
-            .isSuccess
+        @Volatile private var loaded = false
+
+        /** The library comes with Automix's engine, after launch, so a failure to load it is tried again at the next ask. */
+        val available: Boolean
+            get() {
+                if (loaded) return true
+                loaded = runCatching {
+                    System.loadLibrary("storm_loopmix")
+                    true
+                }.getOrDefault(false)
+                return loaded
+            }
 
         @JvmStatic private external fun nativeCreate(sampleRate: Int): Long
         @JvmStatic private external fun nativeDestroy(handle: Long)

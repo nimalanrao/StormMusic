@@ -274,7 +274,13 @@ fun LastfmLoginAlert(
     error: String?,
     onSignIn: () -> Unit,
     onDismiss: () -> Unit,
+    needsApiCredentials: Boolean = false,
+    apiKeyInput: String = "",
+    onApiKeyInputChange: (String) -> Unit = {},
+    secretInput: String = "",
+    onSecretInputChange: (String) -> Unit = {},
 ) {
+    val canSignIn = !needsApiCredentials || (apiKeyInput.isNotBlank() && secretInput.isNotBlank())
     AlertScaffold(hazeState = hazeState, onDismiss = onDismiss) {
         Column(
             modifier = Modifier
@@ -292,16 +298,34 @@ fun LastfmLoginAlert(
                 text = error ?: stringResource(
                     if (waiting) R.string.lastfm_waiting_for_approval else R.string.lastfm_login_description,
                 ),
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = Modifier.padding(top = 4.dp, bottom = if (needsApiCredentials) 12.dp else 0.dp),
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
                 color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
+            if (needsApiCredentials && !waiting) {
+                PillTextField(
+                    value = apiKeyInput,
+                    onValueChange = onApiKeyInputChange,
+                    placeholder = "Last.fm API key",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
+                Spacer(Modifier.height(8.dp))
+                PillTextField(
+                    value = secretInput,
+                    onValueChange = onSecretInputChange,
+                    placeholder = "Last.fm shared secret",
+                    isPassword = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (canSignIn) onSignIn() }),
+                )
+            }
         }
         AlertRule()
         AlertAction(
             label = stringResource(if (waiting) R.string.lastfm_open_again else R.string.lastfm_continue_in_browser),
             emphasised = true,
+            enabled = canSignIn,
             onClick = onSignIn,
         )
         AlertRule()

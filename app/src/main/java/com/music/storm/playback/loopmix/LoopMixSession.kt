@@ -1,4 +1,4 @@
-package com.music.storm.playback.loopmix
+﻿package com.music.storm.playback.loopmix
 
 import android.util.Log
 import com.music.storm.playback.smart.LoopMix
@@ -66,8 +66,19 @@ class LoopMixSession private constructor(
      * alignment inserts makes up the rest.
      */
     fun planIncomingStart() {
-        inStartAt = STARTUP_LEAD
-        inStartTrack = max(0.0, handoverTrack - (clock.elementAt - inStartAt))
+        val natural = handoverTrack - (clock.elementAt - STARTUP_LEAD)
+        if (natural >= 0) {
+            inStartAt = STARTUP_LEAD
+            inStartTrack = natural
+        } else {
+            // The mix runs longer than the incoming song's own timeline up to the handover (the deck
+            // loops, the player does not): starting the player at once would park it for the
+            // difference with silence inserted, its position frozen — and ExoPlayer's stuck-player
+            // detector fails a player that makes no progress for 10 s. It starts at the song's
+            // beginning only [SILENCE_LEAD] before it is due, and the silence left is short.
+            inStartTrack = 0.0
+            inStartAt = max(STARTUP_LEAD, clock.elementAt - handoverTrack - SILENCE_LEAD)
+        }
     }
 
     /**
@@ -101,10 +112,19 @@ class LoopMixSession private constructor(
     }
 
     companion object {
-        private const val TAG = "StormLoopMix"
+        private const val TAG = "BitChordLoopMix"
 
         /** Mix seconds into the mix at which the incoming player starts, silent. */
         const val STARTUP_LEAD = 0.5
+
+        /** Silence the incoming player may be asked to insert before its song begins: far under the 10 s a player may stand still. */
+        const val SILENCE_LEAD = 2.0
+
+        /** More silence than this to insert would stall the player; the mix is dropped rather than asking for it. */
+        const val MAX_SILENCE_SECONDS = 6.0
+
+        /** The last of the outgoing deck's run-on, over which it fades out. */
+        private const val RUN_ON_FADE_SECONDS = 0.6
 
         /** Seconds of each song decoded either side of what the decks play. */
         private const val PREROLL_SECONDS = 1.0
@@ -126,16 +146,32 @@ class LoopMixSession private constructor(
         ): LoopMixSession? {
             if (!LoopMixRenderer.available || sampleRate <= 0) return null
             val clock = LoopMix.Clock(plan)
+            // The outgoing deck lets go of its loop at [LoopMix.Clock.outReleaseBeat] and plays on into
+            // the rest of the song for as long as the mix runs after it.
+            val outReleaseBeat = clock.outReleaseBeat
+            val outRunOnSeconds = if (plan.outPlaysOn) minOf((clock.beats - outReleaseBeat) * plan.out.beatSec, plan.outRunOnSec) else 0.0
+            // Both regions are decoded at once: one after the other they were most of what the build
+            // took, and a build that is not done by the loop's start drops the mix for a shorter one.
+            val inDecode = java.util.concurrent.CompletableFuture.supplyAsync {
+                decode(
+                    LoopMix.Side.IN,
+                    plan.inn.loopStart - PREROLL_SECONDS,
+                    clock.elementTrackTime + TAIL_SECONDS,
+                )
+            }
             val outRegion = decode(
                 LoopMix.Side.OUT,
                 plan.out.loopStart - PREROLL_SECONDS,
-                plan.out.loopEnd + 0.5,
-            ) ?: return null
-            val inRegion = decode(
-                LoopMix.Side.IN,
-                plan.inn.loopStart - PREROLL_SECONDS,
-                clock.elementTrackTime + TAIL_SECONDS,
-            ) ?: return null
+                plan.out.loopEnd + 0.5 + outRunOnSeconds,
+            ) ?: run { inDecode.cancel(true); return null }
+            val inRegion = runCatching { inDecode.get() }.getOrNull() ?: return null
+            // A region cut short would leave its deck silent where the mix still needs it: the mix
+            // would stop dead there, so it is not started.
+            val inCovers = inRegion.start + inRegion.left.size.toDouble() / sampleRate
+            if (inCovers < clock.elementTrackTime + 1.0) {
+                Log.w(TAG, "the incoming region ends at ${"%.2f".format(inCovers)}s, before the handover at ${"%.2f".format(clock.elementTrackTime)}s")
+                return null
+            }
             if (outRegion.start > plan.out.loopStart || inRegion.start > plan.inn.loopStart) {
                 Log.w(TAG, "a region starts after its loop: out ${outRegion.start}, in ${inRegion.start}")
                 return null
@@ -147,7 +183,7 @@ class LoopMixSession private constructor(
 
             fun samplesOf(region: LoopRegion, trackSeconds: Double) = (trackSeconds - region.start) * sr
 
-            // Outgoing: its loop, knot by knot, looping forever (it stops at the release).
+            // Outgoing: its loop, knot by knot, until it lets go and plays on into the rest of its song.
             val outKnotFrames = DoubleArray(beats + 1) { clock.beatTimes[it] * sr }
             val outKnotPositions = DoubleArray(beats + 1) { samplesOf(outRegion, clock.outPositionAt(it)) }
             renderer.setDeck(
@@ -158,7 +194,7 @@ class LoopMixSession private constructor(
                     regionStart = outRegion.start,
                     loopStart = samplesOf(outRegion, plan.out.loopStart).roundToLong(),
                     loopEnd = samplesOf(outRegion, plan.out.loopEnd).roundToLong(),
-                    releaseAt = 1e18,
+                    releaseAt = if (outReleaseBeat >= clock.beats) 1e18 else samplesOf(outRegion, clock.outPositionAt(outReleaseBeat)),
                     knotFrames = outKnotFrames,
                     knotPositions = outKnotPositions,
                     runOn = false,
@@ -188,20 +224,52 @@ class LoopMixSession private constructor(
                 ),
             )
 
-            // Gains: the outgoing deck takes over from its song, the incoming loop
-            // rises over the entry and the ramp, the outgoing one falls away.
+            // Gains: the outgoing deck takes over from its song and rides the tempo to the incoming one's alone; the
+            // incoming loop then rises at its own tempo while the outgoing one falls away.
             val h = LoopMix.HANDOVER_SEC
-            renderer.setEnvelope(
-                LoopMixRenderer.OUT, LoopMixRenderer.KIND_GAIN,
-                doubleArrayOf(-h, 0.0, clock.enterEnd, clock.rampEnd, clock.releaseAt),
-                floatArrayOf(0f, 1f, 1f, 0.6f, 0f),
-            )
+            // The outgoing deck's gain: held through the tempo ramp, easing to 0.6 as the incoming loop comes in and to nothing at the release.
+            // Where it plays on into its song past the loop, it is faded out over just the stretch it was given (see
+            // [LoopMix.Plan.outRunOnSec]) so a voice that follows is not heard.
+            var gainTimes = doubleArrayOf(-h, 0.0, clock.arriveAt, clock.enterEnd, clock.releaseAt)
+            var gainValues = floatArrayOf(0f, 1f, 1f, 0.6f, 0f)
+            if (plan.outPlaysOn && outReleaseBeat < clock.beats) {
+                val from = clock.beatTimes[outReleaseBeat]
+                val beatsGiven = outRunOnSeconds / plan.out.beatSec
+                val last = minOf(outReleaseBeat + beatsGiven, clock.beats.toDouble())
+                val whole = last.toInt().coerceAtMost(clock.beats - 1)
+                val end = clock.beatTimes[whole] + (last - whole) * (clock.beatTimes[whole + 1] - clock.beatTimes[whole])
+                if (end > from && end < clock.releaseAt) {
+                    fun baseAt(t: Double): Float {
+                        for (i in 1 until gainTimes.size) {
+                            if (t <= gainTimes[i]) {
+                                val span = gainTimes[i] - gainTimes[i - 1]
+                                return if (span <= 0.0) gainValues[i] else (gainValues[i - 1] + (gainValues[i] - gainValues[i - 1]) * ((t - gainTimes[i - 1]) / span)).toFloat()
+                            }
+                        }
+                        return gainValues.last()
+                    }
+                    val times = ArrayList<Double>()
+                    val values = ArrayList<Float>()
+                    for (i in gainTimes.indices) if (gainTimes[i] < from) { times += gainTimes[i]; values += gainValues[i] }
+                    val start = baseAt(from)
+                    times += from; values += start
+                    // Held for most of what it was given, and let go over the last of it: the continuation is heard whole
+                    // and is out by the time a voice would be.
+                    val fade = minOf(RUN_ON_FADE_SECONDS, (end - from) * 0.5)
+                    times += end - fade; values += start
+                    times += end; values += 0f
+                    times += clock.releaseAt; values += 0f
+                    gainTimes = times.toDoubleArray()
+                    gainValues = values.toFloatArray()
+                }
+            }
+            renderer.setEnvelope(LoopMixRenderer.OUT, LoopMixRenderer.KIND_GAIN, gainTimes, gainValues)
             renderer.setEnvelope(
                 LoopMixRenderer.IN, LoopMixRenderer.KIND_GAIN,
-                doubleArrayOf(0.0, clock.enterEnd, clock.rampEnd),
-                floatArrayOf(0f, 0.55f, 1f),
+                doubleArrayOf(0.0, clock.arriveAt, clock.enterEnd, clock.fullAt),
+                floatArrayOf(0f, 0f, 0.55f, 1f),
             )
-            // Bass: the incoming loop comes in without it; they swap over one bar mid-ramp.
+            // Bass: the incoming loop comes in without it; they swap over one bar once it is in.
             val swapFrom = clock.handoffAt - clock.swapBar / 2
             val swapTo = clock.handoffAt + clock.swapBar / 2
             val cut = LoopMix.BASS_CUT_DB.toFloat()
@@ -213,10 +281,10 @@ class LoopMixSession private constructor(
                 LoopMixRenderer.IN, LoopMixRenderer.KIND_LOW_DB,
                 doubleArrayOf(swapFrom, swapTo), floatArrayOf(cut, 0f),
             )
-            // The outgoing loop drains away through a rising high-pass once the tempo has arrived.
+            // The outgoing loop drains away through a rising high-pass once the incoming loop is at full level.
             renderer.setEnvelope(
                 LoopMixRenderer.OUT, LoopMixRenderer.KIND_HIGH_PASS_HZ,
-                doubleArrayOf(clock.rampEnd, clock.releaseAt),
+                doubleArrayOf(clock.fullAt, clock.releaseAt),
                 floatArrayOf(LoopMix.HIGH_PASS_FROM_HZ.toFloat(), LoopMix.HIGH_PASS_TO_HZ.toFloat()),
                 exponential = true,
             )

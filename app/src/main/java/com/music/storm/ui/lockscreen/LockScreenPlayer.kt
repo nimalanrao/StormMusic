@@ -220,6 +220,7 @@ internal fun LockScreenPlayer(
     onOpenApp: () -> Unit,
 ) {
     val largeClock by AppSettings.lockScreenLargeClock.collectAsStateWithLifecycle()
+    val showLyricsEnabled by AppSettings.lockScreenShowLyrics.collectAsStateWithLifecycle()
     val controller = rememberMediaController()
     val player = rememberPlayerState(controller)
     val song = player.song
@@ -235,10 +236,18 @@ internal fun LockScreenPlayer(
     var cardTop by remember { mutableStateOf(0.dp) }
     // Kept for the rest of the session, so lyrics opened on one lock are
     // still up on the next.
-    var lyricsOpen by remember { mutableStateOf(LockScreenController.lyricsOpen) }
+    var lyricsOpen by remember { mutableStateOf(LockScreenController.lyricsOpen && showLyricsEnabled) }
+    LaunchedEffect(showLyricsEnabled) {
+        if (!showLyricsEnabled && lyricsOpen) {
+            lyricsOpen = false
+            LockScreenController.lyricsOpen = false
+        }
+    }
     val toggleLyrics = {
-        lyricsOpen = !lyricsOpen
-        LockScreenController.lyricsOpen = lyricsOpen
+        if (showLyricsEnabled) {
+            lyricsOpen = !lyricsOpen
+            LockScreenController.lyricsOpen = lyricsOpen
+        }
     }
 
     // An unlock called off (Cancel on the PIN pad): settle back into place.
@@ -395,6 +404,8 @@ private fun LockScreenSleeve(
     val blur = rememberFullArtworkBlurImage(remoteArt, PLAYER_ART_PX)
     val tallArtwork by AppSettings.lockScreenTallArtwork.collectAsStateWithLifecycle()
     val animatedArtwork by AppSettings.lockScreenAnimatedArtwork.collectAsStateWithLifecycle()
+    val artworkStyle by AppSettings.lockScreenArtworkStyle.collectAsStateWithLifecycle()
+    val backdropDim by AppSettings.lockScreenBackdropDim.collectAsStateWithLifecycle()
     val canvas = rememberCanvasArtwork(song).takeIf { animatedArtwork }
     // The rendition the main player picks at this width, so the clip it has
     // already cached is the one played here rather than a second download.
@@ -426,13 +437,28 @@ private fun LockScreenSleeve(
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().hazeSource(haze)) {
             SleeveBackdrop(blur, backdropFrame, Modifier.fillMaxSize())
+            if (backdropDim > 0.01f) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = backdropDim.coerceIn(0f, 0.75f))))
+            }
             if (stillAlpha > 0f && artworkUrl != null) {
-                AsyncImage(
-                    // The player's own request: its decode, not a second one.
-                    model = lockScreenCoverRequest(context, remoteArt).build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
+                val framed = artworkStyle == "FRAMED"
+                val compact = artworkStyle == "COMPACT"
+                val coverModifier = when {
+                    framed -> Modifier
+                        .offset(y = stillTop)
+                        .padding(horizontal = 24.dp)
+                        .fillMaxWidth()
+                        .height((width - 48.dp).coerceAtLeast(180.dp))
+                        .clip(RoundedCornerShape(26.dp))
+                        .graphicsLayer { alpha = stillAlpha }
+                    compact -> Modifier
+                        .offset(y = stillTop + 16.dp)
+                        .padding(horizontal = 56.dp)
+                        .fillMaxWidth()
+                        .height((width - 112.dp).coerceAtLeast(140.dp))
+                        .clip(RoundedCornerShape(22.dp))
+                        .graphicsLayer { alpha = stillAlpha }
+                    else -> Modifier
                         .offset(y = stillTop)
                         .fillMaxWidth()
                         .height(stillHeight)
@@ -440,7 +466,14 @@ private fun LockScreenSleeve(
                             alpha = stillAlpha
                             compositingStrategy = CompositingStrategy.Offscreen
                         }
-                        .edgeFade(top = ART_TOP_FADE_FRACTION, bottom = ART_FADE_FRACTION),
+                        .edgeFade(top = ART_TOP_FADE_FRACTION, bottom = ART_FADE_FRACTION)
+                }
+                AsyncImage(
+                    // The player's own request: its decode, not a second one.
+                    model = lockScreenCoverRequest(context, remoteArt).build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = coverModifier,
                 )
             }
             if (clip != null) {
@@ -691,13 +724,24 @@ private fun LockScreenChrome(
             // up, the lyrics in its place over the blurred screen.
             val statusTop = stableStatusBarInsets().asPaddingValues().calculateTopPadding()
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                val clockScale by AppSettings.lockScreenClockScale.collectAsStateWithLifecycle()
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !lyricsOpen,
                     enter = fadeIn(tween(320)),
                     exit = fadeOut(tween(200)),
                     modifier = Modifier.align(Alignment.TopCenter),
                 ) {
-                    LockScreenClock(largeClock, haze, Modifier.padding(top = clockTop()))
+                    LockScreenClock(
+                        large = largeClock,
+                        haze = haze,
+                        modifier = Modifier
+                            .padding(top = clockTop())
+                            .graphicsLayer {
+                                val s = clockScale.coerceIn(0.75f, 1.35f)
+                                scaleX = s
+                                scaleY = s
+                            },
+                    )
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = lyricsOpen,

@@ -1,6 +1,7 @@
 package com.music.storm.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -13,11 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,6 +62,23 @@ internal fun LyricsProviderSheet(
     onSelect: (LyricsSource) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+) = PlayerPlatform.host.LyricsProviderSheet(
+    hazeState = hazeState,
+    currentSource = currentSource,
+    states = states,
+    onSelect = onSelect,
+    onDismiss = onDismiss,
+    modifier = modifier,
+)
+
+@Composable
+internal fun DefaultLyricsProviderSheet(
+    hazeState: HazeState,
+    currentSource: LyricsSource?,
+    states: Map<LyricsSource, LyricsProviderState>,
+    onSelect: (LyricsSource) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val savedOrder by PlayerSettings.lyricsSourceOrder.collectAsStateWithLifecycle()
     val sources = remember(savedOrder) { LyricsSource.ordered(savedOrder) }
@@ -67,17 +87,30 @@ internal fun LyricsProviderSheet(
         if (requestedSource != null && currentSource == requestedSource) onDismiss()
     }
 
+    val groupShape = remember { RoundedCornerShape(26.dp) }
+
     PlayerDrawer(
         hazeState = hazeState,
         title = stringResource(Res.string.choose_lyrics_provider),
         onDismiss = onDismiss,
         modifier = modifier,
     ) {
+        // Grouped Glasmio platter matching AudioPipeline / AudioOutput sheets.
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(groupShape)
+                .background(Color.White.copy(alpha = 0.08f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.14f), groupShape),
         ) {
-            sources.forEach { source ->
+            sources.forEachIndexed { index, source ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 68.dp),
+                        thickness = 0.5.dp,
+                        color = Color.White.copy(alpha = 0.09f),
+                    )
+                }
                 LyricsProviderRow(
                     source = source,
                     state = states[source] ?: LyricsProviderState.NOT_FETCHED,
@@ -102,8 +135,6 @@ private fun LyricsProviderRow(
     onClick: () -> Unit,
 ) {
     val haptics = rememberHaptics()
-    // A running automatic request can still be selected: it is marked as the
-    // requested source and applied when that same in-flight call completes.
     val enabled = !current && state != LyricsProviderState.NOT_FOUND
     val status = when {
         current -> stringResource(Res.string.lyrics_provider_current)
@@ -116,8 +147,7 @@ private fun LyricsProviderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ROW_SHAPE)
-            .background(Color.White.copy(alpha = if (current) 0.10f else 0.05f))
+            .background(if (current) Color.White.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -126,59 +156,67 @@ private fun LyricsProviderRow(
                 haptics.play(Haptic.Select)
                 onClick()
             }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(44.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = if (current) 0.16f else 0.08f)),
+                .background(if (current) Color.White else Color.White.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 state == LyricsProviderState.FETCHING -> CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.8f),
+                    color = if (current) Color(0xFF141416) else Color.White.copy(alpha = 0.85f),
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(20.dp),
                 )
                 current || state == LyricsProviderState.FOUND -> Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = if (current) 1f else 0.75f),
-                    modifier = Modifier.size(21.dp),
+                    tint = if (current) Color(0xFF141416) else Color.White.copy(alpha = 0.82f),
+                    modifier = Modifier.size(22.dp),
                 )
                 state == LyricsProviderState.NOT_FOUND -> Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.4f),
+                    tint = Color.White.copy(alpha = 0.42f),
                     modifier = Modifier.size(20.dp),
                 )
                 else -> Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.7f),
+                    tint = Color.White.copy(alpha = 0.72f),
                     modifier = Modifier.size(20.dp),
                 )
             }
         }
-        Spacer(Modifier.width(13.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = source.label,
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
                 ),
-                color = Color.White.copy(alpha = if (current) 1f else 0.85f),
+                color = Color.White.copy(alpha = if (current) 1f else 0.90f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = status,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = if (current) 0.7f else 0.5f),
+                color = Color.White.copy(alpha = if (current) 0.70f else 0.56f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (current) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
             )
         }
     }

@@ -33,6 +33,8 @@ import com.music.storm.playback.cast.CastController
 import com.music.storm.ui.components.backdrop.backdrops.SnapshotBackdrop
 import com.music.storm.ui.components.backdrop.backdrops.rememberSnapshotBackdrop
 import com.music.storm.ui.components.backdrop.backdrops.snapshotBackdropSource
+import com.music.storm.ui.components.glassPress
+import com.music.storm.ui.components.glassSurface
 import com.music.storm.ui.components.isGlassSupported
 import com.music.storm.ui.components.menuBackdropFrost
 import dev.chrisbanes.haze.HazeState
@@ -330,6 +332,66 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         onDismiss: () -> Unit,
         onTouch: () -> Unit,
     ) = GlasmioKaraokeSheet(onDismiss = onDismiss, onTouch = onTouch)
+
+    @Composable
+    override fun LyricsProviderSheet(
+        hazeState: HazeState,
+        currentSource: com.music.storm.data.lyrics.LyricsSource?,
+        states: Map<com.music.storm.data.lyrics.LyricsSource, com.music.storm.ui.LyricsProviderState>,
+        onSelect: (com.music.storm.data.lyrics.LyricsSource) -> Unit,
+        onDismiss: () -> Unit,
+        modifier: Modifier,
+    ) = GlasmioLyricsProviderSheet(
+        currentSource = currentSource,
+        states = states,
+        onSelect = onSelect,
+        onDismiss = onDismiss,
+        modifier = modifier,
+    )
+
+    @Composable
+    override fun LyricsToolsMenu(
+        open: Boolean,
+        anchor: androidx.compose.ui.geometry.Rect?,
+        hazeState: HazeState?,
+        lyricsSource: com.music.storm.data.lyrics.LyricsSource?,
+        hasLyrics: Boolean,
+        karaokeFeature: Boolean,
+        showingTranslation: Boolean,
+        translationLoading: Boolean,
+        translationSameLanguage: Boolean,
+        onToggleTranslation: () -> Unit,
+        showingRomanization: Boolean,
+        romanizationLoading: Boolean,
+        romanizationSameLanguage: Boolean,
+        onToggleRomanization: () -> Unit,
+        onOpenLyricsProviders: (() -> Unit)?,
+        onOpenLyricsOffset: (() -> Unit)?,
+        onDismiss: () -> Unit,
+        onTouch: () -> Unit,
+    ): Boolean {
+        GlasmioLyricsToolsMenu(
+            open = open,
+            anchor = anchor,
+            hazeState = hazeState,
+            lyricsSource = lyricsSource,
+            hasLyrics = hasLyrics,
+            karaokeFeature = karaokeFeature,
+            showingTranslation = showingTranslation,
+            translationLoading = translationLoading,
+            translationSameLanguage = translationSameLanguage,
+            onToggleTranslation = onToggleTranslation,
+            showingRomanization = showingRomanization,
+            romanizationLoading = romanizationLoading,
+            romanizationSameLanguage = romanizationSameLanguage,
+            onToggleRomanization = onToggleRomanization,
+            onOpenLyricsProviders = onOpenLyricsProviders,
+            onOpenLyricsOffset = onOpenLyricsOffset,
+            onDismiss = onDismiss,
+            onTouch = onTouch,
+        )
+        return true
+    }
 }
 
 /**
@@ -442,4 +504,29 @@ private class BackdropPlayerFrost(private val backdrop: SnapshotBackdrop) : Play
     override fun release() = backdrop.release()
 
     override fun Modifier.frostPanel(shape: Shape, fill: Color): Modifier = menuBackdropFrost(backdrop, shape, fill)
+
+    @Composable
+    override fun Modifier.playerGlassCircle(
+        shape: androidx.compose.foundation.shape.CornerBasedShape,
+        fallback: @Composable Modifier.() -> Modifier,
+    ): Modifier {
+        val mode by AppSettings.liquidGlassMode.collectAsStateWithLifecycle()
+        val reduceBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+        if (mode != com.music.storm.data.settings.LiquidGlassMode.AUREN || reduceBlur || !isGlassSupported()) {
+            return fallback()
+        }
+        val opacity by AppSettings.glassOpacity.collectAsStateWithLifecycle()
+        val aurenBlur by AppSettings.aurenGlassBlur.collectAsStateWithLifecycle()
+        return this
+            .glassPress(shape = shape, dark = true)
+            .glassSurface(
+                backdrop = backdrop,
+                shape = shape,
+                dark = true,
+                opacity = opacity,
+                blur = aurenBlur,
+                castsShadow = true,
+                role = com.music.storm.ui.components.GlassRole.BAR,
+            )
+    }
 }

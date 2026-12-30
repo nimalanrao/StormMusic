@@ -91,6 +91,9 @@ kotlin {
         jvmTest.dependencies {
             implementation(kotlin("test"))
             implementation("junit:junit:4.13.2")
+            implementation(compose.desktop.currentOs)
+            implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
         }
         androidMain.dependencies {
             // The phone's own versions, so nothing here moves them.
@@ -114,4 +117,16 @@ compose.resources {
     publicResClass = true
     packageOfResClass = "com.music.storm.sharedui.resources"
     generateResClass = always
+}
+
+tasks.register<JavaExec>("runPlayerPreview") {
+    group = "verification"
+    description = "Launch a live phone-sized Windows desktop preview of Storm's shared Now Playing UI."
+    val jvmTestComp = kotlin.targets.getByName("jvm").compilations.getByName("test")
+    dependsOn(jvmTestComp.compileAllTaskName)
+    mainClass.set("com.music.storm.ui.player.PlayerPreviewMainKt")
+    classpath(
+        jvmTestComp.output.allOutputs,
+        jvmTestComp.runtimeDependencyFiles,
+    )
 }

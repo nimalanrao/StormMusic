@@ -129,159 +129,17 @@ fun GlasmioSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    backdrop: Backdrop = LocalGlassBackdrop.current,
+    @Suppress("UNUSED_PARAMETER") backdrop: Backdrop = LocalGlassBackdrop.current,
     onTintColor: Color = Color.Unspecified,
     interactive: Boolean = true,
 ) {
-    val colors = LocalGlassColors.current
-    val appearance = LocalGlassAppearance.current
-    val light = !colors.isDark
-    val onColor = if (onTintColor == Color.Unspecified) {
-        if (colors.isDark) Color(0xFF30D158) else Color(0xFF34C759)
-    } else onTintColor
-    val track = (if (light) {
-        Color(0xFF787878).copy(alpha = 0.20f)
-    } else {
-        Color(0xFF787880).copy(alpha = 0.36f)
-    }).let {
-        if (appearance.reduceTransparency) it.compositeOver(colors.elevatedBackground) else it
-    }
-    val density = LocalDensity.current
-    val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val travelPx = with(density) { 22.dp.toPx() }
-    val scope = rememberCoroutineScope()
-    val currentEnabled by rememberUpdatedState(enabled)
-    val currentChecked by rememberUpdatedState(checked)
-    val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
-    var didDrag by remember { mutableStateOf(false) }
-    var fraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
-    val animation = remember(scope, travelPx, ltr) {
-        DampedDragAnimation(
-            animationScope = scope,
-            initialValue = fraction,
-            valueRange = 0f..1f,
-            visibilityThreshold = 0.001f,
-            initialScale = 1f,
-            pressedScale = 1.5f,
-            onDragStarted = {},
-            onDragStopped = {
-                if (!currentEnabled) return@DampedDragAnimation
-                fraction = if (didDrag) {
-                    if (fraction >= 0.5f) 1f else 0f
-                } else if (currentChecked) 0f else 1f
-                didDrag = false
-                updateValue(fraction)
-                currentOnCheckedChange(fraction == 1f)
-            },
-            onDrag = { _, dragAmount ->
-                if (!currentEnabled) return@DampedDragAnimation
-                didDrag = didDrag || dragAmount.x != 0f
-                val delta = dragAmount.x / travelPx
-                fraction = if (ltr) (fraction + delta).fastCoerceIn(0f, 1f)
-                else (fraction - delta).fastCoerceIn(0f, 1f)
-                updateValue(fraction)
-            },
-            consumeGestures = true,
-            horizontalDragOnly = true,
-            onDragCancelled = {
-                didDrag = false
-                fraction = if (currentChecked) 1f else 0f
-                updateValue(fraction)
-            },
-            lensStyle = NativeControlLensStyle.SwitchThumb,
-        )
-    }
-    LaunchedEffect(checked, enabled, animation) {
-        didDrag = false
-        val target = if (checked) 1f else 0f
-        if (target != fraction || target != animation.targetValue) {
-            fraction = target
-            // Restored preferences and parent-row changes are not thumb presses.
-            animation.animateToValue(target, animatePress = false)
-        }
-    }
-
-    val isLifted by remember(animation) { derivedStateOf { animation.pressProgress > 0.0001f } }
-    val trackBackdrop = rememberLayerBackdrop()
-    val thumbBackdrop = rememberCombinedBackdrop(backdrop, trackBackdrop)
-    val restingThumbModifier = remember(animation) {
-        Modifier.graphicsLayer {
-            // Velocity deformation is independent of the native lens's measured lift.
-            val velocity = animation.velocity / 50f
-            scaleX = 1f / (1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f))
-            scaleY = 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-        }.background(Color.White, Capsule())
-    }
-    val thumbGlassModifier = remember(thumbBackdrop, animation, appearance, colors.isDark, onColor) {
-        Modifier.drawPlainBackdrop(
-            backdrop = if (appearance.usesRefraction) thumbBackdrop else emptyBackdrop(),
-            shape = { Capsule() },
-            effects = {
-                if (appearance.usesRefraction) {
-                    nativeControlLens(
-                        style = NativeControlLensStyle.SwitchThumb,
-                        liftProgress = animation.pressProgress,
-                        isDark = colors.isDark,
-                        tint = onColor,
-                    )
-                }
-            },
-            layerBlock = {
-                // Velocity deformation is independent of the native lens's measured lift.
-                val velocity = animation.velocity / 50f
-                scaleX = 1f / (1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f))
-                scaleY = 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-            },
-            onDrawSurface = {
-                if (!appearance.usesRefraction) drawRect(Color.White)
-            },
-        )
-    }
-    Box(
-        modifier = modifier
-            .swipeBackExcluded(enabled && interactive)
-            .alpha(if (enabled) 1f else 0.5f)
-            .size(width = 63.dp, height = 28.dp)
-            .then(
-                if (interactive) {
-                    Modifier.semantics(mergeDescendants = true) {
-                        role = Role.Switch
-                        toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-                        if (!enabled) disabled()
-                        onClick {
-                            if (currentEnabled) currentOnCheckedChange(!currentChecked)
-                            currentEnabled
-                        }
-                    }
-                } else {
-                    Modifier
-                },
-            )
-            .then(if (enabled && interactive) animation.modifier else Modifier),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            Modifier
-                .then(if (appearance.usesRefraction && isLifted) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
-                .clip(Capsule())
-                .drawBehind { drawRect(colorLerp(track, onColor, animation.value)) }
-                .size(width = 63.dp, height = 28.dp),
-        )
-        Box(
-            Modifier
-                .graphicsLayer {
-                    val padding = 2.dp.toPx()
-                    translationX = if (ltr) lerp(padding, padding + travelPx, animation.value)
-                    else lerp(-padding, -(padding + travelPx), animation.value)
-                }
-                .size(width = 37.dp, height = 24.dp)
-                .nativeControlLensGeometry(
-                    NativeControlLensStyle.SwitchThumb,
-                    horizontalProgress = { if (appearance.usesRefraction) animation.pressProgress else 0f },
-                )
-                .then(if (appearance.usesRefraction && isLifted) thumbGlassModifier else restingThumbModifier),
-        )
-    }
+    com.music.storm.ui.components.IosSwitch(
+        checked = checked,
+        onCheckedChange = if (interactive) onCheckedChange else null,
+        modifier = modifier.swipeBackExcluded(enabled && interactive),
+        enabled = enabled,
+        onColorOverride = onTintColor,
+    )
 }
 
 /**

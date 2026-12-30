@@ -1,4 +1,4 @@
-package com.music.storm.ui.player
+﻿package com.music.storm.ui.player
 
 import com.music.storm.data.model.ArtistCredit
 import com.music.storm.data.model.ArtistNameIndex

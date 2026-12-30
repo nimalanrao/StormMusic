@@ -1,8 +1,12 @@
 package com.music.storm.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeEffectScope
 import dev.chrisbanes.haze.HazeInputScale
@@ -10,6 +14,14 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+
+/**
+ * Single global blur intensity multiplier synced from Liquid Glass settings so adjusting
+ * blur updates buttons, backgrounds, dropdowns, 3-dot menus, sheets, and top-bar pills together.
+ */
+object GlobalGlassBlur {
+    var factor by mutableFloatStateOf(1.0f)
+}
 
 /**
  * Keeps Haze's visual style while allowing it to reduce its sampling resolution.
@@ -29,24 +41,23 @@ fun Modifier.optimizedHazeEffect(
     state: HazeState,
     style: HazeStyle = HazeStyle.Unspecified,
     block: (HazeEffectScope.() -> Unit)? = null,
-): Modifier = hazeEffect(state, style) {
-    inputScale = HazeInputScale.Fixed(0.33f)
-    block?.invoke(this)
+): Modifier {
+    val blurMul = GlobalGlassBlur.factor.coerceIn(0.25f, 2.0f)
+    val scaledStyle = if (style != HazeStyle.Unspecified && style.blurRadius.isSpecified && blurMul != 1f) {
+        style.copy(blurRadius = (style.blurRadius * blurMul).coerceIn(2.dp, 48.dp))
+    } else {
+        style
+    }
+    return hazeEffect(state, scaledStyle) {
+        inputScale = HazeInputScale.Fixed(0.33f)
+        block?.invoke(this)
+    }
 }
 
-/**
- * The frost of the iOS menu panel: what is behind blurred well past legibility,
- * under [fill] at the alpha the panel's slab takes — so a page or the player
- * shows through as colour, not as a page seen through tinted glass. One style
- * for the menu and the player's drawers and popups alike, so they read as
- * the same material.
- *
- * [fill] alone stands in where the blur can't be drawn.
- */
 fun menuFrost(fill: Color, alpha: Float = MENU_FROST_ALPHA): HazeStyle = HazeStyle(
     backgroundColor = fill,
     tints = listOf(HazeTint(fill.copy(alpha = alpha))),
-    blurRadius = 24.dp,
+    blurRadius = (24.dp * GlobalGlassBlur.factor.coerceIn(0.25f, 2.0f)).coerceIn(3.dp, 48.dp),
     noiseFactor = 0f,
     fallbackTint = HazeTint(fill),
 )

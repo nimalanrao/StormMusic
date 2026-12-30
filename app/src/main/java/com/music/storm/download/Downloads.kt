@@ -1353,7 +1353,8 @@ object Downloads {
                 }
 
                 val name = DownloadStore.fileNameFor(track, route.extension)
-                val alreadyThere = DownloadStore.existing(context, name)
+                val subFolder = DownloadStore.subFolderFor(track)
+                val alreadyThere = DownloadStore.existing(context, name, subFolder)
                 if (alreadyThere != null && isOwnedDownload(id, alreadyThere.toString(), _saved.value)) {
                     // Only this song's own earlier file may be adopted. Two
                     // different recordings can sanitise to the same name.
@@ -1401,7 +1402,7 @@ object Downloads {
 
                 // Reservation and allocation happen together, so two workers
                 // finishing the same artist/title cannot choose one name.
-                val destination = DownloadStore.reserveAndBegin(context, name, route.mimeType)
+                val destination = DownloadStore.reserveAndBegin(context, name, route.mimeType, subFolder)
                 pending = destination
                 destination.openStream().use { sink ->
                     var checkedAt = 0L

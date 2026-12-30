@@ -82,16 +82,19 @@ enum class OutputPcmMode(val label: String) {
     FLOAT_32("32-bit float"),
 }
 
-/** Which Liquid Glass engine powers the floating navigation bar, mini player, and chrome. */
+/** Which visual glass / performance engine powers the navigation bar, mini player, and chrome. */
 enum class LiquidGlassMode {
-    /** BitChord's lightweight Kyant0/backdrop Liquid Glass, tuned to match Storm's glass look. */
+    /** Low-end performance mode: crisp solid surfaces, zero dynamic blur or refraction. */
+    LOW_END,
+
+    /** Classic Kyant0/backdrop Liquid Glass with optional Performance & Ultra Smooth presets. */
     LEGACY,
 
-    /** Full customizable Convx + Glasmio single-layer pooled Liquid Glass engine. */
-    ADVANCED,
+    /** Glasmio native iOS Liquid Glass with full optical diffusion, refraction, and tint controls. */
+    GLASMIO,
 
-    /** Zenith's iOS 27 Liquid Glass engine with AGSL rim shader, clarity presets, and full nav/indicator tuning. */
-    ZENITH,
+    /** 1:1 Auren (Auden) Liquid Glass with size-adaptive IPR refraction, Prism spectral option, and touch flex. */
+    AUREN,
 }
 
 /** 1:1 Convx Liquid Glass rendering style. */
@@ -296,7 +299,7 @@ object AppSettings {
      * HLS downloads always stay private because they are a playlist package,
      * not one portable audio file.
      */
-    val exportDownloads = MutableStateFlow(false)
+    val exportDownloads = MutableStateFlow(true)
 
     /**
      * Check the playlists downloaded whole for newly added songs and download
@@ -660,7 +663,12 @@ object AppSettings {
     /** Clear-to-Tinted Liquid Glass optical diffusion (0f = Clear, 0.5f = Default, 1f = Tinted). */
     val glassDiffusion = MutableStateFlow(DefaultGlassDiffusion)
 
-    /** Lock screen player settings (ported 1:1 from BitChord v1.12). */
+    /** Lock screen player settings (customizable lockscreen layout, clock, lyrics, backdrop, and controls). */
+    val automixTransition = MutableStateFlow(com.music.storm.data.settings.MixChoice.AUTO)
+    val pairMix = MutableStateFlow<com.music.storm.data.settings.PairMix?>(null)
+    fun mixChoiceFor(outgoing: String, incoming: String): com.music.storm.data.settings.MixChoice =
+        pairMix.value?.takeIf { it.outgoing == outgoing && it.incoming == incoming }?.choice ?: automixTransition.value
+
     val lockScreenPlayer = MutableStateFlow(false)
     val lockScreenWhenPaused = MutableStateFlow(false)
     val lockScreenLargeClock = MutableStateFlow(true)
@@ -668,6 +676,17 @@ object AppSettings {
     val lockScreenTallArtwork = MutableStateFlow(true)
     val lockScreenQuickActions = MutableStateFlow(true)
     val lockScreenKeepAwake = MutableStateFlow(false)
+    val lockScreenShowLyrics = MutableStateFlow(true)
+    val lockScreenArtworkStyle = MutableStateFlow("FULL_BLEED")
+    val lockScreenClockScale = MutableStateFlow(1.0f)
+    val lockScreenBackdropDim = MutableStateFlow(0.35f)
+    val lockScreenShowVolume = MutableStateFlow(false)
+
+    /** 1:1 Auren Liquid Glass tuning. */
+    val glassOpacity = MutableStateFlow(DEFAULT_GLASS_OPACITY)
+    val aurenGlassBlur = MutableStateFlow(1.0f)
+    val aurenGlassStyle = MutableStateFlow(com.music.storm.ui.components.GlassStyle.LIQUID)
+    val aurenGlassAccentTint = MutableStateFlow(false)
 
     /** Multiplier applied to Liquid Glass container tint opacity (0.3f..1.6f, default 1.0f). */
     val glassTintStrength = MutableStateFlow(DEFAULT_GLASS_TINT_STRENGTH)
@@ -1368,7 +1387,7 @@ object AppSettings {
         migrateDownloadQuality()
         downloadQuality.value = readDownloadQuality()
         wifiOnlyDownloads.value = prefs.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, true)
-        exportDownloads.value = prefs.getBoolean(KEY_EXPORT_DOWNLOADS, false)
+        exportDownloads.value = prefs.getBoolean(KEY_EXPORT_DOWNLOADS, true)
         syncDownloadedPlaylists.value = prefs.getBoolean(KEY_SYNC_DOWNLOADED_PLAYLISTS, false)
         downloadLikedSongs.value = prefs.getBoolean(KEY_DOWNLOAD_LIKED_SONGS, false)
         crossfadeSeconds.value = prefs.getInt(KEY_CROSSFADE, 0)
@@ -1461,22 +1480,41 @@ object AppSettings {
         squareVideoThumbnails.value = prefs.getBoolean(KEY_SQUARE_VIDEO_THUMBNAILS, false)
         VideoThumbnails.square = squareVideoThumbnails.value
         smartVersionAlignment.value = prefs.getBoolean(KEY_SMART_VERSION_ALIGNMENT, true)
-        reduceDynamicBlur.value = prefs.getBoolean(KEY_REDUCE_BLUR, false)
-        disableBlendEffects.value = prefs.getBoolean(KEY_DISABLE_BLEND_EFFECTS, false)
-        liquidGlass.value = prefs.getBoolean(KEY_LIQUID_GLASS, true)
-        liquidGlassMode.value = runCatching {
-            LiquidGlassMode.valueOf(
-                prefs.getString(KEY_LIQUID_GLASS_MODE, LiquidGlassMode.LEGACY.name)
-                    ?: LiquidGlassMode.LEGACY.name,
-            )
-        }.getOrDefault(LiquidGlassMode.LEGACY)
+        val rawMode = prefs.getString(KEY_LIQUID_GLASS_MODE, LiquidGlassMode.AUREN.name)
+            ?: LiquidGlassMode.AUREN.name
+        val parsedMode = when (rawMode) {
+            "ADVANCED" -> LiquidGlassMode.GLASMIO
+            "ZENITH" -> LiquidGlassMode.AUREN
+            else -> runCatching { LiquidGlassMode.valueOf(rawMode) }.getOrDefault(LiquidGlassMode.AUREN)
+        }
+        val storedLowEnd = !prefs.getBoolean(KEY_LIQUID_GLASS, true) || prefs.getBoolean(KEY_REDUCE_BLUR, false)
+        val effectiveMode = if (parsedMode == LiquidGlassMode.LOW_END || (rawMode !in setOf("LEGACY", "GLASMIO", "AUREN", "ADVANCED", "ZENITH") && storedLowEnd)) {
+            LiquidGlassMode.LOW_END
+        } else {
+            parsedMode
+        }
+        liquidGlassMode.value = effectiveMode
+        val isLowEnd = effectiveMode == LiquidGlassMode.LOW_END
+        liquidGlass.value = !isLowEnd
+        reduceDynamicBlur.value = isLowEnd
         glassPerformance.value = prefs.getBoolean(KEY_GLASS_PERFORMANCE, false)
         glassUltraSmooth.value = prefs.getBoolean(KEY_GLASS_ULTRA_SMOOTH, false)
-        progressiveBlur.value = prefs.getBoolean(KEY_PROGRESSIVE_BLUR, true)
+        progressiveBlur.value = if (isLowEnd) false else prefs.getBoolean(KEY_PROGRESSIVE_BLUR, true)
         glassDiffusion.value = normalizeGlassDiffusion(
             prefs.getFloat(KEY_GLASS_DIFFUSION, DefaultGlassDiffusion),
         )
-        ZenithGlassSettings.init(prefs)
+        glassOpacity.value = prefs.getFloat(KEY_GLASS_OPACITY, DEFAULT_GLASS_OPACITY).coerceIn(0f, 1.5f)
+        aurenGlassBlur.value = prefs.getFloat(KEY_AUREN_GLASS_BLUR, 1.0f).coerceIn(0.25f, 2.0f)
+        com.music.storm.ui.components.GlobalGlassBlur.factor = aurenGlassBlur.value
+        aurenGlassStyle.value = runCatching {
+            com.music.storm.ui.components.GlassStyle.valueOf(
+                prefs.getString(KEY_AUREN_GLASS_STYLE, com.music.storm.ui.components.GlassStyle.LIQUID.name)
+                    ?: com.music.storm.ui.components.GlassStyle.LIQUID.name,
+            )
+        }.getOrDefault(com.music.storm.ui.components.GlassStyle.LIQUID)
+        com.music.storm.ui.components.GlassChoice.style = aurenGlassStyle.value
+        aurenGlassAccentTint.value = prefs.getBoolean(KEY_AUREN_GLASS_ACCENT_TINT, false)
+        com.music.storm.ui.components.GlassTint.on = aurenGlassAccentTint.value
         lockScreenPlayer.value = prefs.getBoolean(KEY_LOCK_SCREEN_PLAYER, false)
         lockScreenWhenPaused.value = prefs.getBoolean(KEY_LOCK_SCREEN_WHEN_PAUSED, false)
         lockScreenLargeClock.value = prefs.getBoolean(KEY_LOCK_SCREEN_LARGE_CLOCK, true)
@@ -1484,6 +1522,14 @@ object AppSettings {
         lockScreenTallArtwork.value = prefs.getBoolean(KEY_LOCK_SCREEN_TALL_ARTWORK, true)
         lockScreenQuickActions.value = prefs.getBoolean(KEY_LOCK_SCREEN_QUICK_ACTIONS, true)
         lockScreenKeepAwake.value = prefs.getBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE, false)
+        lockScreenShowLyrics.value = prefs.getBoolean(KEY_LOCK_SCREEN_SHOW_LYRICS, true)
+        lockScreenArtworkStyle.value = prefs.getString(KEY_LOCK_SCREEN_ARTWORK_STYLE, "FULL_BLEED") ?: "FULL_BLEED"
+        lockScreenClockScale.value = prefs.getFloat(KEY_LOCK_SCREEN_CLOCK_SCALE, 1.0f).coerceIn(0.75f, 1.35f)
+        lockScreenBackdropDim.value = prefs.getFloat(KEY_LOCK_SCREEN_BACKDROP_DIM, 0.35f).coerceIn(0f, 0.75f)
+        lockScreenShowVolume.value = prefs.getBoolean(KEY_LOCK_SCREEN_SHOW_VOLUME, false)
+        automixTransition.value = com.music.storm.data.settings.MixChoice.entries
+            .firstOrNull { it.name == prefs.getString(KEY_AUTOMIX_TRANSITION, null) }
+            ?: com.music.storm.data.settings.MixChoice.AUTO
         glassTintStrength.value = prefs.getFloat(KEY_GLASS_TINT_STRENGTH, DEFAULT_GLASS_TINT_STRENGTH)
             .coerceIn(MIN_GLASS_TINT_STRENGTH, MAX_GLASS_TINT_STRENGTH)
         glassChromaticAberration.value = normalizeGlassChromaticAberration(
@@ -1640,7 +1686,7 @@ object AppSettings {
         resonanceUsername.value = prefs.getString(KEY_RESONANCE_USERNAME, "").orEmpty()
         resonanceApiKey.value = secret(KEY_RESONANCE_API_KEY)
         resonancePrimaryArtistOnly.value = prefs.getBoolean(KEY_RESONANCE_PRIMARY_ARTIST_ONLY, false)
-        resonanceThresholdPercent.value = prefs.getInt(KEY_RESONANCE_THRESHOLD_PERCENT, 50).coerceIn(10, 95)
+        resonanceThresholdPercent.value = prefs.getInt(KEY_RESONANCE_THRESHOLD_PERCENT, 50).coerceIn(10, 100)
         lastPlayerScreen.value = runCatching {
             LastPlayerScreen.valueOf(
                 prefs.getString(KEY_LAST_PLAYER_SCREEN, null) ?: LastPlayerScreen.MAIN.name,
@@ -1700,6 +1746,7 @@ object AppSettings {
             webdavPassword.value,
         )
         pinnedPlaylists.value = readPinnedPlaylists()
+        dropDiscordLoginFromAndroidIdentity()
         discordToken.value = authStore.discordToken.orEmpty()
         discordUsername.value = prefs.getString(KEY_DISCORD_USERNAME, "").orEmpty()
         discordName.value = prefs.getString(KEY_DISCORD_NAME, "").orEmpty()
@@ -2155,16 +2202,25 @@ object AppSettings {
     }
 
     fun setReduceDynamicBlur(value: Boolean) {
-        reduceDynamicBlur.value = value
-        if (value) highPerformanceMode.value = false
-        val editor = prefs.edit().putBoolean(KEY_REDUCE_BLUR, value)
-        if (value) editor.putBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
-        editor.apply()
+        if (value) {
+            setLiquidGlassMode(LiquidGlassMode.LOW_END)
+        } else {
+            reduceDynamicBlur.value = false
+            if (liquidGlassMode.value == LiquidGlassMode.LOW_END) {
+                setLiquidGlassMode(LiquidGlassMode.AUREN)
+            } else {
+                prefs.edit().putBoolean(KEY_REDUCE_BLUR, false).apply()
+            }
+        }
     }
 
     fun setLiquidGlass(value: Boolean) {
-        liquidGlass.value = value
-        prefs.edit().putBoolean(KEY_LIQUID_GLASS, value).apply()
+        if (!value) {
+            setLiquidGlassMode(LiquidGlassMode.LOW_END)
+        } else {
+            val next = if (liquidGlassMode.value == LiquidGlassMode.LOW_END) LiquidGlassMode.AUREN else liquidGlassMode.value
+            setLiquidGlassMode(next)
+        }
     }
 
     fun setGlassPerformance(value: Boolean) {
@@ -2223,6 +2279,74 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE, value).apply()
     }
 
+    fun setLockScreenShowLyrics(value: Boolean) {
+        lockScreenShowLyrics.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_SHOW_LYRICS, value).apply()
+    }
+
+    fun setLockScreenArtworkStyle(value: String) {
+        val clean = if (value in setOf("FULL_BLEED", "FRAMED", "COMPACT")) value else "FULL_BLEED"
+        lockScreenArtworkStyle.value = clean
+        prefs.edit().putString(KEY_LOCK_SCREEN_ARTWORK_STYLE, clean).apply()
+    }
+
+    fun setLockScreenClockScale(value: Float) {
+        val c = value.coerceIn(0.75f, 1.35f)
+        lockScreenClockScale.value = c
+        prefs.edit().putFloat(KEY_LOCK_SCREEN_CLOCK_SCALE, c).apply()
+    }
+
+    fun setLockScreenBackdropDim(value: Float) {
+        val c = value.coerceIn(0f, 0.75f)
+        lockScreenBackdropDim.value = c
+        prefs.edit().putFloat(KEY_LOCK_SCREEN_BACKDROP_DIM, c).apply()
+    }
+
+    fun setLockScreenShowVolume(value: Boolean) {
+        lockScreenShowVolume.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_SHOW_VOLUME, value).apply()
+    }
+
+    fun setAutomixTransition(value: com.music.storm.data.settings.MixChoice) {
+        automixTransition.value = value
+        pairMix.value = null
+        prefs.edit().putString(KEY_AUTOMIX_TRANSITION, value.name).apply()
+    }
+
+    fun setPairMix(outgoing: String, incoming: String, choice: com.music.storm.data.settings.MixChoice) {
+        pairMix.value = com.music.storm.data.settings.PairMix(outgoing, incoming, choice)
+    }
+
+    fun setGlassOpacity(value: Float) {
+        val c = value.coerceIn(0f, 1.5f)
+        glassOpacity.value = c
+        prefs.edit().putFloat(KEY_GLASS_OPACITY, c).apply()
+    }
+
+    fun setAurenGlassBlur(value: Float) {
+        val c = value.coerceIn(0.25f, 2.0f)
+        aurenGlassBlur.value = c
+        com.music.storm.ui.components.GlobalGlassBlur.factor = c
+        val glasmioBlur = normalizeGlassBlurStrength(c)
+        glassBlurStrength.value = glasmioBlur
+        prefs.edit()
+            .putFloat(KEY_AUREN_GLASS_BLUR, c)
+            .putFloat(KEY_GLASS_BLUR_STRENGTH, glasmioBlur)
+            .apply()
+    }
+
+    fun setAurenGlassStyle(style: com.music.storm.ui.components.GlassStyle) {
+        aurenGlassStyle.value = style
+        com.music.storm.ui.components.GlassChoice.style = style
+        prefs.edit().putString(KEY_AUREN_GLASS_STYLE, style.name).apply()
+    }
+
+    fun setAurenGlassAccentTint(value: Boolean) {
+        aurenGlassAccentTint.value = value
+        com.music.storm.ui.components.GlassTint.on = value
+        prefs.edit().putBoolean(KEY_AUREN_GLASS_ACCENT_TINT, value).apply()
+    }
+
     fun setGlassTintStrength(value: Float) {
         val clamped = value.takeIf { it.isFinite() }
             ?.coerceIn(MIN_GLASS_TINT_STRENGTH, MAX_GLASS_TINT_STRENGTH)
@@ -2246,52 +2370,52 @@ object AppSettings {
     fun setGlassBlurStrength(value: Float) {
         val normalized = normalizeGlassBlurStrength(value)
         glassBlurStrength.value = normalized
-        prefs.edit().putFloat(KEY_GLASS_BLUR_STRENGTH, normalized).apply()
+        aurenGlassBlur.value = normalized
+        com.music.storm.ui.components.GlobalGlassBlur.factor = normalized
+        prefs.edit()
+            .putFloat(KEY_GLASS_BLUR_STRENGTH, normalized)
+            .putFloat(KEY_AUREN_GLASS_BLUR, normalized)
+            .apply()
     }
 
     fun setLiquidGlassMode(mode: LiquidGlassMode) {
         liquidGlassMode.value = mode
-        prefs.edit().putString(KEY_LIQUID_GLASS_MODE, mode.name).apply()
+        val isLowEnd = mode == LiquidGlassMode.LOW_END
+        liquidGlass.value = !isLowEnd
+        reduceDynamicBlur.value = isLowEnd
+        val editor = prefs.edit()
+            .putString(KEY_LIQUID_GLASS_MODE, mode.name)
+            .putBoolean(KEY_LIQUID_GLASS, !isLowEnd)
+            .putBoolean(KEY_REDUCE_BLUR, isLowEnd)
+        if (isLowEnd) {
+            progressiveBlur.value = false
+            highPerformanceMode.value = false
+            editor.putBoolean(KEY_PROGRESSIVE_BLUR, false)
+            editor.putBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
+        } else {
+            // Re-enable native progressive blur cleanly when leaving Low End mode.
+            progressiveBlur.value = true
+            editor.putBoolean(KEY_PROGRESSIVE_BLUR, true)
+        }
+        editor.apply()
     }
 
     fun resetAdvancedLiquidGlass() {
-        setLiquidGlass(true)
+        setLiquidGlassMode(LiquidGlassMode.AUREN)
         setGlassDiffusion(DefaultGlassDiffusion)
         setGlassTintStrength(DEFAULT_GLASS_TINT_STRENGTH)
         setGlassChromaticAberration(DefaultGlassChromaticAberration)
         setGlassRefractionStrength(DefaultGlassRefractionStrength)
         setGlassBlurStrength(DefaultGlassBlurStrength)
+        setGlassOpacity(DEFAULT_GLASS_OPACITY)
+        setAurenGlassBlur(1.0f)
+        setAurenGlassStyle(com.music.storm.ui.components.GlassStyle.LIQUID)
+        setAurenGlassAccentTint(false)
         setGlassPerformance(false)
         setGlassUltraSmooth(false)
         setProgressiveBlur(true)
-        setReduceDynamicBlur(false)
         setDisableBlendEffects(false)
-        setConvxGlassVibrancy(2.0f)
-        setConvxGlassBlurRadius(3f)
-        setConvxMenuBackdropResolution(1.0f)
-        setConvxGlassLensHeight(0.60f)
-        setConvxGlassLensAmount(0.69f)
-        setConvxGlassChromaticAberration(false)
-        setConvxGlassDepthEffect(false)
         setConvxGlassSurfaceTintColor(0)
-        setConvxGlassSurfaceOpacity(0.5f)
-        setConvxGlassStyle(ConvxGlassStyle.LIQUID)
-        setConvxGlassPuckColor(0)
-        setConvxGlassPuckOpacity(0.8f)
-        setConvxGlassHighlightColor(0)
-        setConvxGlassHighlightOpacity(0.33f)
-        setConvxGlassAdaptiveContrast(true)
-        setConvxGlassTextColor(0)
-        setConvxGlassMiniPlayerEnabled(true)
-        setConvxGlassNavBarEnabled(true)
-        setConvxGlassSidePanelEnabled(true)
-        setConvxGlassSidePanelVibrancy(1.2f)
-        setConvxGlassSidePanelBlurRadius(2f)
-        setConvxGlassSidePanelLensHeight(0.4f)
-        setConvxGlassSidePanelLensAmount(0.6f)
-        setConvxGlassSidePanelColor(0)
-        setConvxGlassSidePanelSurfaceOpacity(0.75f)
-        setConvxGlassSidePanelTextColor(0)
         setTopBarBlurStyle(TopBarBlurStyle.HAZE_PROGRESSIVE)
         setProgressiveBlurDepth(0.45f)
         setProgressiveBlurLength(1.0f)
@@ -3040,7 +3164,7 @@ object AppSettings {
     }
 
     fun setResonanceServer(server: String) {
-        val cleanServer = server.trim().trimEnd('/')
+        val cleanServer = com.music.storm.data.scrobbling.ResonanceManager.normalizeServer(server)
         resonanceServer.value = cleanServer
         prefs.edit().putString(KEY_RESONANCE_SERVER, cleanServer).apply()
     }
@@ -3063,7 +3187,7 @@ object AppSettings {
     }
 
     fun setResonanceThresholdPercent(value: Int) {
-        val c = value.coerceIn(10, 95)
+        val c = value.coerceIn(10, 100)
         resonanceThresholdPercent.value = c
         prefs.edit().putInt(KEY_RESONANCE_THRESHOLD_PERCENT, c).apply()
     }
@@ -3079,6 +3203,7 @@ object AppSettings {
             .remove(KEY_RESONANCE_USERNAME)
             .apply()
         putSecret(KEY_RESONANCE_API_KEY, "")
+        ScrobbleRetry.clearResonance()
     }
 
     fun setLastPlayerScreen(value: LastPlayerScreen) {
@@ -3589,6 +3714,24 @@ object AppSettings {
         return stored.split(",").filter { it.isNotBlank() }
     }
 
+    /**
+     * Signs out, once, a Discord login saved before the app identified as
+     * Discord's web client. Those tokens were presented as Discord Android and
+     * revoked on first gateway connect; clearing them lets the user sign in clean.
+     */
+    private fun dropDiscordLoginFromAndroidIdentity() {
+        if (authStore.discordToken.isNullOrEmpty() || authStore.discordTokenHasWebIdentity) return
+        authStore.discordToken = null
+        prefs.edit()
+            .remove(KEY_DISCORD_USERNAME)
+            .remove(KEY_DISCORD_NAME)
+            .remove(KEY_DISCORD_AVATAR)
+            .apply()
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching { com.music.storm.auth.clearDiscordWebSession() }
+        }
+    }
+
     /** Forgets the account: token and cached profile. */
     fun clearDiscordAccount() {
         setDiscordToken("")
@@ -3658,6 +3801,7 @@ object AppSettings {
         KEY_LASTFM_API_KEY,
         KEY_LASTFM_SECRET,
         KEY_LISTENBRAINZ_TOKEN,
+        KEY_RESONANCE_API_KEY,
         KEY_SPOTIFY_SPDC_TOKEN,
     )
 
@@ -3804,6 +3948,17 @@ object AppSettings {
     private const val KEY_LOCK_SCREEN_TALL_ARTWORK = "lock_screen_tall_artwork"
     private const val KEY_LOCK_SCREEN_QUICK_ACTIONS = "lock_screen_quick_actions"
     private const val KEY_LOCK_SCREEN_KEEP_AWAKE = "lock_screen_keep_awake"
+    private const val KEY_LOCK_SCREEN_SHOW_LYRICS = "lock_screen_show_lyrics"
+    private const val KEY_LOCK_SCREEN_ARTWORK_STYLE = "lock_screen_artwork_style"
+    private const val KEY_LOCK_SCREEN_CLOCK_SCALE = "lock_screen_clock_scale"
+    private const val KEY_LOCK_SCREEN_BACKDROP_DIM = "lock_screen_backdrop_dim"
+    private const val KEY_LOCK_SCREEN_SHOW_VOLUME = "lock_screen_show_volume"
+    private const val KEY_AUTOMIX_TRANSITION = "automix_transition"
+    private const val KEY_GLASS_OPACITY = "glass_opacity"
+    private const val KEY_AUREN_GLASS_BLUR = "auren_glass_blur"
+    private const val KEY_AUREN_GLASS_STYLE = "auren_glass_style"
+    private const val KEY_AUREN_GLASS_ACCENT_TINT = "auren_glass_accent_tint"
+    const val DEFAULT_GLASS_OPACITY = 0.9f
     private const val KEY_GLASS_TINT_STRENGTH = "glass_tint_strength"
     private const val KEY_GLASS_CHROMATIC_ABERRATION = "glass_chromatic_aberration"
     private const val KEY_GLASS_REFRACTION_STRENGTH = "glass_refraction_strength"
